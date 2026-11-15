@@ -1,5 +1,7 @@
 # ALPHA GRID: Market Atlas delivery — 2026-11-15
 
+**Phase 2 update:** the subsequent [research delivery](PHASE2_RESEARCH.md) adds a sourced 2025 NSE calendar, daily equity snapshots, reproducible queued experiments and an executed Crypto–NSE opening-gap study. The remaining sections below describe the original Market Atlas delivery; their statements that experiment runners and all holiday datasets are absent are superseded by that update. Calendar years beyond 2025 remain unconfigured.
+
 ## Verified scope
 
 This increment delivers the crypto historical-data vertical slice of Milestone A. It preserves the NSE research, portfolio, authentication, launcher and LOCAL-LITE queue. Milestone A is not fully complete: an exchange-verified NSE holiday/special-session dataset and migration of legacy equity bars to certified availability timestamps remain necessary. Milestones B–F are not claimed complete.

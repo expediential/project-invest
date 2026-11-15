@@ -4,6 +4,11 @@ This repository implements the first runnable slice of a larger quant research o
 
 ## Current live modules
 
+- `services/market_time.py`, `services/equity_history.py`
+  - sourced 2025 NSE sessions and immutable daily Yahoo snapshots with explicit availability assumptions.
+- `services/experiments.py`, `services/research_methods.py`, `api/experiments.py`
+  - typed research specifications, transactional SQLite evidence ledger/outbox, LOCAL-LITE dispatch, bounded deterministic simulation/cross-market statistics, comparison and reproduction UI. See [Phase 2 contracts](docs/PHASE2_RESEARCH.md).
+
 - `domain/instruments.py`, `providers/binance.py`, `services/market_atlas.py`, `api/atlas.py`
   - namespaced instruments, public spot history, indexed transactional SQLite cache, immutable dataset snapshots and Market Atlas page; ingestion runs through LOCAL-LITE. Existing equity storage and execution contracts remain unchanged. See [Alpha Grid details](docs/ALPHA_GRID.md).
 

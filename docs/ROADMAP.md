@@ -1,5 +1,9 @@
 # Phased Roadmap
 
+## Phase 2 research increment — 2026-11-15
+
+Implemented for a bounded 2025 historical scope: sourced NSE normal/special sessions, explicit historical availability assumptions, queued equity snapshots, a transactional evidence ledger, deduplicated specifications and unique attempts, deterministic three-strategy simulations, chronological/cost/benchmark checks, reproduction/comparison UI and the first BTC/ETH-to-RELIANCE opening-gap study. The real holdout study found no adjusted correlation interval excluding zero. See [Phase 2 evidence and scope](PHASE2_RESEARCH.md). Later-year calendars, sealed global holdout budgets, multi-asset robustness, event-effect inference and shared-worker leases remain incomplete; full production-grade Phase 2 completion is not claimed.
+
 ## ALPHA GRID increment — 2026-11-15
 
 Milestone A crypto slice implemented: public Binance spot history, queued ingestion, persistent indexed cache, completed UTC bars, dataset fingerprints and working Market Atlas equity/crypto views. Live checks returned 24 hourly bars per BTC/ETH/SOL pair without gaps. NSE calendar contracts exist but verified holiday data and legacy equity availability migration remain unfinished. Milestone A is therefore partial. Milestones B–F, including experiment runners, cross-market significance studies, execution upgrades and multi-worker fencing remain planned. See [the delivery record](ALPHA_GRID.md).

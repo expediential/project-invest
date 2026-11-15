@@ -8,6 +8,8 @@ Project Invest is an experimental, paper-only quantitative research workspace. I
 
 ## What works today
 
+- **Alpha Lab / Evidence Ledger:** authenticated, queued buy-and-hold, trend, volatility-sizing and Crypto–NSE opening-gap experiments; chronological partitions, cost sensitivity, immutable input references, result checksums, reproduction and comparison. The verified NSE research calendar currently covers **2025 only**. See [methods, actual findings and limitations](docs/PHASE2_RESEARCH.md).
+
 - **Market Atlas:** queued public Binance spot-history ingestion, indexed local cache, completed UTC candles, dataset fingerprints, and equity/crypto history views. Open **Market Atlas · equity / crypto** from the workstation. BTC/USDT, ETH/USDT, SOL/USDT and other supported spot pairs can be requested. See [scope, usage and limitations](docs/ALPHA_GRID.md).
 
 - FastAPI workstation dashboard and read-only health/runtime, market, portfolio, trade, event, analytics, portfolio-summary/history, data-quality, and compute-status endpoints.
@@ -18,7 +20,7 @@ Project Invest is an experimental, paper-only quantitative research workspace. I
 - A bounded `LOCAL-LITE` research queue: one durable, research-only job at a time, with heartbeats, timeout, explicit cancellation requests, and safe interrupted-job recovery.
 - Cached local runtime telemetry for CPU/RAM/disk/network/API-process use, with optional NVIDIA telemetry when `nvidia-smi` is genuinely available.
 
-Reproducible experiment artifacts, model training, rigorous portfolio optimization, external event ingestion, and Cosmos/HPC access are planned—not implemented.
+Model training, rigorous portfolio optimization, external event ingestion and Cosmos/HPC access remain planned. The local experiment ledger is implemented; it does not provide distributed execution or production guarantees.
 
 ## Architecture
 

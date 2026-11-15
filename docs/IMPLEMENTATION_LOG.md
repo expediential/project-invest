@@ -1,5 +1,13 @@
 # Implementation Log
 
+## 2026-11-15 — Phase 2 experiments and cross-market research
+
+Verified clean main at `85e1ab7` and the 101-test baseline. Added official-source NSE 2025 holiday/Budget/Muhurat schedule, daily Yahoo snapshot ingestion, strict historical availability contracts, transactional schema-v1 evidence storage, queue outbox recovery, deterministic specification identity and separate attempt IDs, three research strategy methods, chronological validation, a BTC/ETH-to-NSE gap study and integrated Alpha Lab/Evidence Ledger UI.
+
+Real data run: 8,760 hourly bars each for BTC/USDT and ETH/USDT, 249 RELIANCE daily sessions. Cross study retained 122/63/62 train/validation/holdout rows, concluded unsupported under the prespecified four-feature adjusted bootstrap analysis, and reproduced exactly. All three strategy runners also reproduced exact result checksums. Profiled cached four-method/eight-attempt run: 13.39s; no speedup claim. Detailed methodology, actual results, migrations and limitations are in [PHASE2_RESEARCH.md](PHASE2_RESEARCH.md).
+
+Final verification: 122 tests passed, no failures, one pre-existing Starlette/httpx warning. Python compilation, all three page JavaScript syntax checks and Git whitespace checks passed. No browser visual check is claimed. Runtime datasets/artifacts are preserved locally and excluded from commits.
+
 ## 2026-11-15 — ALPHA GRID Market Atlas
 
 Inspected clean main at `4a4b743`, existing API/storage/provider/strategy/backtest/risk/queue/monitor contracts and CI. Preserved the 79-test suite. Added public Binance spot ingestion and metadata, instrument identities, UTC completed-bar contracts, explicit NSE schedule coverage, SQLite historical cache/dataset fingerprints, queue dispatch and a connected history view. Live provider smoke retrieved 24 hourly bars each for BTC/USDT, ETH/USDT and SOL/USDT with no missing intervals. No live orders, remote adapter, model performance claim or compute benchmark was introduced.
