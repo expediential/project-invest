@@ -1,0 +1,94 @@
+"""Read-only spot history from Binance's public market-data-only host."""
+import asyncio
+from datetime import datetime, timezone
+from decimal import Decimal
+
+import httpx
+
+from project_invest.domain.instruments import HistoricalBar, Instrument, RESOLUTIONS
+from project_invest.providers.base import MarketDataProviderError
+
+
+class BinanceSpotProvider:
+    name = "binance_public_spot"
+    base_url = "https://data-api.binance.vision"
+
+    def __init__(self, transport=None, sleep=asyncio.sleep):
+        self.transport = transport
+        self.sleep = sleep
+
+    async def _get(self, client, path, params):
+        for attempt in range(3):
+            delay = 2 ** attempt
+            try:
+                response = await client.get(path, params=params)
+                if response.status_code not in {429, 500, 502, 503, 504}:
+                    response.raise_for_status()
+                    return response.json()
+                try:
+                    delay = max(delay, float(response.headers.get("Retry-After", "0")))
+                except ValueError:
+                    pass
+                if delay > 30:
+                    raise MarketDataProviderError("Provider rate limit requires a later manual retry")
+            except httpx.HTTPStatusError as exc:
+                raise MarketDataProviderError(f"Permanent public-provider error: HTTP {exc.response.status_code}") from exc
+            except (httpx.TimeoutException, httpx.NetworkError):
+                pass
+            if attempt < 2:
+                await self.sleep(delay)
+        raise MarketDataProviderError("Public provider unavailable after three attempts")
+
+    async def instrument(self, pair: str) -> Instrument:
+        base, quote = pair.split("/")
+        async with httpx.AsyncClient(base_url=self.base_url, timeout=15, transport=self.transport) as client:
+            data = await self._get(client, "/api/v3/exchangeInfo", {"symbol": base + quote})
+        symbols = data.get("symbols", [])
+        if not symbols:
+            raise MarketDataProviderError("Spot instrument not found")
+        entry = symbols[0]
+        if entry["baseAsset"] != base or entry["quoteAsset"] != quote or not entry.get("isSpotTradingAllowed", False):
+            raise MarketDataProviderError("Provider symbol is not the requested spot instrument")
+        filters = {item["filterType"]: item for item in entry["filters"]}
+        return Instrument(instrument_id=f"BINANCE:SPOT:{pair}", asset_class="crypto_spot", venue="BINANCE",
+                          native_symbol=entry["symbol"], base_currency=base, quote_currency=quote,
+                          calendar="24/7", timezone="UTC", provider=self.name, status=entry["status"],
+                          price_tick=Decimal(filters["PRICE_FILTER"]["tickSize"]),
+                          quantity_step=Decimal(filters["LOT_SIZE"]["stepSize"]),
+                          minimum_quantity=Decimal(filters["LOT_SIZE"]["minQty"]),
+                          minimum_notional=Decimal(filters.get("NOTIONAL", filters.get("MIN_NOTIONAL", {})).get("minNotional", "0")))
+
+    async def history(self, instrument: Instrument, interval: str, start: datetime, end: datetime,
+                      now: datetime | None = None) -> list[HistoricalBar]:
+        step = RESOLUTIONS[interval] * 1000
+        cursor, stop = int(start.timestamp() * 1000), int(end.timestamp() * 1000)
+        cutoff = int((now or datetime.now(timezone.utc)).timestamp() * 1000)
+        bars = {}
+        async with httpx.AsyncClient(base_url=self.base_url, timeout=15, transport=self.transport) as client:
+            while cursor < min(stop, cutoff):
+                rows = await self._get(client, "/api/v3/klines", {
+                    "symbol": instrument.native_symbol, "interval": interval,
+                    "startTime": cursor, "endTime": stop - 1, "limit": 1000})
+                if not isinstance(rows, list):
+                    raise MarketDataProviderError("Invalid kline response")
+                if not rows:
+                    break
+                next_cursor = max(int(row[0]) for row in rows) + step
+                if next_cursor <= cursor:
+                    raise MarketDataProviderError("Provider pagination did not advance")
+                for row in rows:
+                    opened = int(row[0])
+                    closed = opened + step
+                    if opened < cursor or opened >= stop or closed > min(stop, cutoff):
+                        continue
+                    if opened % step or int(row[6]) != closed - 1:
+                        raise MarketDataProviderError("Unexpected candle timestamp alignment")
+                    bar = HistoricalBar(open_time=datetime.fromtimestamp(opened / 1000, timezone.utc),
+                                        available_at=datetime.fromtimestamp(closed / 1000, timezone.utc),
+                                        open=row[1], high=row[2], low=row[3], close=row[4], volume=row[5])
+                    if opened in bars and bars[opened] != bar:
+                        raise MarketDataProviderError("Conflicting duplicate candle")
+                    bars[opened] = bar
+                cursor = next_cursor
+                await self.sleep(0.15)
+        return [bars[key] for key in sorted(bars)]
