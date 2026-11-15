@@ -4,6 +4,9 @@ This repository implements the first runnable slice of a larger quant research o
 
 ## Current live modules
 
+- `domain/instruments.py`, `providers/binance.py`, `services/market_atlas.py`, `api/atlas.py`
+  - namespaced instruments, public spot history, indexed transactional SQLite cache, immutable dataset snapshots and Market Atlas page; ingestion runs through LOCAL-LITE. Existing equity storage and execution contracts remain unchanged. See [Alpha Grid details](docs/ALPHA_GRID.md).
+
 - `src/project_invest/providers/`
   - pluggable market data providers
 - `src/project_invest/storage/`

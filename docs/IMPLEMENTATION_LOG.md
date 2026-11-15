@@ -1,5 +1,11 @@
 # Implementation Log
 
+## 2026-11-15 — ALPHA GRID Market Atlas
+
+Inspected clean main at `4a4b743`, existing API/storage/provider/strategy/backtest/risk/queue/monitor contracts and CI. Preserved the 79-test suite. Added public Binance spot ingestion and metadata, instrument identities, UTC completed-bar contracts, explicit NSE schedule coverage, SQLite historical cache/dataset fingerprints, queue dispatch and a connected history view. Live provider smoke retrieved 24 hourly bars each for BTC/USDT, ETH/USDT and SOL/USDT with no missing intervals. No live orders, remote adapter, model performance claim or compute benchmark was introduced.
+
+Initial sandbox pytest stalled in Windows asyncio socket-pair creation before application startup. Running the configured virtual environment outside the sandbox completed successfully: 101 tests passed, zero failures, one existing Starlette/httpx deprecation warning. Compilation, Market Atlas JavaScript syntax and whitespace checks passed. No browser visual check or performance benchmark is claimed. Scope and remaining risks are in [ALPHA_GRID.md](ALPHA_GRID.md).
+
 ## 2026-10-13 — Phase Zero: repository forensics
 
 1. **Phase completed:** Phase Zero only. No implementation phase was started.

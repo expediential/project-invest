@@ -1,5 +1,9 @@
 # Phased Roadmap
 
+## ALPHA GRID increment — 2026-11-15
+
+Milestone A crypto slice implemented: public Binance spot history, queued ingestion, persistent indexed cache, completed UTC bars, dataset fingerprints and working Market Atlas equity/crypto views. Live checks returned 24 hourly bars per BTC/ETH/SOL pair without gaps. NSE calendar contracts exist but verified holiday data and legacy equity availability migration remain unfinished. Milestone A is therefore partial. Milestones B–F, including experiment runners, cross-market significance studies, execution upgrades and multi-worker fencing remain planned. See [the delivery record](ALPHA_GRID.md).
+
 ## Phase Zero — Forensics and evidence baseline (completed)
 
 Artifacts: implementation audit, dependency map, research risk register, this roadmap, and implementation log. Source changed only by adding documentation. Test execution is blocked until project dependencies are installed in an isolated environment; compilation passed.

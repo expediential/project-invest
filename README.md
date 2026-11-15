@@ -8,6 +8,8 @@ Project Invest is an experimental, paper-only quantitative research workspace. I
 
 ## What works today
 
+- **Market Atlas:** queued public Binance spot-history ingestion, indexed local cache, completed UTC candles, dataset fingerprints, and equity/crypto history views. Open **Market Atlas · equity / crypto** from the workstation. BTC/USDT, ETH/USDT, SOL/USDT and other supported spot pairs can be requested. See [scope, usage and limitations](docs/ALPHA_GRID.md).
+
 - FastAPI workstation dashboard and read-only health/runtime, market, portfolio, trade, event, analytics, portfolio-summary/history, data-quality, and compute-status endpoints.
 - Read-only portfolio-summary/history/position APIs with fee-aware accounting, stored-snapshot performance history, data-quality status, and an honest local/Cosmos compute-status view.
 - Explicit research-only and paper-trading worker modes, local JSON storage, optional Postgres/Redis storage paths, and Yahoo or explicitly opted-in mock data.
