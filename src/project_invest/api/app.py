@@ -33,6 +33,8 @@ from project_invest.services.job_queue import LocalResearchJobExecutor, summariz
 from project_invest.services.runtime_monitor import RuntimeMonitor
 from project_invest.services.market_atlas import MarketAtlas
 from project_invest.api.atlas import install_atlas_routes
+from project_invest.services.experiments import ExperimentEngine
+from project_invest.api.experiments import install_experiment_routes
 
 
 def _utc_now() -> datetime:
@@ -232,6 +234,7 @@ async def lifespan(app: FastAPI):
     container = build_container(settings)
     app.state.container = container
     app.state.market_atlas = MarketAtlas(container.settings.data_root / "atlas")
+    app.state.experiments = ExperimentEngine(container.settings.data_root / "evidence", app.state.market_atlas, container.storage)
     app.state.started_at = _utc_now()
     app.state.runtime_monitor = RuntimeMonitor(
         sample_interval_seconds=container.settings.runtime_monitor_interval_seconds,
@@ -246,6 +249,7 @@ async def lifespan(app: FastAPI):
             research_lab=container.research_lab,
             poll_interval_seconds=container.settings.job_executor_poll_seconds,
             market_atlas=app.state.market_atlas,
+            experiments=app.state.experiments,
             job_timeout_seconds=container.settings.local_lite_job_timeout_seconds,
         )
         await app.state.job_executor.start()
@@ -340,6 +344,7 @@ def require_operational_access(request: Request) -> None:
 
 
 install_atlas_routes(app, require_operational_access)
+install_experiment_routes(app, require_operational_access)
 
 
 def _build_launch_hint(

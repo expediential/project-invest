@@ -875,6 +875,7 @@ def render_dashboard(app_name: str, auto_local_auth: bool = False) -> str:
         <aside class="workspace-nav" aria-label="Terminal navigation">
           <div class="nav-title">Project Invest</div>
           <a href="/atlas" style="color: #7cd6c2; padding: 12px; display: block">Market Atlas · equity / crypto</a>
+          <a href="/research" style="color: #7cd6c2; padding: 12px; display: block">Alpha Lab · Evidence Ledger</a>
           <button class="active" data-jump="overview">Overview <span>01</span></button>
           <button data-jump="portfolio">Portfolio <span>02</span></button>
           <button data-jump="positions">Positions <span>03</span></button>

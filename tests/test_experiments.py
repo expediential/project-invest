@@ -1,0 +1,280 @@
+"""Synthetic offline fixtures test implementation, never count as market evidence."""
+import asyncio
+from datetime import date, datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import pytest
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+
+from project_invest.api.experiments import install_experiment_routes
+from project_invest.domain.models import ResearchJobStatus
+from project_invest.services.experiments import ExperimentEngine, ExperimentSpec, digest
+from project_invest.services.job_queue import LocalResearchJobExecutor
+from project_invest.services.market_atlas import MarketAtlas
+from project_invest.services.market_time import equity_daily_bar, sessions, verified_nse_calendar
+from project_invest.services.research_methods import build_cross_rows, correlation, simulate
+from project_invest.domain.instruments import HistoricalBar
+from project_invest.storage.data_lake import LocalDataLake
+
+UTC = timezone.utc
+START = datetime(2025, 1, 1, tzinfo=UTC)
+END = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+def crypto(pair="BTC/USDT", hours=8760):
+    rows = []
+    for i in range(hours):
+        opened = START + timedelta(hours=i)
+        price = 100 + i * .01 + (i % 7) * .02
+        rows.append({"open_time": opened.isoformat(), "available_at": (opened+timedelta(hours=1)).isoformat(),
+                     "open": price, "high": price+1, "low": price-1, "close": price+.1, "volume": 10})
+    return {"schema_version": 1, "specification": {"interval": "1h"},
+            "instrument": {"instrument_id": "BINANCE:SPOT:"+pair, "provider": "binance_public_spot", "asset_class": "crypto_spot"}, "bars": rows}
+
+
+def equities():
+    rows = []
+    for i, (day, (opening, _)) in enumerate(sessions(START.date(), END.date())):
+        rows.append(equity_daily_bar(opening, {"open": 100+i*.1+(i%5)*.02, "high": 105+i*.1,
+            "low": 95+i*.1, "close": 100+i*.1, "volume": 100}, END))
+    return {"specification": {"interval": "1d"}, "calendar_version": "NSE-CM-2025-v1",
+            "instrument": {"provider": "yahoo", "asset_class": "equity", "instrument_id": "NSE:EQUITY:TCS.NS"}, "bars": rows}
+
+
+def specification(datasets, kind="trend"):
+    return ExperimentSpec(hypothesis="Test a prespecified relationship", kind=kind, datasets=datasets,
+        start=START, train_end=datetime(2025,7,1,tzinfo=UTC), validation_end=datetime(2025,10,1,tzinfo=UTC), end=END)
+
+
+@pytest.fixture
+def engine(tmp_path):
+    atlas = MarketAtlas(tmp_path / "atlas")
+    jobs = LocalDataLake(tmp_path / "legacy")
+    return ExperimentEngine(tmp_path / "evidence", atlas, jobs)
+
+
+def test_official_calendar_special_sessions_holidays_and_unknown_years():
+    cal = verified_nse_calendar()
+    assert cal.session(date(2025,3,14)) is None
+    assert cal.session(date(2025,1,5)) is None
+    assert cal.session(date(2025,2,1))[0].hour == 3
+    assert cal.session(date(2025,10,21))[0].hour == 8
+    assert cal.session(date(2025,10,21))[1].hour == 9
+    with pytest.raises(ValueError, match="coverage"):
+        cal.session(date(2026,1,1))
+
+
+def test_equity_completion_and_midnight_boundary():
+    prices = {"open": 100, "high": 110, "low": 90, "close": 105, "volume": 3}
+    event = datetime(2025,1,2,0,tzinfo=UTC)
+    assert equity_daily_bar(event, prices, datetime(2025,1,2,10,14,tzinfo=UTC)) is None
+    bar = equity_daily_bar(event, prices, datetime(2025,1,2,10,15,tzinfo=UTC))
+    assert bar["open_time"] == "2025-01-02T03:45:00Z"
+    assert bar["publication_time"] is None
+
+
+def test_fingerprint_deduplication_and_distinct_attempts(engine):
+    key = engine.atlas.save_dataset(crypto(hours=48))
+    spec = specification({"asset": key})
+    a, b = engine.submit(spec), engine.submit(spec)
+    assert a["attempt_id"] == b["attempt_id"]
+    c = engine.submit(spec, reproduce=True)
+    assert c["attempt_id"] != a["attempt_id"] and c["experiment_id"] == a["experiment_id"]
+    assert len(engine.jobs.list_jobs()) == 2
+
+
+@pytest.mark.parametrize("kind", ["buy_hold", "trend", "volatility"])
+def test_strategy_execution_reproduction_and_accounting(engine, kind):
+    key = engine.atlas.save_dataset(equities())
+    spec = specification({"asset": key}, kind)
+    attempt = engine.submit(spec)
+    executor = LocalResearchJobExecutor(engine.jobs, object(), experiments=engine)
+    job = engine.jobs.claim_next_job(executor.worker_id)
+    asyncio.run(executor._execute(job))
+    result = engine.get(attempt["attempt_id"])
+    assert result["status"] == "succeeded"
+    assert result["result"]["partitions"]["test"]["metrics"]["observations"] >= 30
+    assert result["result"]["partitions"]["test"]["metrics"]["transaction_cost_fraction"] >= 0
+    assert engine.jobs.get_job(job.job_id).result_reference == "experiment-attempt:"+job.job_id
+    second = engine.submit(spec, reproduce=True)
+    asyncio.run(executor._execute(engine.jobs.claim_next_job(executor.worker_id)))
+    assert engine.get(second["attempt_id"])["result_checksum"] == result["result_checksum"]
+    assert engine.get(second["attempt_id"])["reproduced_checksum_match"] is True
+
+
+def test_strict_chronological_windows(engine):
+    key = engine.atlas.save_dataset(crypto(hours=24))
+    original = specification({"asset": key}).model_dump()
+    with pytest.raises(ValueError, match="Strictly"):
+        ExperimentSpec.model_validate({**original, "train_end": END})
+
+
+def test_no_data_failure_is_durable(engine):
+    key = engine.atlas.save_dataset(crypto(hours=0))
+    record = engine.submit(specification({"asset": key}))
+    with pytest.raises(ValueError, match="No observations"):
+        asyncio.run(engine.run(record["attempt_id"]))
+    assert engine.get(record["attempt_id"])["status"] == "failed"
+    assert engine.get(record["attempt_id"])["failure_reason"]
+
+
+def test_cancel_and_recover_outbox(engine):
+    key = engine.atlas.save_dataset(crypto(hours=24))
+    record = engine.submit(specification({"asset": key}))
+    executor = LocalResearchJobExecutor(engine.jobs, object(), experiments=engine)
+    executor.request_cancel(record["attempt_id"])
+    assert engine.get(record["attempt_id"])["status"] == "cancelled"
+    retry = engine.submit(specification({"asset": key}), reproduce=True)
+    engine.update(retry["attempt_id"], "running")
+    engine.recover()
+    assert engine.get(retry["attempt_id"])["status"] == "failed"
+
+
+def test_running_cancel_stops_experiment(engine):
+    key = engine.atlas.save_dataset(equities())
+    record = engine.submit(specification({"asset": key}))
+    job = engine.jobs.claim_next_job("test")
+    job.cancellation_requested_at = START
+    engine.jobs.update_job(job)
+    asyncio.run(engine.run(record["attempt_id"]))
+    assert engine.get(record["attempt_id"])["status"] == "cancelled"
+
+
+def test_cross_alignment_excludes_future_and_missing_sessions():
+    data = {"equity": equities(), "btc": crypto(), "eth": crypto("ETH/USDT")}
+    spec = specification({role: "0"*64 for role in data}, "cross_market")
+    rows, _ = build_cross_rows(spec, data)
+    assert len(rows) > 200
+    assert all(r["feature_available_at"] < r["decision_time"] < r["target_available_at"] for r in rows)
+    # Changing prices after the first decision cannot alter that decision's features.
+    cutoff = datetime.fromisoformat(rows[0]["decision_time"])
+    for bar in data["btc"]["bars"]:
+        if datetime.fromisoformat(bar["open_time"]) >= cutoff:
+            for name in ("open", "high", "low", "close"):
+                bar[name] *= 3
+    changed, _ = build_cross_rows(spec, data)
+    assert changed[0] == rows[0]
+    data["equity"]["bars"].pop(1)
+    after, omissions = build_cross_rows(spec, data)
+    assert len(after) == len(rows)-2 and len(omissions) >= 2
+
+
+def test_cross_report_and_training_only_threshold(engine):
+    data = {"equity": equities(), "btc": crypto(), "eth": crypto("ETH/USDT")}
+    keys = {role: engine.atlas.save_dataset(value) for role, value in data.items()}
+    spec = specification(keys, "cross_market")
+    record = engine.submit(spec)
+    asyncio.run(engine.run(record["attempt_id"]))
+    result = engine.get(record["attempt_id"])["result"]
+    assert len(result["associations"]) == 4
+    assert result["conclusion"] in {"unsupported", "exploratory_association", "inconclusive"}
+    threshold = result["event_study"]["training_threshold"]
+    for row in data["btc"]["bars"]:
+        if datetime.fromisoformat(row["open_time"]) >= spec.validation_end:
+            row["close"] = row["high"]
+    keys["btc"] = engine.atlas.save_dataset(data["btc"])
+    second = engine.submit(specification(keys, "cross_market"))
+    asyncio.run(engine.run(second["attempt_id"]))
+    assert engine.get(second["attempt_id"])["result"]["event_study"]["training_threshold"] == threshold
+
+
+def test_statistical_undefined_values():
+    assert correlation([1,1,1], [1,2,3]) is None
+    assert correlation([], []) is None
+    assert correlation([1,2,3], [3,2,1]) == pytest.approx(-1)
+
+
+def test_buy_hold_fees_slippage_and_cash_reconciliation():
+    bars = [HistoricalBar(open_time=START+timedelta(days=i), available_at=START+timedelta(days=i+1),
+            open=100+10*i, close=110+10*i, high=110+10*i, low=100+10*i, volume=1) for i in range(2)]
+    async def checkpoint():
+        pass
+    result = asyncio.run(simulate(bars, START, START+timedelta(days=2), "buy_hold", 5, .01, 10, 20, 365, checkpoint))
+    expected = 120 * (1-.002) * (1-.001) / (100 * (1+.002) * (1+.001)) - 1
+    assert result["metrics"]["total_return"] == pytest.approx(expected)
+    assert result["metrics"]["sharpe"] is None
+
+
+def test_partition_cannot_use_a_label_closing_after_its_boundary():
+    bars = [HistoricalBar(open_time=START, available_at=START+timedelta(days=1),
+                          open=100, high=110, low=90, close=105, volume=1)]
+    async def checkpoint():
+        pass
+    with pytest.raises(ValueError, match="No observations"):
+        asyncio.run(simulate(bars, START, START+timedelta(hours=12), "buy_hold", 5, .01, 0, 0, 365, checkpoint))
+
+
+def test_code_change_refuses_exact_reproduction(engine, monkeypatch):
+    key = engine.atlas.save_dataset(equities())
+    record = engine.submit(specification({"asset": key}))
+    monkeypatch.setattr("project_invest.services.experiments.code_fingerprint", lambda: "new-code")
+    with pytest.raises(ValueError, match="Research code changed"):
+        engine.reproduce(record["attempt_id"])
+
+
+def test_schema_reopen_and_outbox_repair(engine):
+    key = engine.atlas.save_dataset(equities())
+    spec = specification({"asset": key})
+    original_create = engine.jobs.create_job
+    def unavailable(job):
+        raise OSError("simulated queue outage")
+    engine.jobs.create_job = unavailable
+    with pytest.raises(OSError):
+        engine.submit(spec)
+    engine.jobs.create_job = original_create
+    reopened = ExperimentEngine(engine.path.parent, engine.atlas, engine.jobs)
+    reopened.recover()
+    record = reopened.list()[0]
+    assert engine.jobs.get_job(record["attempt_id"]).status == ResearchJobStatus.QUEUED
+
+
+def test_cross_small_sample_is_inconclusive(engine):
+    data = {"equity": equities(), "btc": crypto(hours=96), "eth": crypto("ETH/USDT", hours=96)}
+    keys = {role: engine.atlas.save_dataset(value) for role, value in data.items()}
+    record = engine.submit(specification(keys, "cross_market"))
+    asyncio.run(engine.run(record["attempt_id"]))
+    result = engine.get(record["attempt_id"])["result"]
+    assert result["conclusion"] == "inconclusive" and result["rejection_reasons"]
+
+
+def test_terminal_result_is_not_rerun(engine):
+    key = engine.atlas.save_dataset(equities())
+    record = engine.submit(specification({"asset": key}))
+    asyncio.run(engine.run(record["attempt_id"]))
+    checksum = engine.get(record["attempt_id"])["result_checksum"]
+    with pytest.raises(ValueError, match="not queued"):
+        asyncio.run(engine.run(record["attempt_id"]))
+    assert engine.get(record["attempt_id"])["result_checksum"] == checksum
+
+
+def test_dataset_tampering_rejected(engine):
+    key = engine.atlas.save_dataset(equities())
+    record = engine.submit(specification({"asset": key}))
+    with engine.atlas.connection() as db:
+        db.execute("UPDATE datasets SET payload='{}' WHERE fingerprint=?", (key,))
+    with pytest.raises(ValueError, match="checksum"):
+        asyncio.run(engine.run(record["attempt_id"]))
+
+
+def test_api_auth_comparison_and_failure_states(engine):
+    app = FastAPI()
+    app.state.experiments = engine
+    app.state.market_atlas = engine.atlas
+    app.state.container = SimpleNamespace(storage=engine.jobs)
+    app.state.job_executor = object()
+    def authorize(request):
+        if request.headers.get("authorization") != "Bearer test":
+            raise HTTPException(401, "Authentication required")
+    install_experiment_routes(app, authorize)
+    key = engine.atlas.save_dataset(equities())
+    payload = specification({"asset": key}).model_dump(mode="json")
+    with TestClient(app) as client:
+        assert client.post("/api/experiments", json=payload).status_code == 401
+        response = client.post("/api/experiments", json=payload, headers={"Authorization": "Bearer test"})
+        assert response.status_code == 202
+        attempt = response.json()["attempt_id"]
+        assert client.get("/api/experiments/compare", params={"left": attempt, "right": attempt}).json()["same_data_and_windows"]
+        assert client.get("/api/experiments/missing").status_code == 404
+        assert "Ledger unavailable" in client.get("/research").text
+        assert client.get("/api/research/calendar").json()["covered_years"] == [2025]
