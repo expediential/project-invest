@@ -22,10 +22,12 @@ class LocalResearchJobExecutor:
         poll_interval_seconds: int = 2,
         job_timeout_seconds: int = 1800,
         market_atlas=None,
+        experiments=None,
     ) -> None:
         self.storage = storage
         self.research_lab = research_lab
         self.market_atlas = market_atlas
+        self.experiments = experiments
         self.poll_interval_seconds = max(1, poll_interval_seconds)
         self.job_timeout_seconds = max(30, job_timeout_seconds)
         self.worker_id = f"local-job-executor-{uuid4().hex[:12]}"
@@ -37,6 +39,8 @@ class LocalResearchJobExecutor:
 
     async def start(self) -> None:
         self.recover_interrupted_jobs()
+        if self.experiments:
+            self.experiments.recover()
         if self._task is None:
             self._stop_event.clear()
             self._task = asyncio.create_task(self._run())
@@ -71,6 +75,8 @@ class LocalResearchJobExecutor:
             job.status = ResearchJobStatus.CANCELLED
             job.completed_at = now
         self.storage.update_job(job)
+        if job.job_type == "experiment" and job.status == ResearchJobStatus.CANCELLED and self.experiments:
+            self.experiments.finish(job.job_id, "cancelled", failure="Cancelled before execution")
         return job
 
     def recover_interrupted_jobs(self) -> None:
@@ -105,7 +111,14 @@ class LocalResearchJobExecutor:
             symbols = job.experiment_config.get("symbols", [])
             if not isinstance(symbols, list) or not all(isinstance(item, str) for item in symbols):
                 raise ValueError("Job symbols must be a list of strings.")
-            if job.job_type == "crypto_ingestion":
+            if job.job_type == "experiment":
+                if self.experiments is None:
+                    raise ValueError("Experiment engine unavailable")
+                reference = await asyncio.wait_for(self.experiments.run(job.job_id), timeout=self.job_timeout_seconds)
+            elif job.job_type == "equity_ingestion":
+                from project_invest.services.equity_history import ingest_equity
+                reference = await asyncio.wait_for(ingest_equity(self.market_atlas, job.experiment_config), timeout=self.job_timeout_seconds)
+            elif job.job_type == "crypto_ingestion":
                 if self.market_atlas is None:
                     raise ValueError("Market Atlas is unavailable in this executor")
                 reference = await asyncio.wait_for(self.market_atlas.ingest(job.experiment_config),
