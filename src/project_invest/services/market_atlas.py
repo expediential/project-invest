@@ -77,6 +77,19 @@ class MarketAtlas:
             row = db.execute("SELECT payload FROM datasets WHERE fingerprint=?", (fingerprint,)).fetchone()
         return json.loads(row[0]) if row else None
 
+    def save_dataset(self, manifest: dict) -> str:
+        payload = json.dumps(manifest, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        fingerprint = hashlib.sha256(payload.encode()).hexdigest()
+        with self.connection() as db:
+            db.execute("INSERT OR IGNORE INTO datasets VALUES (?,?)", (fingerprint, payload))
+        return fingerprint
+
+    def datasets(self, limit: int = 100) -> list[dict]:
+        with self.connection() as db:
+            rows = db.execute("SELECT fingerprint,payload FROM datasets ORDER BY rowid DESC LIMIT ?", (limit,)).fetchall()
+        return [{"fingerprint": key, "instrument": (data := json.loads(payload))["instrument"],
+                 "specification": data["specification"], "bar_count": len(data["bars"])} for key, payload in rows]
+
     async def ingest(self, specification: dict) -> str:
         spec = IngestionSpec.model_validate(specification)
         identity = f"BINANCE:SPOT:{spec.pair}"
