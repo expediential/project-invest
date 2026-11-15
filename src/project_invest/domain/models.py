@@ -81,7 +81,7 @@ class ResearchJob(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     job_id: str = Field(default_factory=lambda: uuid4().hex)
-    job_type: Literal["research_cycle"] = "research_cycle"
+    job_type: Literal["research_cycle", "crypto_ingestion"] = "research_cycle"
     purpose: str = "On-demand research cycle"
     status: ResearchJobStatus = ResearchJobStatus.QUEUED
     execution_backend: Literal["local", "cosmos"] = "local"

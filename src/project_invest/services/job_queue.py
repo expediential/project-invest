@@ -21,9 +21,11 @@ class LocalResearchJobExecutor:
         research_lab,
         poll_interval_seconds: int = 2,
         job_timeout_seconds: int = 1800,
+        market_atlas=None,
     ) -> None:
         self.storage = storage
         self.research_lab = research_lab
+        self.market_atlas = market_atlas
         self.poll_interval_seconds = max(1, poll_interval_seconds)
         self.job_timeout_seconds = max(30, job_timeout_seconds)
         self.worker_id = f"local-job-executor-{uuid4().hex[:12]}"
@@ -103,17 +105,24 @@ class LocalResearchJobExecutor:
             symbols = job.experiment_config.get("symbols", [])
             if not isinstance(symbols, list) or not all(isinstance(item, str) for item in symbols):
                 raise ValueError("Job symbols must be a list of strings.")
-            report = await asyncio.wait_for(
-                self.research_lab.run_cycle(symbols or None, execute_trades=False),
-                timeout=self.job_timeout_seconds,
-            )
+            if job.job_type == "crypto_ingestion":
+                if self.market_atlas is None:
+                    raise ValueError("Market Atlas is unavailable in this executor")
+                reference = await asyncio.wait_for(self.market_atlas.ingest(job.experiment_config),
+                                                   timeout=self.job_timeout_seconds)
+            else:
+                report = await asyncio.wait_for(
+                    self.research_lab.run_cycle(symbols or None, execute_trades=False),
+                    timeout=self.job_timeout_seconds,
+                )
+                reference = f"research-report:{getattr(report, 'report_id', job.job_id)}"
             current = self.storage.get_job(job.job_id) or job
             now = _utc_now()
             current.heartbeat_at = now
             current.updated_at = now
             current.completed_at = now
             current.progress = 1.0
-            current.result_reference = f"research-report:{getattr(report, 'report_id', job.job_id)}"
+            current.result_reference = reference
             if current.cancellation_requested_at is not None:
                 current.status = ResearchJobStatus.CANCELLED
                 current.failure_reason = "Cancellation was requested while the non-interruptible research cycle was completing."

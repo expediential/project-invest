@@ -31,6 +31,8 @@ from project_invest.services.worker import (
 from project_invest.services.portfolio_summary import PortfolioSummaryService
 from project_invest.services.job_queue import LocalResearchJobExecutor, summarize_jobs
 from project_invest.services.runtime_monitor import RuntimeMonitor
+from project_invest.services.market_atlas import MarketAtlas
+from project_invest.api.atlas import install_atlas_routes
 
 
 def _utc_now() -> datetime:
@@ -229,6 +231,7 @@ async def _boot_embedded_workers(
 async def lifespan(app: FastAPI):
     container = build_container(settings)
     app.state.container = container
+    app.state.market_atlas = MarketAtlas(container.settings.data_root / "atlas")
     app.state.started_at = _utc_now()
     app.state.runtime_monitor = RuntimeMonitor(
         sample_interval_seconds=container.settings.runtime_monitor_interval_seconds,
@@ -242,6 +245,7 @@ async def lifespan(app: FastAPI):
             storage=container.storage,
             research_lab=container.research_lab,
             poll_interval_seconds=container.settings.job_executor_poll_seconds,
+            market_atlas=app.state.market_atlas,
             job_timeout_seconds=container.settings.local_lite_job_timeout_seconds,
         )
         await app.state.job_executor.start()
@@ -333,6 +337,9 @@ def require_operational_access(request: Request) -> None:
         raise HTTPException(status_code=401, detail="Bearer authentication is required.")
     if not secrets.compare_digest(configured_token.get_secret_value(), supplied_token):
         raise HTTPException(status_code=403, detail="Invalid operational credentials.")
+
+
+install_atlas_routes(app, require_operational_access)
 
 
 def _build_launch_hint(
