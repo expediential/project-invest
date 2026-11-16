@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+import asyncio
+from time import perf_counter
+from datetime import timedelta
+from project_invest.domain.instruments import RESOLUTIONS
 
 from project_invest.domain.models import (
     BacktestMetrics,
@@ -94,10 +98,20 @@ class TradingLab:
         self.default_symbols = default_symbols
         self.execution_markets = {market.upper() for market in execution_markets}
         self.allow_mock_data = allow_mock_data
+        self.last_cycle_diagnostics: dict[str, object] = {}
+        self._cycle_lock = asyncio.Lock()
 
     async def run_cycle(self, symbols: list[str] | None = None) -> ResearchCycleReport:
+        if self._cycle_lock.locked():
+            raise RuntimeError("A paper-trading check is already running in this process")
+        async with self._cycle_lock:
+            return await self._run_cycle(symbols)
+
+    async def _run_cycle(self, symbols: list[str] | None = None) -> ResearchCycleReport:
         active_symbols = symbols or self.default_symbols
         started_at = utc_now()
+        cycle_clock = perf_counter()
+        confirmation_requests = 0
         results: list[SymbolResearchResult] = []
         latest_prices: dict[str, float] = {}
         provider_name = getattr(self.ingestion.primary_provider, "name", "unknown")
@@ -106,21 +120,12 @@ class TradingLab:
 
         for symbol in active_symbols:
             provider_name, candles = await self.ingestion.ingest_symbol(symbol, self.interval, self.lookback_bars)
+            candles = self._completed_candles(candles, self.interval)
             self._assert_tradable_market_data(symbol, candles)
             features = self.feature_engine.build_feature_rows(candles)
             self.feature_repository.store_features(symbol, self.interval, features)
             latest_feature = features[-1] if features else None
             confirmation_candles: dict[str, list[Candle]] = {}
-            if self.multi_timeframe_gate and self.multi_timeframe_gate.intervals:
-                for interval in self.multi_timeframe_gate.intervals:
-                    if interval == self.interval:
-                        continue
-                    _, tf_candles = await self.ingestion.ingest_symbol(
-                        symbol,
-                        interval,
-                        self.confirmation_lookback_bars,
-                    )
-                    confirmation_candles[interval] = tf_candles
 
             current_portfolio = self.execution_engine.get_portfolio(latest_prices)
             existing_position = current_portfolio.positions.get(symbol)
@@ -145,9 +150,11 @@ class TradingLab:
                 evaluations = [evolution.champion, *evolution.leaderboard] if evolution else []
                 if evaluations:
                     meta_selected, meta_reason = self.meta_strategy_selector.select(
-                        evaluations,
+                        [item for item in evaluations if self.promotion_gate.assess(item).approved] or evaluations,
                         strategy_registry,
                         market_regime,
+                        outcome_bias=self.trade_memory_service.outcome_bias(symbol, started_at)
+                        if self.trade_memory_service else None,
                     )
                     selected = meta_selected or evolution.champion
                     executed_genome = selected.genome
@@ -173,6 +180,39 @@ class TradingLab:
                     )
 
             alignments = []
+            latest_signal = self._apply_execution_market_gate(latest_signal, existing_position is not None)
+            step = RESOLUTIONS.get(self.interval, 86400)
+            if (utc_now() - candles[-1].timestamp).total_seconds() > step * 3:
+                latest_signal = latest_signal.model_copy(update={"action": SignalAction.HOLD, "confidence": 0.0,
+                    "reason": "Stored market data is stale; waiting for a fresh completed candle."})
+            if latest_signal.action == SignalAction.BUY and self.multi_timeframe_gate:
+                intervals = list(dict.fromkeys(self.multi_timeframe_gate.intervals))
+                semaphore = asyncio.Semaphore(3)
+                async def fetch_confirmation(interval):
+                    if interval == self.interval:
+                        if len(candles) < self.multi_timeframe_gate.long_window:
+                            raise ValueError("Insufficient confirmation history")
+                        return interval, candles
+                    async with semaphore:
+                        _, rows = await asyncio.wait_for(self.ingestion.ingest_symbol(
+                            symbol, interval, self.confirmation_lookback_bars), timeout=20)
+                        rows = self._completed_candles(rows, interval)
+                        self._assert_tradable_market_data(symbol, rows)
+                        if (utc_now()-rows[-1].timestamp).total_seconds() > RESOLUTIONS.get(interval,86400)*3:
+                            raise ValueError("Stale confirmation history")
+                        if len(rows) < self.multi_timeframe_gate.long_window:
+                            raise ValueError("Insufficient confirmation history")
+                        return interval, rows
+                confirmation_requests += sum(interval != self.interval for interval in intervals)
+                try:
+                    fetched = await asyncio.gather(*(fetch_confirmation(interval) for interval in intervals), return_exceptions=True)
+                    failure = next((value for value in fetched if isinstance(value, BaseException)), None)
+                    if failure:
+                        raise failure
+                    confirmation_candles = dict(fetched)
+                except Exception as exc:
+                    latest_signal = latest_signal.model_copy(update={"action": SignalAction.HOLD, "confidence": 0.0,
+                        "reason": f"Confirmation data unavailable; buy deferred: {type(exc).__name__}"})
             if self.multi_timeframe_gate and confirmation_candles:
                 latest_signal, alignments = self.multi_timeframe_gate.apply(latest_signal, confirmation_candles)
             if self.sentiment_adjuster is not None:
@@ -267,6 +307,9 @@ class TradingLab:
             portfolio=portfolio,
         )
         self.report_repository.save_latest_report(report, stream="trading")
+        self.last_cycle_diagnostics = {"duration_seconds": perf_counter()-cycle_clock,
+            "symbols_evaluated": len(results), "confirmation_requests": confirmation_requests,
+            "completed_at": report.finished_at.isoformat()}
         return report
 
     def _best_registry_genome(
@@ -360,3 +403,10 @@ class TradingLab:
             raise RuntimeError(f"{symbol}: mock-origin data is not eligible for paper execution.")
         if any(candle.data_source == "unknown" for candle in candles) and not self.allow_mock_data:
             raise RuntimeError(f"{symbol}: market-data provenance is unknown; paper execution is blocked.")
+
+    def _completed_candles(self, candles: list[Candle], interval: str) -> list[Candle]:
+        seconds = RESOLUTIONS.get(interval)
+        if seconds is None:
+            raise ValueError("Unsupported paper-decision candle interval")
+        now = utc_now()
+        return [bar for bar in candles if bar.timestamp + timedelta(seconds=seconds) <= now]

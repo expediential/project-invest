@@ -8,6 +8,10 @@ Project Invest is an experimental, paper-only quantitative research workspace. I
 
 ## What works today
 
+- **Simple overview:** portfolio value, saved equity history, decision reasons, completed-trade learning, research queue and open positions. The existing detailed workstation is at `/terminal`; Market Atlas and Alpha Lab remain connected from the top navigation.
+- **Closed-trade feedback:** after at least four completed outcomes for a symbol/strategy family, a bounded, sample-shrunk after-cost adjustment influences eligible strategy rankings. Open/future outcomes are excluded and replayed fills do not create extra examples. This is a rule-based feedback mechanism, not a trained predictive model.
+- **Faster paper checks:** HOLD decisions skip unnecessary confirmation downloads. Potential entries fetch distinct confirmation intervals concurrently (maximum three), with a 20-second timeout per request. Missing, stale or unfinished confirmation data cannot approve an entry. Validation and risk gates still apply.
+
 - **Alpha Lab / Evidence Ledger:** authenticated, queued buy-and-hold, trend, volatility-sizing and Crypto–NSE opening-gap experiments; chronological partitions, cost sensitivity, immutable input references, result checksums, reproduction and comparison. The verified NSE research calendar currently covers **2025 only**. See [methods, actual findings and limitations](docs/PHASE2_RESEARCH.md).
 
 - **Market Atlas:** queued public Binance spot-history ingestion, indexed local cache, completed UTC candles, dataset fingerprints, and equity/crypto history views. Open **Market Atlas · equity / crypto** from the workstation. BTC/USDT, ETH/USDT, SOL/USDT and other supported spot pairs can be requested. See [scope, usage and limitations](docs/ALPHA_GRID.md).
@@ -40,6 +44,8 @@ flowchart LR
 ## Quick start
 
 Windows PowerShell:
+
+For an already installed checkout, start everything with `.\run-project-invest.cmd` (or double-click that file). It launches the local API and workers and connects local controls automatically. Restart the launcher after updating the code. First-time installation follows below.
 
 ```powershell
 python -m venv .venv

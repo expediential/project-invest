@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from collections import defaultdict
+from math import isfinite
 
 from project_invest.domain.models import (
     ExecutionOrder,
@@ -33,6 +35,10 @@ class TradeMemoryService:
     def capture(self, event: ResearchEvent, order: ExecutionOrder) -> TradeMemoryRecord | None:
         if order.status != OrderStatus.FILLED:
             return None
+        # A retried event must not create a second training example or reopen a closed trade.
+        for previous in self.repository.load_trade_memory(limit=None):
+            if order.trade_id in {previous.entry_trade_id, previous.exit_trade_id}:
+                return previous
         if order.action == SignalAction.BUY:
             record = self._build_entry_record(event, order)
             self.repository.save_trade_memory(record)
@@ -43,6 +49,21 @@ class TradeMemoryService:
                 self.repository.save_trade_memory(record)
             return record
         return None
+
+    def outcome_bias(self, symbol: str, as_of, min_records: int = 4, lookback: int = 500) -> dict[str, float]:
+        """Shrink after-cost closed-trade evidence; never turns a failed gate into approval."""
+        families = defaultdict(list)
+        seen = set()
+        for record in self.repository.load_trade_memory(limit=lookback):
+            if (record.symbol != symbol or record.status != TradeMemoryStatus.CLOSED or not record.closed_at
+                    or record.strategy_family is None
+                    or record.closed_at > as_of or not record.exit_trade_id or record.entry_trade_id in seen
+                    or record.return_pct is None or not isfinite(record.return_pct)):
+                continue
+            seen.add(record.entry_trade_id)
+            families[record.strategy_family.value].append(record.return_pct)
+        return {family: max(-.15, min(.15, (sum(values) / len(values)) / 100 * len(values)/(len(values)+10)))
+                for family, values in families.items() if len(values) >= min_records}
 
     def evaluate_sentiment_edge(
         self,
@@ -108,7 +129,7 @@ class TradeMemoryService:
         if open_record is None:
             return None
 
-        entry_notional = open_record.entry_price * max(open_record.quantity, 1)
+        entry_notional = open_record.entry_price * open_record.quantity + open_record.entry_fee
         return_pct = (order.realized_pnl / entry_notional) * 100 if entry_notional else None
         outcome = TradeMemoryOutcome.FLAT
         success_label = 0

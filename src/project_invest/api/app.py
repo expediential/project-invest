@@ -11,6 +11,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 
 from project_invest.api.dashboard import render_dashboard
+from project_invest.api.home import render_home
 from project_invest.api.schemas import ResearchJobRequest, ResearchRunRequest
 from project_invest.config import settings
 from project_invest.container import ServiceContainer, build_container
@@ -378,7 +379,7 @@ def resolve_interval(request: Request, requested_interval: str | None) -> str:
 async def dashboard(request: Request) -> HTMLResponse:
     container = get_container(request)
     auto_local_auth = _auto_local_dashboard_auth_enabled(request) and container.settings.api_auth_token is not None
-    response = HTMLResponse(render_dashboard(container.settings.app_name, auto_local_auth=auto_local_auth))
+    response = HTMLResponse(render_home(container.settings.app_name, auto_local_auth=auto_local_auth))
     if auto_local_auth:
         response.set_cookie(
             key=_LOCAL_AUTH_COOKIE,
@@ -388,6 +389,35 @@ async def dashboard(request: Request) -> HTMLResponse:
             path="/api",
         )
     return response
+
+
+@app.get("/terminal", response_class=HTMLResponse)
+async def detailed_terminal(request: Request):
+    response = await dashboard(request)
+    container = get_container(request)
+    response.body = render_dashboard(container.settings.app_name,
+        auto_local_auth=_auto_local_dashboard_auth_enabled(request) and container.settings.api_auth_token is not None).encode()
+    response.headers["content-length"] = str(len(response.body))
+    return response
+
+
+@app.get("/api/trading/insights")
+def trading_insights(request: Request):
+    from project_invest.domain.models import TradeMemoryStatus
+    container = get_container(request)
+    records = container.storage.load_trade_memory(limit=500)
+    now = _utc_now()
+    unique = {record.entry_trade_id: record for record in records
+        if record.status == TradeMemoryStatus.CLOSED and record.closed_at and record.closed_at <= now and record.exit_trade_id}
+    closed = list(unique.values())
+    report = container.storage.load_latest_report(stream="trading")
+    return {"closed_trades": len(closed), "win_rate": sum(r.realized_pnl > 0 for r in closed)/len(closed) if closed else None,
+        "learning_note": "Outcome learning adjusts eligible strategy rankings after at least four closed trades in the same symbol/family. Open trades and future outcomes are excluded; risk gates still apply.",
+        "last_cycle_at": report.finished_at if report else None,
+        "last_cycle_seconds": (report.finished_at-report.started_at).total_seconds() if report else None,
+        "symbols_checked": len(report.results) if report else 0,
+        "interval_seconds": container.settings.trading_loop_seconds,
+        "local_diagnostics": getattr(container.trading_lab, "last_cycle_diagnostics", {})}
 
 
 @app.get("/health")
