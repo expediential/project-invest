@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-import asyncio
 import os
 import secrets
-from contextlib import asynccontextmanager
-from contextlib import suppress
+from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -24,10 +22,6 @@ from project_invest.services.universe import (
     resolve_symbol_groups,
     resolve_symbols,
     symbol_market_map,
-)
-from project_invest.services.worker import (
-    BackgroundResearchWorker,
-    BackgroundTradingWorker,
 )
 from project_invest.services.portfolio_summary import PortfolioSummaryService
 from project_invest.services.job_queue import LocalResearchJobExecutor, summarize_jobs
@@ -165,144 +159,41 @@ def _interval_stale_after_seconds(interval: str) -> int:
     return int(timedelta(days=3).total_seconds())
 
 
-def _embedded_loops_enabled(container: ServiceContainer) -> bool:
-    return any(
-        [
-            container.settings.research_loop_enabled,
-            container.settings.trading_loop_enabled,
-            container.settings.live_loop_enabled,
-        ]
-    )
-
-
-async def _boot_embedded_workers(
-    app: FastAPI,
-    container: ServiceContainer,
-    resolved_symbols: list[str],
-) -> None:
-    # Defer heavy loop startup until after the API lifecycle is fully online.
-    await asyncio.sleep(0.05)
-    loop_lock = asyncio.Lock()
-    app.state.worker_boot_status = "starting"
-    app.state.worker_startup_error = None
-    app.state.loop_lock = loop_lock
-
-    try:
-        if container.settings.research_loop_enabled:
-            research_worker = BackgroundResearchWorker(
-                research_lab=container.research_lab,
-                interval_seconds=container.settings.research_loop_seconds,
-                symbols=resolved_symbols,
-                execute_trades=False,
-                run_lock=loop_lock,
-                status_repository=container.storage,
-            )
-            await research_worker.start()
-            app.state.research_worker = research_worker
-
-        if container.settings.trading_loop_enabled:
-            trading_worker = BackgroundTradingWorker(
-                trading_lab=container.trading_lab,
-                interval_seconds=container.settings.trading_loop_seconds,
-                symbols=resolved_symbols,
-                run_lock=loop_lock,
-                status_repository=container.storage,
-            )
-            await trading_worker.start()
-            app.state.trading_worker = trading_worker
-
-        if container.settings.live_loop_enabled and not (
-            container.settings.research_loop_enabled or container.settings.trading_loop_enabled
-        ):
-            legacy_worker = BackgroundResearchWorker(
-                research_lab=container.research_lab,
-                interval_seconds=container.settings.live_loop_seconds,
-                symbols=resolved_symbols,
-                execute_trades=True,
-                status_repository=container.storage,
-            )
-            await legacy_worker.start()
-            app.state.legacy_worker = legacy_worker
-
-        app.state.worker_boot_status = "running"
-    except Exception as exc:
-        app.state.worker_boot_status = "error"
-        app.state.worker_startup_error = str(exc)
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     container = build_container(settings)
-    app.state.container = container
-    app.state.market_atlas = MarketAtlas(container.settings.data_root / "atlas")
-    app.state.experiments = ExperimentEngine(container.settings.data_root / "evidence", app.state.market_atlas, container.storage)
-    app.state.started_at = _utc_now()
-    app.state.runtime_monitor = RuntimeMonitor(
-        sample_interval_seconds=container.settings.runtime_monitor_interval_seconds,
-        history_size=container.settings.runtime_monitor_history_size,
-    )
-    app.state.job_executor = None
-    if container.settings.runtime_monitor_enabled:
-        await app.state.runtime_monitor.start()
-    if container.settings.job_executor_enabled and _job_queue_available(container):
-        app.state.job_executor = LocalResearchJobExecutor(
-            storage=container.storage,
-            research_lab=container.research_lab,
-            poll_interval_seconds=container.settings.job_executor_poll_seconds,
-            market_atlas=app.state.market_atlas,
-            experiments=app.state.experiments,
-            job_timeout_seconds=container.settings.local_lite_job_timeout_seconds,
+    async with AsyncExitStack() as cleanup:
+        cleanup.callback(container.close)
+        app.state.container = container
+        app.state.market_atlas = MarketAtlas(container.settings.data_root / "atlas")
+        app.state.experiments = ExperimentEngine(container.settings.data_root / "evidence", app.state.market_atlas, container.storage)
+        app.state.started_at = _utc_now()
+        app.state.runtime_monitor = RuntimeMonitor(
+            sample_interval_seconds=container.settings.runtime_monitor_interval_seconds,
+            history_size=container.settings.runtime_monitor_history_size,
         )
-        await app.state.job_executor.start()
-    app.state.legacy_worker = None
-    app.state.research_worker = None
-    app.state.trading_worker = None
-    app.state.worker_boot_task = None
-    app.state.worker_boot_status = "idle"
-    app.state.worker_startup_error = None
-    resolved_symbols = resolve_symbols(
-        container.settings.research_symbols,
-        container.settings.use_market_universes,
-        container.settings.market_universes,
-    )
-    resolved_groups = resolve_symbol_groups(
-        resolved_symbols,
-        container.settings.symbol_groups,
-        container.settings.symbol_group_size,
-    )
-    app.state.resolved_symbols = resolved_symbols
-    app.state.resolved_groups = resolved_groups
-
-    if _embedded_loops_enabled(container):
-        app.state.worker_boot_status = "scheduled"
-        app.state.worker_boot_task = asyncio.create_task(
-            _boot_embedded_workers(app, container, resolved_symbols)
+        cleanup.push_async_callback(app.state.runtime_monitor.stop)
+        if container.settings.runtime_monitor_enabled:
+            await app.state.runtime_monitor.start()
+        app.state.job_executor = None
+        if container.settings.job_executor_enabled and _job_queue_available(container):
+            executor = LocalResearchJobExecutor(
+                storage=container.storage, research_lab=container.research_lab,
+                poll_interval_seconds=container.settings.job_executor_poll_seconds,
+                market_atlas=app.state.market_atlas, experiments=app.state.experiments,
+                job_timeout_seconds=container.settings.local_lite_job_timeout_seconds,
+            )
+            cleanup.push_async_callback(executor.stop)
+            await executor.start()
+            app.state.job_executor = executor
+        app.state.resolved_symbols = resolve_symbols(
+            container.settings.research_symbols, container.settings.use_market_universes,
+            container.settings.market_universes,
         )
-
-    yield
-
-    worker_boot_task = getattr(app.state, "worker_boot_task", None)
-    if worker_boot_task is not None:
-        worker_boot_task.cancel()
-        with suppress(asyncio.CancelledError):
-            await worker_boot_task
-
-    legacy_worker = getattr(app.state, "legacy_worker", None)
-    research_worker = getattr(app.state, "research_worker", None)
-    trading_worker = getattr(app.state, "trading_worker", None)
-    if legacy_worker is not None:
-        await legacy_worker.stop()
-    if research_worker is not None:
-        await research_worker.stop()
-    if trading_worker is not None:
-        await trading_worker.stop()
-    job_executor = getattr(app.state, "job_executor", None)
-    if job_executor is not None:
-        await job_executor.stop()
-    runtime_monitor = getattr(app.state, "runtime_monitor", None)
-    if runtime_monitor is not None:
-        await runtime_monitor.stop()
-    container.close()
+        app.state.resolved_groups = resolve_symbol_groups(
+            app.state.resolved_symbols, container.settings.symbol_groups, container.settings.symbol_group_size,
+        )
+        yield
 
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
@@ -349,16 +240,13 @@ install_experiment_routes(app, require_operational_access)
 
 
 def _build_launch_hint(
-    embedded_loops_enabled: bool,
     worker_running: bool,
 ) -> str:
-    if embedded_loops_enabled:
-        return "API owns the research and trading loops in this run mode."
     if worker_running:
         return "Standalone workers are running outside the API process."
     return (
         "API-only mode. Automatic research and trading loops are not running here. "
-        "Use run-project-invest.cmd or python -m project_invest launch --host 0.0.0.0 --port 8000 "
+        "Use run-project-invest.cmd or python -m project_invest launch --host 127.0.0.1 --port 8000 "
         "for the full local stack."
     )
 
@@ -411,7 +299,10 @@ def trading_insights(request: Request):
         if record.status == TradeMemoryStatus.CLOSED and record.closed_at and record.closed_at <= now and record.exit_trade_id}
     closed = list(unique.values())
     report = container.storage.load_latest_report(stream="trading")
+    statuses, status_error = _load_runtime_statuses(container)
     return {"closed_trades": len(closed), "win_rate": sum(r.realized_pnl > 0 for r in closed)/len(closed) if closed else None,
+        "worker": _runtime_component_view(statuses.get("trading_worker"), container.settings.trading_loop_seconds),
+        "worker_status_error": status_error,
         "learning_note": "Outcome learning adjusts eligible strategy rankings after at least four closed trades in the same symbol/family. Open trades and future outcomes are excluded; risk gates still apply.",
         "last_cycle_at": report.finished_at if report else None,
         "last_cycle_seconds": (report.finished_at-report.started_at).total_seconds() if report else None,
@@ -423,9 +314,6 @@ def trading_insights(request: Request):
 @app.get("/health")
 async def health(request: Request) -> dict[str, object]:
     container = get_container(request)
-    legacy_worker = getattr(request.app.state, "legacy_worker", None)
-    research_worker = getattr(request.app.state, "research_worker", None)
-    trading_worker = getattr(request.app.state, "trading_worker", None)
     storage_error = None
     try:
         latest_research_report = container.storage.load_latest_report(stream="research")
@@ -458,24 +346,14 @@ async def health(request: Request) -> dict[str, object]:
         "error": "Runtime monitor is disabled.",
     }
     worker_last_error = storage_error or runtime_status_error
-    startup_error = getattr(request.app.state, "worker_startup_error", None)
-    if startup_error:
-        worker_last_error = startup_error
-    for candidate in (legacy_worker, research_worker, trading_worker):
-        last_error = getattr(candidate, "last_error", None)
-        if last_error:
-            worker_last_error = last_error
-            break
     if worker_last_error is None:
         for worker_status in (research_status, trading_status):
             if worker_status["last_error"]:
                 worker_last_error = worker_status["last_error"]
                 break
-    embedded_worker_running = any([legacy_worker, research_worker, trading_worker])
-    worker_running = embedded_worker_running or any(
-        worker["state"] in {"starting", "running"} for worker in (research_status, trading_status)
+    worker_running = any(
+        worker["state"] in {"starting", "running", "idle"} for worker in (research_status, trading_status)
     )
-    embedded_loops_enabled = _embedded_loops_enabled(container)
     return {
         "status": "degraded" if storage_error else "ok",
         "execution_mode": container.settings.execution_mode,
@@ -500,17 +378,13 @@ async def health(request: Request) -> dict[str, object]:
         "confirmation_short_window": container.settings.confirmation_short_window,
         "confirmation_long_window": container.settings.confirmation_long_window,
         "confirmation_min_trend_strength": container.settings.confirmation_min_trend_strength,
-        "legacy_worker_running": legacy_worker is not None,
-        "research_worker_running": research_status["state"] in {"starting", "running"},
-        "trading_worker_running": trading_status["state"] in {"starting", "running"},
-        "embedded_loops_enabled": embedded_loops_enabled,
-        "worker_launch_mode": (
-            "embedded"
-            if embedded_loops_enabled
-            else "standalone"
-        ),
-        "launch_hint": _build_launch_hint(embedded_loops_enabled, worker_running),
-        "embedded_worker_boot_status": getattr(request.app.state, "worker_boot_status", "idle"),
+        "legacy_worker_running": False,
+        "research_worker_running": research_status["state"] in {"starting", "running", "idle"},
+        "trading_worker_running": trading_status["state"] in {"starting", "running", "idle"},
+        "embedded_loops_enabled": False,
+        "worker_launch_mode": "standalone",
+        "launch_hint": _build_launch_hint(worker_running),
+        "embedded_worker_boot_status": "disabled",
         "worker_running": worker_running,
         "worker_last_error": worker_last_error,
         "runtime": {
@@ -686,6 +560,7 @@ async def run_research(request: Request, payload: ResearchRunRequest | None = No
 
 @app.post("/api/trading/run")
 async def run_trading(request: Request, payload: ResearchRunRequest | None = None):
+    from project_invest.storage.operation_lock import OperationBusyError
     require_operational_access(request)
     container = get_container(request)
     symbols = payload.symbols if payload and payload.symbols else None
@@ -693,6 +568,8 @@ async def run_trading(request: Request, payload: ResearchRunRequest | None = Non
         return await container.trading_lab.run_cycle(symbols)
     except HTTPException:
         raise
+    except OperationBusyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Trading cycle failed: {exc}") from exc
 

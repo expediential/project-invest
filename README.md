@@ -9,6 +9,7 @@ Project Invest is an experimental, paper-only quantitative research workspace. I
 ## What works today
 
 - **Simple overview:** portfolio value, saved equity history, decision reasons, completed-trade learning, research queue and open positions. The existing detailed workstation is at `/terminal`; Market Atlas and Alpha Lab remain connected from the top navigation.
+- **Run reliability:** paper cycles reject overlapping API/worker runs; executor ownership prevents a second executor from failing another process's active job. Completed HOLD cycles save portfolio history, and the overview reports worker health with recovery guidance. See [audit evidence and remaining limits](docs/RELIABILITY.md).
 - **Closed-trade feedback:** after at least four completed outcomes for a symbol/strategy family, a bounded, sample-shrunk after-cost adjustment influences eligible strategy rankings. Open/future outcomes are excluded and replayed fills do not create extra examples. This is a rule-based feedback mechanism, not a trained predictive model.
 - **Faster paper checks:** HOLD decisions skip unnecessary confirmation downloads. Potential entries fetch distinct confirmation intervals concurrently (maximum three), with a 20-second timeout per request. Missing, stale or unfinished confirmation data cannot approve an entry. Validation and risk gates still apply.
 
@@ -83,7 +84,7 @@ The Runtime / Compute view samples on a bounded background interval (five second
 .venv\Scripts\python -m project_invest launch --host 127.0.0.1 --port 8000
 ```
 
-Do not run more than one worker of a given role against the same storage until the planned durable lease mechanism exists.
+Use one worker of each role against shared storage. Paper cycles and research-job executors now acquire exclusive operation ownership, but this is not a distributed scheduler or an atomic trade ledger. Restart all existing processes after an update so they use the same coordination protocol.
 
 ### LOCAL-LITE monitoring and jobs
 

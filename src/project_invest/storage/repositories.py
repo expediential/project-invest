@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Protocol
+from typing import ContextManager, Protocol
 
 from project_invest.domain.models import (
     Candle,
@@ -56,6 +56,9 @@ class TradeRepository(Protocol):
 
 
 class ReportRepository(Protocol):
+    def exclusive_operation(self, name: str) -> ContextManager[None]:
+        """Reject a concurrent owner; release ownership when the process exits."""
+
     def save_latest_report(self, report: ResearchCycleReport, stream: str = "research") -> None:
         """Persist the latest research report and any historical copy."""
 
@@ -110,6 +113,9 @@ class RuntimeStatusRepository(Protocol):
 
 
 class ResearchJobRepository(Protocol):
+    def exclusive_operation(self, name: str) -> ContextManager[None]:
+        """Claim the single research executor before recovering or claiming work."""
+
     def create_job(self, job: ResearchJob) -> None:
         """Durably append a queued research job."""
 

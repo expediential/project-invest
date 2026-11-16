@@ -7,7 +7,6 @@ import subprocess
 import time
 from collections import deque
 from datetime import datetime, timezone
-from typing import Any
 
 
 def _utc_now() -> datetime:

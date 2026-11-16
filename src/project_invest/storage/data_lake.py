@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
+from project_invest.storage.operation_lock import file_operation_lock
 
 from project_invest.domain.models import (
     Candle,
@@ -30,6 +31,9 @@ from project_invest.domain.models import (
 
 class LocalDataLake:
     backend_name = "local"
+
+    def exclusive_operation(self, name: str):
+        return file_operation_lock(self.root / "state" / f"{self._sanitize(name)}.operation.lock")
 
     def __init__(self, root: Path) -> None:
         self.root = root

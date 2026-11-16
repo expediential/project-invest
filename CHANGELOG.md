@@ -4,6 +4,17 @@ All notable changes are documented here. This project follows a Keep a Changelog
 
 ## [Unreleased]
 
+### Reliability audit
+
+- Prevented overlapping paper cycles across API and worker processes, and prevented a second executor from recovering another executor's live jobs. Graceful interruption now records a failed job immediately.
+- Persisted portfolio history after HOLD cycles; stale quotes cannot refresh position values or observation timestamps.
+- Fixed undersized cache hits and history truncation; rejected malformed, nonfinite, future-dated and wrong-symbol candles, and preserved mock provenance.
+- Removed unreachable registry selection and the legacy research-order execution branch. Research cycles are now read-only with respect to paper execution and active-position strategy ownership.
+- Added clear worker-state guidance and partial-refresh errors to the overview.
+- Removed unused imports and enabled Ruff's undefined-name, unused-import and related checks in CI.
+- Removed disabled embedded-worker startup code, ensured failed API startup cleans up resources, and counted healthy idle workers as connected.
+- Verified 157 passing tests on Windows, clean Ruff checks and Python compilation; browser refresh displayed saved data and worker guidance without console errors.
+
 ### Usability and paper-trading feedback
 
 - Added a simpler dark overview with real portfolio, decision, job and trade-learning data; retained the detailed terminal and research tools.
@@ -13,7 +24,7 @@ All notable changes are documented here. This project follows a Keep a Changelog
 - Fixed negative-score penalties that previously improved a strategy's adjusted ranking.
 - Validated 132 tests, Python compilation, and browser loading of the overview and existing evidence ledger. The pre-existing Starlette/httpx deprecation warning remains.
 
-The cycle lock is process-local; it is not a distributed execution lease. Production latency and trade profitability are not established by these tests. Run only one worker of each role against shared storage.
+Production latency and trade profitability are not established by these tests. The later reliability audit added shared operation locks; see `docs/RELIABILITY.md` for their scope and remaining limits.
 
 ### Security
 

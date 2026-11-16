@@ -36,24 +36,38 @@ class LocalResearchJobExecutor:
         self.current_job_id: str | None = None
         self.last_error: str | None = None
         self.last_success_at: datetime | None = None
+        self._ownership = None
 
     async def start(self) -> None:
-        self.recover_interrupted_jobs()
-        if self.experiments:
-            self.experiments.recover()
-        if self._task is None:
+        if self._task is not None:
+            return
+        ownership = self.storage.exclusive_operation("research-executor")
+        ownership.__enter__()
+        try:
+            self._recover_interrupted_jobs()
+            if self.experiments:
+                self.experiments.recover()
             self._stop_event.clear()
             self._task = asyncio.create_task(self._run())
+            self._ownership = ownership
+        except BaseException:
+            ownership.__exit__(None, None, None)
+            raise
 
     async def stop(self) -> None:
         self._stop_event.set()
-        if self._task is not None:
-            self._task.cancel()
-            try:
-                await self._task
-            except asyncio.CancelledError:
-                pass
+        try:
+            if self._task is not None:
+                self._task.cancel()
+                try:
+                    await self._task
+                except asyncio.CancelledError:
+                    pass
+        finally:
             self._task = None
+            if self._ownership is not None:
+                self._ownership.__exit__(None, None, None)
+                self._ownership = None
 
     def submit_research(self, symbols: list[str] | None = None, purpose: str = "On-demand research cycle") -> ResearchJob:
         job = ResearchJob(
@@ -81,6 +95,10 @@ class LocalResearchJobExecutor:
 
     def recover_interrupted_jobs(self) -> None:
         """Mark prior-process running work failed; do not silently restart it."""
+        with self.storage.exclusive_operation("research-executor"):
+            self._recover_interrupted_jobs()
+
+    def _recover_interrupted_jobs(self) -> None:
         for job in self.storage.list_jobs():
             if job.status != ResearchJobStatus.RUNNING:
                 continue
@@ -145,6 +163,14 @@ class LocalResearchJobExecutor:
             self.storage.update_job(current)
             self.last_error = None
         except asyncio.CancelledError:
+            current = self.storage.get_job(job.job_id) or job
+            current.status = ResearchJobStatus.FAILED
+            current.failure_reason = "Executor stopped during execution; manual resubmission is required."
+            current.completed_at = _utc_now()
+            current.updated_at = current.completed_at
+            self.storage.update_job(current)
+            if current.job_type == "experiment" and self.experiments:
+                self.experiments.finish(current.job_id, "failed", failure=current.failure_reason)
             raise
         except Exception as exc:
             current = self.storage.get_job(job.job_id) or job

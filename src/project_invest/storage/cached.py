@@ -20,6 +20,9 @@ from project_invest.storage.repositories import ResearchStorage
 
 
 class CachedResearchStorage:
+    def exclusive_operation(self, name: str):
+        return self.durable_storage.exclusive_operation(name)
+
     def __init__(self, durable_storage: ResearchStorage, cache: JsonCache) -> None:
         self.durable_storage = durable_storage
         self.cache = cache
@@ -61,16 +64,10 @@ class CachedResearchStorage:
 
     def save_portfolio(self, portfolio: PortfolioSnapshot) -> None:
         self.durable_storage.save_portfolio(portfolio)
-        self.cache.set("portfolio:latest", portfolio.model_dump(mode="json"))
 
     def load_portfolio(self) -> PortfolioSnapshot | None:
-        cached = self.cache.get("portfolio:latest")
-        if cached is not None:
-            return PortfolioSnapshot.model_validate(cached)
-        portfolio = self.durable_storage.load_portfolio()
-        if portfolio is not None:
-            self.cache.set("portfolio:latest", portfolio.model_dump(mode="json"))
-        return portfolio
+        # Execution decisions must never use a stale or independently written Redis value.
+        return self.durable_storage.load_portfolio()
 
     def load_portfolio_history(self, limit: int | None = None) -> list[PortfolioHistorySnapshot]:
         return self.durable_storage.load_portfolio_history(limit=limit)

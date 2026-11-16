@@ -17,3 +17,6 @@ class PaperExecutionEngine(ExecutionEngine):
     def get_portfolio(self, market_prices: dict[str, float] | None = None) -> PortfolioSnapshot:
         return self.broker.get_portfolio(market_prices)
 
+    def record_portfolio(self, portfolio: PortfolioSnapshot) -> None:
+        self.broker.portfolio_repository.save_portfolio(portfolio)
+

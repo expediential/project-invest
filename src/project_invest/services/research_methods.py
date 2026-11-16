@@ -1,8 +1,7 @@
 """Deterministic, bounded research methods; never submits portfolio orders."""
-import asyncio
 import math
 import random
-from bisect import bisect_left, bisect_right
+from bisect import bisect_left
 from datetime import datetime, timedelta
 from statistics import fmean, stdev
 

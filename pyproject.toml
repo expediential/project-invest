@@ -24,7 +24,11 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
   "pytest>=8.3,<9",
+  "ruff==0.17.5",
 ]
+
+[tool.ruff.lint]
+select = ["F"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

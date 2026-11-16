@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from project_invest.api.experiments import install_experiment_routes
 from project_invest.domain.models import ResearchJobStatus
-from project_invest.services.experiments import ExperimentEngine, ExperimentSpec, digest
+from project_invest.services.experiments import ExperimentEngine, ExperimentSpec
 from project_invest.services.job_queue import LocalResearchJobExecutor
 from project_invest.services.market_atlas import MarketAtlas
 from project_invest.services.market_time import equity_daily_bar, sessions, verified_nse_calendar

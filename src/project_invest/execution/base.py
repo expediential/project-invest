@@ -14,3 +14,6 @@ class ExecutionEngine(Protocol):
     def get_portfolio(self, market_prices: dict[str, float] | None = None) -> PortfolioSnapshot:
         """Return the latest portfolio snapshot for the active mode."""
 
+    def record_portfolio(self, portfolio: PortfolioSnapshot) -> None:
+        """Persist the completed paper cycle's marked portfolio, including HOLD cycles."""
+

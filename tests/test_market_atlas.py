@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from project_invest.api.atlas import install_atlas_routes
 from project_invest.domain.instruments import HistoricalBar, NSECalendar
-from project_invest.domain.models import ResearchJob, ResearchJobStatus
+from project_invest.domain.models import ResearchJobStatus
 from project_invest.providers.base import MarketDataProviderError
 from project_invest.providers.binance import BinanceSpotProvider
 from project_invest.services.job_queue import LocalResearchJobExecutor

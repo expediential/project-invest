@@ -5,20 +5,18 @@ import asyncio
 from time import perf_counter
 from datetime import timedelta
 from project_invest.domain.instruments import RESOLUTIONS
+from project_invest.storage.operation_lock import OperationBusyError
 
 from project_invest.domain.models import (
     BacktestMetrics,
     Candle,
     EvolutionReport,
-    MarketRegime,
     OrderStatus,
     ResearchCycleReport,
     ResearchEvent,
     SignalAction,
     StrategyEvaluation,
     StrategyGenome,
-    StrategyRegistryEntry,
-    StrategyRegistryStatus,
     SymbolResearchResult,
     TradeSignal,
     utc_now,
@@ -103,17 +101,19 @@ class TradingLab:
 
     async def run_cycle(self, symbols: list[str] | None = None) -> ResearchCycleReport:
         if self._cycle_lock.locked():
-            raise RuntimeError("A paper-trading check is already running in this process")
+            raise OperationBusyError("A paper-trading check is already running in this process")
         async with self._cycle_lock:
-            return await self._run_cycle(symbols)
+            with self.report_repository.exclusive_operation("paper-trading"):
+                return await self._run_cycle(symbols)
 
     async def _run_cycle(self, symbols: list[str] | None = None) -> ResearchCycleReport:
-        active_symbols = symbols or self.default_symbols
+        active_symbols = list(dict.fromkeys(symbols or self.default_symbols))
         started_at = utc_now()
         cycle_clock = perf_counter()
         confirmation_requests = 0
         results: list[SymbolResearchResult] = []
         latest_prices: dict[str, float] = {}
+        price_observed_at = {}
         provider_name = getattr(self.ingestion.primary_provider, "name", "unknown")
         latest_report = self.report_repository.load_latest_report(stream="research")
         report_results = {item.symbol: item for item in latest_report.results} if latest_report else {}
@@ -147,8 +147,8 @@ class TradingLab:
                     executed_genome = evolution.champion.genome
                 latest_signal = self.signal_engine.generate_signal(executed_genome, candles, has_position=True)
             else:
-                evaluations = [evolution.champion, *evolution.leaderboard] if evolution else []
-                if evaluations:
+                if base_evolution is not None:
+                    evaluations = [evolution.champion, *evolution.leaderboard]
                     meta_selected, meta_reason = self.meta_strategy_selector.select(
                         [item for item in evaluations if self.promotion_gate.assess(item).approved] or evaluations,
                         strategy_registry,
@@ -166,9 +166,6 @@ class TradingLab:
                             "meta_reason": meta_reason,
                         }
                     )
-                elif strategy_registry:
-                    executed_genome = self._best_registry_genome(strategy_registry, market_regime)
-                    latest_signal = self.signal_engine.generate_signal(executed_genome, candles, has_position=False)
                 else:
                     executed_genome = self._fallback_genome(symbol)
                     latest_signal = TradeSignal(
@@ -182,7 +179,8 @@ class TradingLab:
             alignments = []
             latest_signal = self._apply_execution_market_gate(latest_signal, existing_position is not None)
             step = RESOLUTIONS.get(self.interval, 86400)
-            if (utc_now() - candles[-1].timestamp).total_seconds() > step * 3:
+            data_is_stale = (utc_now() - candles[-1].timestamp).total_seconds() > step * 3
+            if data_is_stale:
                 latest_signal = latest_signal.model_copy(update={"action": SignalAction.HOLD, "confidence": 0.0,
                     "reason": "Stored market data is stale; waiting for a fresh completed candle."})
             if latest_signal.action == SignalAction.BUY and self.multi_timeframe_gate:
@@ -232,7 +230,9 @@ class TradingLab:
 
             evolution = evolution.model_copy(update={"latest_signal": latest_signal, "market_regime": market_regime})
             latest_price = candles[-1].close
-            latest_prices[symbol] = latest_price
+            if not data_is_stale:
+                latest_prices[symbol] = latest_price
+                price_observed_at[symbol] = candles[-1].timestamp + timedelta(seconds=step)
             execution_genome = executed_genome or evolution.champion.genome
             order = self.execution_engine.execute(latest_signal, latest_price, execution_genome)
             post_order_portfolio = self.execution_engine.get_portfolio(latest_prices)
@@ -297,6 +297,12 @@ class TradingLab:
             )
 
         portfolio = self.execution_engine.get_portfolio(latest_prices)
+        portfolio = portfolio.model_copy(update={"positions": {
+            symbol: position.model_copy(update={"last_price_at": price_observed_at[symbol]})
+            if symbol in price_observed_at else position
+            for symbol, position in portfolio.positions.items()
+        }})
+        self.execution_engine.record_portfolio(portfolio)
         report = ResearchCycleReport(
             started_at=started_at,
             finished_at=utc_now(),
@@ -311,28 +317,6 @@ class TradingLab:
             "symbols_evaluated": len(results), "confirmation_requests": confirmation_requests,
             "completed_at": report.finished_at.isoformat()}
         return report
-
-    def _best_registry_genome(
-        self,
-        entries: list[StrategyRegistryEntry],
-        regime: MarketRegime | None,
-    ) -> StrategyGenome:
-        candidates = [entry for entry in entries if entry.status == StrategyRegistryStatus.ACTIVE]
-        if not candidates:
-            candidates = [entry for entry in entries if entry.status == StrategyRegistryStatus.CANDIDATE]
-        if not candidates:
-            candidates = entries
-
-        def score_entry(entry: StrategyRegistryEntry) -> float:
-            return (
-                entry.last_score
-                + (entry.last_validation_sharpe * 0.25)
-                + (entry.cumulative_realized_pnl * 0.01)
-                + (entry.times_selected * 0.02)
-            )
-
-        ranked = sorted(candidates, key=score_entry, reverse=True)
-        return ranked[0].genome
 
     def _fallback_genome(self, symbol: str) -> StrategyGenome:
         return StrategyGenome(strategy_id=f"strat-bootstrap-{symbol}")

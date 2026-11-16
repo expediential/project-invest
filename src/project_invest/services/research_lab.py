@@ -8,7 +8,6 @@ from project_invest.domain.models import (
     OrderStatus,
     ResearchCycleReport,
     ResearchEvent,
-    SignalAction,
     StrategyGenome,
     SymbolResearchResult,
     TradeSignal,
@@ -91,8 +90,10 @@ class ResearchLab:
     async def run_cycle(
         self,
         symbols: list[str] | None = None,
-        execute_trades: bool = True,
+        execute_trades: bool = False,
     ) -> ResearchCycleReport:
+        if execute_trades:
+            raise ValueError("Research cycles cannot execute trades. Use the dedicated paper-trading cycle.")
         active_symbols = symbols or self.default_symbols
         started_at = utc_now()
         results: list[SymbolResearchResult] = []
@@ -121,7 +122,6 @@ class ResearchLab:
             active_genome = self.active_strategy_repository.load_active_strategy(symbol)
             strategy_registry = self.strategy_registry_repository.load_strategy_registry(symbol)
             if existing_position is None and active_genome is not None:
-                self.active_strategy_repository.delete_active_strategy(symbol)
                 active_genome = None
 
             market_regime = self.market_regime_detector.detect(candles)
@@ -179,22 +179,8 @@ class ResearchLab:
             latest_price = candles[-1].close
             latest_prices[symbol] = latest_price
             execution_genome = executed_genome or evolution.champion.genome
-            if execute_trades:
-                order = self.execution_engine.execute(evolution.latest_signal, latest_price, execution_genome)
-                post_order_portfolio = self.execution_engine.get_portfolio(latest_prices)
-                position_active = symbol in post_order_portfolio.positions
-
-                if existing_position is not None and active_genome is None and executed_genome is not None:
-                    self.active_strategy_repository.save_active_strategy(symbol, executed_genome)
-
-                if order.status == OrderStatus.FILLED:
-                    if order.action == SignalAction.BUY and executed_genome is not None:
-                        self.active_strategy_repository.save_active_strategy(symbol, executed_genome)
-                    elif order.action == SignalAction.SELL:
-                        self.active_strategy_repository.delete_active_strategy(symbol)
-            else:
-                order = self._shadow_order(evolution.latest_signal, latest_price, execution_genome)
-                position_active = symbol in current_portfolio.positions
+            order = self._shadow_order(evolution.latest_signal, latest_price, execution_genome)
+            position_active = symbol in current_portfolio.positions
 
             updated_registry = self.strategy_registry_service.update_registry(
                 symbol=symbol,

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import re
+from contextlib import contextmanager
+import hashlib
 from typing import Any
+from project_invest.storage.operation_lock import OperationBusyError
 
 from project_invest.domain.models import (
     Candle,
@@ -23,6 +26,16 @@ from project_invest.domain.models import (
 
 class PostgresResearchStorage:
     backend_name = "postgres"
+
+    @contextmanager
+    def exclusive_operation(self, name: str):
+        key = int.from_bytes(hashlib.sha256(f"{self.schema}:{name}".encode()).digest()[:8], "big", signed=True)
+        # Session lock is released when this dedicated connection closes, including on failure.
+        with self._connect() as conn:
+            acquired = conn.execute("SELECT pg_try_advisory_lock(%s) AS acquired", (key,)).fetchone()["acquired"]
+            if not acquired:
+                raise OperationBusyError(f"Another process is already running {name}.")
+            yield
 
     def __init__(self, dsn: str, schema: str = "project_invest") -> None:
         self.dsn = dsn

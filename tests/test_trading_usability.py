@@ -102,8 +102,11 @@ def test_home_connects_real_views_and_failure_boundaries():
 
 @pytest.mark.parametrize("failure", [False, True])
 def test_buy_confirmation_is_concurrent_and_fails_closed(tmp_path, monkeypatch, failure):
+    from types import SimpleNamespace
     container = configured(tmp_path)
     lab = container.trading_lab
+    monkeypatch.setattr(lab.report_repository, "load_latest_report", lambda stream: SimpleNamespace(
+        results=[SimpleNamespace(symbol="TCS.NS", evolution=lab._fallback_evolution("TCS.NS"))]))
     active = 0
     peak = 0
     calls = []

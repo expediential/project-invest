@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from statistics import mean, pstdev
+from statistics import pstdev
 
 from project_invest.domain.models import Candle, MarketRegime
 

@@ -40,7 +40,7 @@ def _candle(symbol: str, minutes_ago: int) -> Candle:
 
 def test_ingestion_uses_fresh_cache_before_calling_provider(tmp_path: Path) -> None:
     storage = LocalDataLake(tmp_path / "lake")
-    cached = [_candle("RELIANCE.NS", minutes_ago=2)]
+    cached = [_candle("RELIANCE.NS", minutes_ago=2+i*5) for i in range(20)]
     storage.store_candles("RELIANCE.NS", "5m", cached, stage="processed")
     provider = _ProviderSpy(error=AssertionError("provider should not be called when cache is fresh"))
     service = MarketDataIngestionService(provider, storage)
@@ -49,7 +49,7 @@ def test_ingestion_uses_fresh_cache_before_calling_provider(tmp_path: Path) -> N
 
     assert provider_name == "cache"
     assert provider.calls == 0
-    assert len(candles) == 1
+    assert len(candles) == 20
     assert candles[0].symbol == "RELIANCE.NS"
 
 

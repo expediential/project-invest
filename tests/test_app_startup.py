@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from contextlib import nullcontext
 
 from fastapi.testclient import TestClient
 
@@ -11,6 +12,9 @@ from project_invest.domain.models import ResearchJob, ResearchJobStatus, utc_now
 
 class _DummyStorage:
     backend_name = "local"
+
+    def exclusive_operation(self, name):
+        return nullcontext()
 
     def __init__(self) -> None:
         self.candle_reads = 0

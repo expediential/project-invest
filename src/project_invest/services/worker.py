@@ -81,7 +81,7 @@ class BackgroundResearchWorker:
         research_lab: ResearchLab,
         interval_seconds: int,
         symbols: list[str],
-        execute_trades: bool = True,
+        execute_trades: bool = False,
         run_lock: asyncio.Lock | None = None,
         status_repository: RuntimeStatusRepository | None = None,
     ) -> None:
@@ -145,7 +145,7 @@ class BackgroundResearchSupervisor:
         research_lab: ResearchLab,
         interval_seconds: int,
         symbol_groups: list[list[str]],
-        execute_trades: bool = True,
+        execute_trades: bool = False,
         run_lock: asyncio.Lock | None = None,
         status_repository: RuntimeStatusRepository | None = None,
     ) -> None:

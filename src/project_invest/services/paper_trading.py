@@ -1,4 +1,5 @@
 from __future__ import annotations
+from math import isfinite
 
 from project_invest.domain.models import (
     ExecutionMode,
@@ -85,6 +86,8 @@ class PaperBroker:
         return round(total_equity - day_start.total_equity, 4)
 
     def execute_signal(self, signal: TradeSignal, market_price: float, genome: StrategyGenome) -> ExecutionOrder:
+        if not isfinite(market_price) or market_price <= 0:
+            raise ValueError("Paper execution requires a finite, positive market price.")
         portfolio = self.portfolio_repository.load_portfolio()
         if portfolio is None:
             portfolio = PortfolioSnapshot.bootstrap(self.starting_capital)
