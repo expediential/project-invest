@@ -8,6 +8,8 @@ Project Invest is an experimental, paper-only quantitative research workspace. I
 
 ## What works today
 
+- **Crypto automation and compute:** `run-crypto.cmd` starts public Binance data, a separate fractional USDT paper account, recurring research and one-minute paper checks. Five documented algorithm families, allocated-CPU evaluation and optional CUDA candidate screening are implemented. The overview explains validation blockers and offers a compute selector. See [GPU installation, headless Cosmos setup and authenticated Cloudflare access](docs/CRYPTO_COMPUTE.md). Cluster deployment is not configured.
+
 - **Simple overview:** portfolio value, saved equity history, decision reasons, completed-trade learning, research queue and open positions. The existing detailed workstation is at `/terminal`; Market Atlas and Alpha Lab remain connected from the top navigation.
 - **Run reliability:** paper cycles reject overlapping API/worker runs; executor ownership prevents a second executor from failing another process's active job. Completed HOLD cycles save portfolio history, and the overview reports worker health with recovery guidance. See [audit evidence and remaining limits](docs/RELIABILITY.md).
 - **Closed-trade feedback:** after at least four completed outcomes for a symbol/strategy family, a bounded, sample-shrunk after-cost adjustment influences eligible strategy rankings. Open/future outcomes are excluded and replayed fills do not create extra examples. This is a rule-based feedback mechanism, not a trained predictive model.
@@ -20,7 +22,7 @@ Project Invest is an experimental, paper-only quantitative research workspace. I
 - FastAPI workstation dashboard and read-only health/runtime, market, portfolio, trade, event, analytics, portfolio-summary/history, data-quality, and compute-status endpoints.
 - Read-only portfolio-summary/history/position APIs with fee-aware accounting, stored-snapshot performance history, data-quality status, and an honest local/Cosmos compute-status view.
 - Explicit research-only and paper-trading worker modes, local JSON storage, optional Postgres/Redis storage paths, and Yahoo or explicitly opted-in mock data.
-- Basic technical features, three bounded rule-based strategy families, cost-aware backtests, promotion gates, risk limits, and paper portfolio accounting.
+- Basic technical features, five bounded rule-based strategy families, cost-aware backtests, promotion gates, risk limits, and paper portfolio accounting.
 - Point-in-time local sentiment observations and a walk-forward candidate validation path that excludes a final holdout.
 - A bounded `LOCAL-LITE` research queue: one durable, research-only job at a time, with heartbeats, timeout, explicit cancellation requests, and safe interrupted-job recovery.
 - Cached local runtime telemetry for CPU/RAM/disk/network/API-process use, with optional NVIDIA telemetry when `nvidia-smi` is genuinely available.
@@ -31,7 +33,7 @@ Model training, rigorous portfolio optimization, external event ingestion and Co
 
 ```mermaid
 flowchart LR
-  P[Yahoo or explicit test mock provider] --> I[Ingestion and provenance]
+  P[Yahoo, Binance or explicit test mock provider] --> I[Ingestion and provenance]
   I --> S[Local JSON or Postgres storage]
   S --> F[Feature engineering]
   F --> R[Strategy evaluation and validation]

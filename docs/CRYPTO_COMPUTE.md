@@ -1,0 +1,105 @@
+# Crypto paper trading and managed-cluster setup
+
+## Start locally
+
+From an installed Windows checkout, run `run-crypto.cmd` (or double-click it), then open <http://127.0.0.1:8000>. The launcher starts the dashboard, research worker and automatic paper-trading worker. Local controls connect automatically. Stop with Ctrl+C; restart after updating. Stop an older launcher first if it occupies port 8000.
+
+```powershell
+.\run-crypto.cmd
+# Optional: use all CPU cores available to this process.
+.\run-crypto.cmd --compute full-cpu
+# Optional: after installing CUDA PyTorch below.
+.\run-crypto-gpu.cmd
+```
+
+The crypto profile uses public Binance spot candles for BTC/USDT, ETH/USDT and SOL/USDT, a separate simulated 10,000 USDT account in `runtime/crypto_paper`, 15-minute completed candles, hourly entry confirmation, and a paper check every 60 seconds. Research starts immediately and repeats every six hours. Initial research downloads 12,000 candles per symbol and evaluates 20 candidates over three generations; download time and compute determine how long it takes. No exchange credentials are required. Provider failures are reported; this profile never substitutes mock prices.
+
+These launch flags override the corresponding `.env` settings for the child processes only. Other configured validation and risk limits still apply. Do not launch a second profile on the same port. A different account directory keeps stock cash and USDT cash separate.
+
+The overview's **What is blocking a trade?** section reports saved validation evidence. **Latest decisions** reports the actual entry, confirmation, freshness or risk reason. **Next research job uses** selects CPU, allocated CPU cores, or CUDA for that queued job on the server. It does not borrow the phone's GPU or submit a scheduler job. The launcher `--compute` flag controls recurring research workers too.
+
+## What the algorithms and learning do
+
+The source-linked catalog is available at `/api/strategies/catalog`. It seeds moving-average trend, RSI pullback, closing-price channel breakout, Bollinger band reversion and MACD momentum hypotheses. These are bounded implementations inspired by the linked indicator definitions, not replicas of a vendor's complete trading system. Evolution varies parameters and compares cost-aware development and walk-forward results. A final holdout is excluded from candidate validation. Known seeds and saved candidates remain available to subsequent searches.
+
+Closed paper outcomes update the existing bounded, sample-shrunk ranking feedback after at least four examples per symbol/family. Open outcomes do not count. Feedback changes selection among eligible candidates; it does not turn failed validation into approval. Inspect the learning panel for sample counts. No trained predictive neural network or profitability guarantee is implied.
+
+Fractional position sizes fix the whole-coin sizing problem for small BTC accounts. Simulated quantity precision is 0.000001; exchange-specific lot sizes and minimum notional rules are not modeled. The application has no live exchange execution adapter. Fees, slippage, completed-candle stop-loss/take-profit exits, stale-data checks and risk limits still apply. Stop checks occur at completed closes, not continuously inside a candle. At most one fill per symbol per completed candle is permitted during normal persisted operation; see [ledger limitations](RELIABILITY.md) for crash consistency.
+
+More frequent polling does not create new 15-minute candles. A working system may hold cash when evidence is insufficient. Removing those gates would conceal weak results, not improve the strategy.
+
+## CUDA and CPU setup
+
+The default installation needs no PyTorch. Install the optional CUDA wheel inside the same virtual environment, on the actual allocated GPU host:
+
+```bash
+.venv/bin/python -m pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128
+.venv/bin/python -c "from project_invest.services.compute import cuda_info; print(cuda_info())"
+```
+
+On Windows, replace `.venv/bin/python` with `.venv\Scripts\python.exe`. This version/index is documented in [PyTorch's official installation archive](https://pytorch.org/get-started/previous-versions/). Use a site-approved NVIDIA driver and CUDA/Python environment; the preflight performs an actual CUDA operation and fails explicitly if the selected wheel/device cannot run it. The local check used PyTorch 2.11.0+cu128 on an RTX 4050. An RTX 5090 or managed-cluster allocation has not been tested here.
+
+CUDA screens a larger training-only candidate pool in bounded batches before ordinary CPU validation. That screen uses lagged indicator-exposure returns and turnover costs, with simplified proxies for some families; it is not the execution backtest. Full CPU evaluation remains the promotion evidence. GPU mode retains catalog and learned seeds and uses all allocated CPU cores for validation. `full-cpu` parallelizes candidate evaluation without CUDA. Linux process affinity and common Slurm/PBS/SGE CPU allocation variables bound the worker count. Execution is single-node; it does not use other cluster nodes or multiple GPUs.
+
+Neither mode promises continuous 100% GPU usage or a speedup for small jobs. Downloads, persistence and sequential orchestration still take time; GPU screening does not accelerate every step. CPU jobs run off the API event loop. Queue cancellation/timeout can discard a result but does not forcibly kill an already-running Python compute thread; use the scheduler's job controls for hard resource limits.
+
+## Managed Cosmos cluster: administrator checklist
+
+The scheduler and site rules are unknown. Ask the administrator for the scheduler name; an interactive GPU allocation command; account/partition and GPU resource syntax; permitted Python/container modules; persistent storage location and file-lock support; outbound market-data access; and whether a Cloudflare tunnel may run inside a compute job. Do not run research on a shared login node. Do not install a system service on a managed node.
+
+Once an allocation is approved, clone the repository onto approved persistent storage and install:
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -e '.[dev]'
+cp .env.example .env
+# For GPU mode, install and verify the CUDA wheel above inside the allocation.
+bash scripts/run-crypto.sh --compute cuda --host 127.0.0.1 --port 8000
+```
+
+For CPU-only allocations use `--compute full-cpu`. This runs entirely in the terminal. Keep the job alive through the scheduler, not a laptop browser tab. Allocation expiry stops service; stored paper state survives only if the directory is persistent. Run one stack against that directory. NFS/shared filesystem locking must be supported by the site.
+
+If the administrator confirms Slurm, adapt [`deploy/cosmos.slurm.example`](../deploy/cosmos.slurm.example), including partition/account and GPU syntax, then submit from the checkout:
+
+```bash
+sbatch deploy/cosmos.slurm.example
+squeue -u "$USER"
+# Stop the particular allocation when finished:
+scancel JOB_ID
+```
+
+This template requests one GPU and eight CPU cores for eight hours. It is not evidence that Cosmos uses Slurm. For another scheduler, have the administrator translate those resources and run the same shell launcher inside the allocation. No remote cluster has been configured or deployed by this change.
+
+## Phone/laptop access through Cloudflare
+
+Only continue after the cluster permits outbound tunnels. Follow [Cloudflare's locally managed tunnel guide](https://developers.cloudflare.com/tunnel/features/locally-managed-tunnels/create-local-tunnel/) to install `cloudflared`, authenticate, create a named tunnel and route a hostname on your domain. This launcher uses that CLI workflow. Cloudflare also supports dashboard-managed tunnels; they need a separate site-managed connector process.
+
+On your trusted administration machine, the named-tunnel commands are:
+
+```bash
+cloudflared tunnel login
+cloudflared tunnel create invest
+cloudflared tunnel route dns invest invest.example.com
+```
+
+Replace the hostname with yours. Before starting the connector, create a [Cloudflare Access application and allow policy](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) for that hostname restricted to your identity. Configure Access for every path. On the allocated host, place the tunnel JSON credential and the adapted [`deploy/cloudflared.yml.example`](../deploy/cloudflared.yml.example) in the cloudflared configuration location (`~/.cloudflared/config.yml` for the standard CLI setup). Keep credentials outside the repository with owner-only permissions. The connector needs its tunnel credential; do not copy the account-wide `cert.pem` to a shared compute node.
+
+Set a strong `PROJECT_INVEST_API_AUTH_TOKEN` in the server's private `.env` using an editor. To generate one locally, run `.venv/bin/python -c "import secrets; print(secrets.token_urlsafe(32))"`. Save it in a password manager; never paste it into source control, a URL or shared job logs. Protect `.env` with `chmod 600 .env` on Linux.
+
+Then start within the approved allocation:
+
+```bash
+bash scripts/run-crypto.sh --compute cuda --host 127.0.0.1 --port 8000 --tunnel-name invest
+```
+
+Open `https://invest.example.com` on your phone/laptop, complete Cloudflare Access, then enter the app token once. The app issues a Secure, HttpOnly, SameSite cookie lasting 12 hours. Remote mode protects dashboard reads and operational APIs and disables localhost auto-login. The origin stays on loopback; do not bind it to an externally reachable interface. Direct API clients must supply the bearer token and satisfy any Access policy.
+
+The app's `--public` quick-tunnel option also requires a configured token and loopback origin, but it is for temporary tests, not a stable deployment. Prefer the named tunnel plus Access for this use. No tunnel/domain has been created yet. If the cluster disallows tunnels, use its approved gateway or VPN instead.
+
+## Verification evidence
+
+A public-data smoke run collected 12,000 completed BTC/USDT candles, evaluated six candidates for one generation, and completed research plus a paper check in 31 seconds on the local machine. Its champion lost money after costs in validation and was not approved; the paper check stayed on HOLD. This is evidence of functioning data/research/execution paths, not a positive trading result or a benchmark for the full three-symbol profile.
+
+Automated coverage includes fractional cash reconciliation, catalog signals/backtests, CPU process evaluation, CPU/CUDA screening agreement, duplicate-candle fill prevention, and authenticated remote reads/login/logout. Existing closed-outcome learning tests cover bounded adjustments and duplicate outcome rejection. No real exchange order, cluster deployment or tunnel connection was made.
+
+Release verification: 168 tests passed on Windows, including actual CUDA screening followed by CPU process validation and a regression excluding validation/holdout bars from screening. Ruff and compilation passed. Browser checks loaded saved real-data results, verified the compute selector and found no console warnings/errors; mobile overflow was corrected and checked at a 390-pixel viewport.

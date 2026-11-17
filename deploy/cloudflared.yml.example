@@ -1,0 +1,8 @@
+# Copy to the location used by cloudflared on the allocated host.
+# Configure Cloudflare Access for the hostname BEFORE connecting the tunnel.
+tunnel: YOUR_TUNNEL_UUID
+credentials-file: /secure/path/YOUR_TUNNEL_UUID.json
+ingress:
+  - hostname: invest.example.com
+    service: http://127.0.0.1:8000
+  - service: http_status:404

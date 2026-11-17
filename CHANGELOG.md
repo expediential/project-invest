@@ -4,6 +4,16 @@ All notable changes are documented here. This project follows a Keep a Changelog
 
 ## [Unreleased]
 
+### Crypto automation and optional compute
+
+- Added an isolated USDT crypto paper profile with public completed Binance candles, fractional sizing, recurring research and one-minute paper checks.
+- Added documented SMA, RSI, price-channel, Bollinger and MACD seeds; CPU process evaluation and optional CUDA candidate screening preserve independent validation and closed-trade feedback.
+- Added saved validation blockers and server compute selection to the overview. Research CPU work no longer blocks the API event loop.
+- Added completed-candle stop/take-profit exits and prevented repeated paper fills on the same symbol/candle.
+- Protected remote dashboard reads and actions with token login and secure cookies; disabled local auto-login in tunnel mode and corrected the public launcher.
+- Added a headless shell launcher, an illustrative Slurm allocation and named-tunnel configuration, plus managed Cosmos setup instructions. No cluster or tunnel is deployed.
+- Verified 168 Windows tests, including CUDA on the available RTX 4050; fixed mobile overflow and checked dashboard refresh with saved public-market data. GPU screening excludes every candidate's validation and final holdout rows.
+
 ### Reliability audit
 
 - Prevented overlapping paper cycles across API and worker processes, and prevented a second executor from recovering another executor's live jobs. Graceful interruption now records a failed job immediately.
