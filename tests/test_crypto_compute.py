@@ -109,7 +109,7 @@ def candles(count=360):
 def test_catalog_families_execute_and_backtest_fractional_positions(tmp_path):
     container = configured(tmp_path)
     rows = candles()
-    assert len({genome.family for genome in catalog_genomes()}) == 5
+    assert len({genome.family for genome in catalog_genomes()}) == 6
     for genome in catalog_genomes():
         assert (
             container.signal_engine.generate_signal(genome, rows).symbol == "BTC/USDT"
@@ -128,8 +128,8 @@ def test_process_parallel_evolution_matches_serial_metrics(tmp_path):
     container = configured(tmp_path)
     rows = candles(160)
     engine = container.evolution_engine
-    # Identical initial genomes: include all five catalog entries plus a fixed sixth seed.
-    seeds = [StrategyGenome(strategy_id="sixth")]
+    # Identical initial genomes: all catalog entries plus two fixed exploration seeds.
+    seeds = [StrategyGenome(strategy_id="extra-one"), StrategyGenome(strategy_id="extra-two")]
     serial = engine.evolve("BTC/USDT", rows, seed_genomes=seeds)
     engine.processes = 2
     parallel = engine.evolve("BTC/USDT", rows, seed_genomes=seeds)
@@ -171,7 +171,7 @@ def test_remote_login_protects_reads_and_operations(tmp_path, monkeypatch):
         assert "Remote session connected" in client.get("/").text
         assert 'id="token"' not in client.get("/").text
         assert client.get("/api/strategies/readiness").json()["symbols"] == []
-        assert len(client.get("/api/strategies/catalog").json()["algorithms"]) == 5
+        assert len(client.get("/api/strategies/catalog").json()["algorithms"]) == 6
         client.delete("/api/session")
         assert client.get("/api/portfolio/summary").status_code == 401
 

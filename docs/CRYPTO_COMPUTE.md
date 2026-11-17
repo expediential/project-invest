@@ -22,7 +22,7 @@ The overview's **What is blocking a trade?** section reports saved validation ev
 
 ## What the algorithms and learning do
 
-The source-linked catalog is available at `/api/strategies/catalog`. It seeds moving-average trend, RSI pullback, closing-price channel breakout, Bollinger band reversion and MACD momentum hypotheses. These are bounded implementations inspired by the linked indicator definitions, not replicas of a vendor's complete trading system. Evolution varies parameters and compares cost-aware development and walk-forward results. A final holdout is excluded from candidate validation. Known seeds and saved candidates remain available to subsequent searches.
+The source-linked catalog is available at `/api/strategies/catalog`. It seeds moving-average trend, RSI pullback, closing-price channel breakout, Bollinger band reversion, MACD momentum and Donchian high/low channel hypotheses. These are bounded implementations inspired by the linked indicator definitions, not replicas of a vendor's complete trading system. Evolution varies parameters and compares cost-aware development and walk-forward results. A final holdout is excluded from candidate validation. Known seeds and saved candidates remain available to subsequent searches.
 
 Closed paper outcomes update the existing bounded, sample-shrunk ranking feedback after at least four examples per symbol/family. Open outcomes do not count. Feedback changes selection among eligible candidates; it does not turn failed validation into approval. Inspect the learning panel for sample counts. No trained predictive neural network or profitability guarantee is implied.
 

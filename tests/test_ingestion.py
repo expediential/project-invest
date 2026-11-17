@@ -40,15 +40,16 @@ def _candle(symbol: str, minutes_ago: int) -> Candle:
 
 def test_ingestion_uses_fresh_cache_before_calling_provider(tmp_path: Path) -> None:
     storage = LocalDataLake(tmp_path / "lake")
-    cached = [_candle("RELIANCE.NS", minutes_ago=2+i*5) for i in range(20)]
-    storage.store_candles("RELIANCE.NS", "5m", cached, stage="processed")
-    provider = _ProviderSpy(error=AssertionError("provider should not be called when cache is fresh"))
+    cached = [_candle("RELIANCE.NS", minutes_ago=6+i*5) for i in range(20)]
+    provider = _ProviderSpy(candles=cached)
     service = MarketDataIngestionService(provider, storage)
+    asyncio.run(service.ingest_symbol("RELIANCE.NS", "5m", 20))
+    provider.error = AssertionError("provider should not be called when verified cache is fresh")
 
     provider_name, candles = asyncio.run(service.ingest_symbol("RELIANCE.NS", "5m", 20))
 
     assert provider_name == "cache"
-    assert provider.calls == 0
+    assert provider.calls == 1
     assert len(candles) == 20
     assert candles[0].symbol == "RELIANCE.NS"
 
@@ -66,3 +67,30 @@ def test_ingestion_falls_back_to_cache_when_provider_fails(tmp_path: Path) -> No
     assert provider.calls == 1
     assert len(candles) == 1
     assert candles[0].symbol == "TCS.NS"
+    assert "429" in service.last_fetch_errors[("TCS.NS", "5m")]
+
+
+def test_forming_bar_is_not_saved_as_completed_and_restart_revalidates(tmp_path):
+    storage = LocalDataLake(tmp_path / "lake")
+    provider = _ProviderSpy([_candle("TCS.NS", 6), _candle("TCS.NS", 1)])
+    service = MarketDataIngestionService(provider, storage)
+    _, rows = asyncio.run(service.ingest_symbol("TCS.NS", "5m", 1))
+    assert len(rows) == 1
+    assert rows[0].timestamp == provider.candles[0].timestamp
+    assert len(storage.load_candles("TCS.NS", "5m", stage="processed")) == 1
+    restarted = MarketDataIngestionService(provider, storage)
+    asyncio.run(restarted.ingest_symbol("TCS.NS", "5m", 1))
+    assert provider.calls == 2
+
+
+def test_fetch_error_is_cleared_after_successful_refresh(tmp_path):
+    storage = LocalDataLake(tmp_path / "lake")
+    storage.store_candles("TCS.NS", "5m", [_candle("TCS.NS", 50)], stage="processed")
+    provider = _ProviderSpy(error=MarketDataProviderError("rate limited"))
+    service = MarketDataIngestionService(provider, storage)
+    asyncio.run(service.ingest_symbol("TCS.NS", "5m", 1))
+    provider.error = None
+    provider.candles = [_candle("TCS.NS", 6)]
+    asyncio.run(service.ingest_symbol("TCS.NS", "5m", 1))
+    assert not service.last_fetch_errors
+    assert provider.calls == 2

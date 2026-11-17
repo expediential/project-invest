@@ -8,6 +8,7 @@ import httpx
 
 from project_invest.domain.models import Candle
 from project_invest.providers.base import MarketDataProviderError
+from project_invest.services.market_quotes import MarketQuote
 
 
 class YahooFinanceProvider:
@@ -15,6 +16,7 @@ class YahooFinanceProvider:
 
     def __init__(self, timeout_seconds: float = 15.0) -> None:
         self.timeout_seconds = timeout_seconds
+        self.market_states = {}
         self.headers = {
             "User-Agent": (
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -26,6 +28,33 @@ class YahooFinanceProvider:
             "Origin": "https://finance.yahoo.com",
             "Referer": "https://finance.yahoo.com/",
         }
+
+    def _market_state(self, symbol, meta):
+        regular = (meta.get("currentTradingPeriod") or {}).get("regular") or {}
+        now = datetime.now(timezone.utc).timestamp()
+        state = "unknown"
+        if regular.get("start") is not None and regular.get("end") is not None:
+            state = "open" if regular["start"] <= now < regular["end"] else "closed"
+        self.market_states[symbol] = state
+        return state
+
+    async def fetch_quote(self, symbol: str) -> MarketQuote:
+        payload = await self._fetch_payload(
+            f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}",
+            {"interval": "1m", "range": "1d", "includePrePost": "false"})
+        chart = payload.get("chart", {})
+        if chart.get("error") or not chart.get("result"):
+            raise MarketDataProviderError("Yahoo quote unavailable")
+        meta = chart["result"][0].get("meta", {})
+        if meta.get("symbol", "").upper() != symbol.upper():
+            raise MarketDataProviderError("Yahoo quote symbol mismatch")
+        if not meta.get("regularMarketTime") or not meta.get("currency"):
+            raise MarketDataProviderError("Yahoo quote timestamp or currency missing")
+        return MarketQuote(symbol=symbol, price=meta.get("regularMarketPrice"),
+            currency=meta["currency"], source=self.name,
+            observed_at=datetime.fromtimestamp(meta["regularMarketTime"], timezone.utc),
+            market_state=self._market_state(symbol, meta),
+            note="Yahoo regular-session quote; exchange/provider delays may apply.")
 
     async def fetch_candles(self, symbol: str, interval: str, lookback_bars: int) -> list[Candle]:
         now = datetime.now(timezone.utc)
@@ -54,6 +83,7 @@ class YahooFinanceProvider:
             raise MarketDataProviderError(f"No Yahoo data returned for {symbol}.")
 
         result = results[0]
+        self._market_state(symbol, result.get("meta", {}))
         timestamps = result.get("timestamp") or []
         quote = ((result.get("indicators") or {}).get("quote") or [{}])[0]
         opens = quote.get("open") or []
@@ -128,7 +158,7 @@ class YahooFinanceProvider:
 
         if interval.endswith("m") and interval[:-1].isdigit():
             interval_minutes = int(interval[:-1])
-            return timedelta(days=self._intraday_calendar_days(lookback_bars, interval_minutes, max_days=60))
+            return timedelta(days=self._intraday_calendar_days(lookback_bars, interval_minutes, max_days=7 if interval_minutes == 1 else 60))
 
         if interval.endswith("h") and interval[:-1].isdigit():
             interval_minutes = int(interval[:-1]) * 60

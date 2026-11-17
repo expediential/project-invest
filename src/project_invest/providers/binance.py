@@ -8,6 +8,7 @@ import httpx
 from project_invest.domain.instruments import HistoricalBar, Instrument, RESOLUTIONS
 from project_invest.providers.base import MarketDataProviderError
 from project_invest.domain.models import Candle
+from project_invest.services.market_quotes import MarketQuote
 
 
 class BinanceSpotProvider:
@@ -30,6 +31,19 @@ class BinanceSpotProvider:
         rows = await self.history(instrument, interval, start, end)
         return [Candle(symbol=symbol, timestamp=row.open_time, open=row.open, high=row.high,
             low=row.low, close=row.close, volume=row.volume, data_source=self.name) for row in rows[-lookback_bars:]]
+
+    async def fetch_quote(self, symbol: str) -> MarketQuote:
+        if symbol not in self._instruments:
+            self._instruments[symbol] = await self.instrument(symbol)
+        instrument = self._instruments[symbol]
+        async with httpx.AsyncClient(base_url=self.base_url, timeout=10, transport=self.transport) as client:
+            rows = await self._get(client, "/api/v3/aggTrades", {"symbol": instrument.native_symbol, "limit": 1})
+        if not isinstance(rows, list) or not rows:
+            raise MarketDataProviderError("No recent public spot trades returned")
+        return MarketQuote(symbol=symbol, price=rows[-1]["p"], currency=instrument.quote_currency,
+            source=self.name, observed_at=datetime.fromtimestamp(int(rows[-1]["T"])/1000, timezone.utc),
+            market_state="open" if instrument.status == "TRADING" else "closed",
+            note="Latest public Binance spot trade; polling can miss intermediate ticks.")
 
     async def _get(self, client, path, params):
         for attempt in range(3):

@@ -196,10 +196,19 @@ class TradingLab:
                     "reason":"A paper fill already used this completed candle; waiting for new market evidence."})
             latest_signal = self._apply_execution_market_gate(latest_signal, existing_position is not None)
             step = RESOLUTIONS.get(self.interval, 86400)
-            data_is_stale = (utc_now() - candles[-1].timestamp).total_seconds() > step * 3
+            fetch_error = getattr(self.ingestion, "last_fetch_errors", {}).get((symbol, self.interval))
+            data_is_stale = bool(fetch_error) or (utc_now() - candles[-1].timestamp).total_seconds() > step * 3
             if data_is_stale:
+                state = getattr(self.ingestion.primary_provider, "market_states", {}).get(symbol)
+                reason = (
+                    f"Market-data refresh failed: {fetch_error}. Automatic checks will retry; cached prices cannot authorize a fill."
+                    if fetch_error else
+                    "Market session is closed; waiting for the next session's completed candle. Quotes show the last reported price."
+                    if state == "closed" else
+                    "Provider has not supplied a fresh completed candle; automatic checks will retry. See the quote feed for current prices and timestamps."
+                )
                 latest_signal = latest_signal.model_copy(update={"action": SignalAction.HOLD, "confidence": 0.0,
-                    "reason": "Stored market data is stale; waiting for a fresh completed candle."})
+                    "reason": reason})
             if latest_signal.action == SignalAction.BUY and self.multi_timeframe_gate:
                 intervals = list(dict.fromkeys(self.multi_timeframe_gate.intervals))
                 semaphore = asyncio.Semaphore(3)

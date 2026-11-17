@@ -16,26 +16,37 @@ class MarketDataIngestionService:
     ) -> None:
         self.primary_provider = primary_provider
         self.candle_repository = candle_repository
+        self.last_fetch_errors: dict[tuple[str, str], str] = {}
+        self._verified_intervals: set[tuple[str, str]] = set()
 
     async def ingest_symbol(self, symbol: str, interval: str, lookback_bars: int) -> tuple[str, list[Candle]]:
         if lookback_bars <= 0:
             raise ValueError("lookback_bars must be positive")
         cached_candles = self._load_cached_candles(symbol, interval)
-        if len(cached_candles) >= lookback_bars and self._cache_is_fresh(cached_candles, interval):
+        key = (symbol, interval)
+        if (key in self._verified_intervals and key not in self.last_fetch_errors
+                and len(cached_candles) >= lookback_bars and self._cache_is_fresh(cached_candles, interval)):
             return "cache", cached_candles[-lookback_bars:]
 
         provider_name = getattr(self.primary_provider, "name", "unknown")
         try:
             candles = await self.primary_provider.fetch_candles(symbol, interval, lookback_bars)
         except MarketDataProviderError as primary_error:
+            self.last_fetch_errors[key] = str(primary_error)[:200]
             if cached_candles:
                 return "cache", cached_candles[-lookback_bars:]
 
             raise MarketDataProviderError(f"{symbol} {interval}: {primary_error}") from primary_error
 
         normalized = self._normalize([bar for bar in candles if bar.symbol == symbol], provider_name)
+        cutoff = datetime.now(timezone.utc) - self._interval_to_timedelta(interval)
+        normalized = [bar for bar in normalized if bar.timestamp <= cutoff]
         if not normalized:
-            raise MarketDataProviderError(f"{symbol} {interval}: provider returned no valid candles.")
+            self.last_fetch_errors[key] = "Provider returned no valid completed candles."
+            raise MarketDataProviderError(f"{symbol} {interval}: provider returned no valid completed candles.")
+        self.last_fetch_errors.pop(key, None)
+        self._verified_intervals.add(key)
+        cached_candles = [bar for bar in cached_candles if bar.timestamp <= cutoff]
         merged = self._normalize([*cached_candles, *normalized])
         self.candle_repository.store_candles(symbol, interval, merged, stage="raw")
         self.candle_repository.store_candles(symbol, interval, merged, stage="processed")
@@ -75,9 +86,10 @@ class MarketDataIngestionService:
             return False
 
         last_timestamp = candles[-1].timestamp
-        max_age = self._interval_to_timedelta(interval) * 1.15
-        max_age = max(max_age, timedelta(minutes=1))
-        return timedelta(0) <= datetime.now(timezone.utc) - last_timestamp <= max_age
+        step = self._interval_to_timedelta(interval)
+        # Timestamps denote bar OPEN. A completed bar is current until the next
+        # bar closes, then must be fetched again (including its final OHLCV).
+        return step <= datetime.now(timezone.utc) - last_timestamp < step * 2
 
     def _interval_to_timedelta(self, interval: str) -> timedelta:
         if interval.endswith("m") and interval[:-1].isdigit():

@@ -35,6 +35,7 @@ class StrategyFamily(str, Enum):
     BREAKOUT = "breakout"
     BOLLINGER = "bollinger"
     MACD = "macd"
+    DONCHIAN = "donchian"
 
 
 class MarketRegime(str, Enum):

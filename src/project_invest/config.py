@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     environment: Literal["development", "test", "production"] = "development"
     execution_mode: Literal["paper"] = "paper"
     market_data_provider: Literal["yahoo", "mock", "binance"] = "yahoo"
+    market_quote_refresh_seconds: int = Field(default=10, ge=5, le=300)
+    market_quote_max_symbols: int = Field(default=12, ge=1, le=50)
     paper_quantity_step: float = Field(default=1, gt=0, le=1)
     research_processes: int = Field(default=1, ge=1, le=256)
     compute_mode: Literal["cpu", "full-cpu", "cuda"] = "cpu"

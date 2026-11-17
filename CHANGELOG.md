@@ -4,6 +4,13 @@ All notable changes are documented here. This project follows a Keep a Changelog
 
 ## [Unreleased]
 
+### Market quotes and algorithm library
+
+- Added independent, bounded Yahoo/Binance quote polling and an automatically refreshing overview with provider timestamps, closed-session, delayed and disconnected states.
+- Revalidate candle caches at worker startup, exclude forming bars from new decision history, and explain provider failures without authorizing fills from failed refreshes.
+- Added Donchian high/low channel signals, CPU backtesting/CUDA screening integration and readable algorithm rules; retained closed-trade feedback for all six families.
+- Fixed neutral RSI for flat prices and zero-RSI handling; removed the hard-coded five-family population assumption.
+
 ### Repository privacy and licensing
 
 - Changed `expediential/project-invest` from public to private, verified through GitHub's API on 2026-11-17.

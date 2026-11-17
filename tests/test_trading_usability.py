@@ -54,16 +54,17 @@ def test_completed_candle_filter(tmp_path):
     container.close()
 
 
-def test_closed_outcome_learning_is_bounded_and_excludes_future(tmp_path):
+@pytest.mark.parametrize("family", [StrategyFamily.TREND_FOLLOWING, StrategyFamily.DONCHIAN])
+def test_closed_outcome_learning_is_bounded_and_excludes_future(tmp_path, family):
     store = LocalDataLake(tmp_path)
     now = datetime.now(timezone.utc)
     for i in range(5):
-        store.save_trade_memory(TradeMemoryRecord(symbol="TCS.NS", strategy_id="strategy", strategy_family=StrategyFamily.TREND_FOLLOWING,
+        store.save_trade_memory(TradeMemoryRecord(symbol="TCS.NS", strategy_id="strategy", strategy_family=family,
             entry_trade_id=f"entry{i}", exit_trade_id=f"exit{i}", status=TradeMemoryStatus.CLOSED,
             opened_at=now-timedelta(days=2), closed_at=now-timedelta(days=1) if i<4 else now+timedelta(days=1),
             quantity=1, entry_price=100, realized_pnl=10 if i<4 else -10000, return_pct=10 if i<4 else -10000))
     bias = TradeMemoryService(store).outcome_bias("TCS.NS", now)
-    assert 0 < bias["trend_following"] <= .15
+    assert 0 < bias[family.value] <= .15
     assert TradeMemoryService(store).outcome_bias("OTHER.NS", now) == {}
     assert TradeMemoryService(store).outcome_bias("TCS.NS", now, min_records=6) == {}
 
@@ -167,4 +168,30 @@ def test_insights_exclude_future_and_duplicate_outcomes(tmp_path):
     result = trading_insights(request)
     assert result["closed_trades"] == 1 and result["win_rate"] == 1
     assert result["last_cycle_at"] is None
+    container.close()
+
+
+@pytest.mark.parametrize("fetch_failure", [False, True])
+def test_closed_session_or_failed_refresh_does_not_execute_exit(tmp_path, monkeypatch, fetch_failure):
+    container = configured(tmp_path)
+    genome = StrategyGenome(strategy_id="held")
+    bought = container.execution_engine.execute(TradeSignal(symbol="TCS.NS", action=SignalAction.BUY,
+        confidence=1, strategy_id="held", reason="fixture"), 100, genome)
+    assert bought.status == OrderStatus.FILLED
+    now = datetime.now(timezone.utc)
+    rows = [Candle(symbol="TCS.NS", timestamp=now-timedelta(minutes=(6 if fetch_failure else 60)+i*5),
+        open=100, high=101, low=99, close=100, volume=1, data_source="yahoo") for i in range(80)][::-1]
+    async def ingest(*args):
+        if fetch_failure:
+            container.ingestion.last_fetch_errors[("TCS.NS", "5m")] = "provider rate limit"
+        return "cache", rows
+    monkeypatch.setattr(container.ingestion, "ingest_symbol", ingest)
+    container.ingestion.primary_provider.market_states = {"TCS.NS": "closed"}
+    monkeypatch.setattr(container.signal_engine, "generate_signal", lambda *args, **kwargs:
+        TradeSignal(symbol="TCS.NS", action=SignalAction.SELL, confidence=1, strategy_id="held", reason="fixture"))
+    report = asyncio.run(container.trading_lab.run_cycle(["TCS.NS"]))
+    order = report.results[0].latest_order
+    assert order.status != OrderStatus.FILLED
+    assert ("refresh failed" if fetch_failure else "session is closed") in order.note
+    assert "TCS.NS" in container.execution_engine.get_portfolio().positions
     container.close()

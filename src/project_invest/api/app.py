@@ -27,6 +27,7 @@ from project_invest.services.portfolio_summary import PortfolioSummaryService
 from project_invest.services.job_queue import LocalResearchJobExecutor, summarize_jobs
 from project_invest.services.runtime_monitor import RuntimeMonitor
 from project_invest.services.market_atlas import MarketAtlas
+from project_invest.services.market_quotes import MarketQuoteFeed
 from project_invest.api.atlas import install_atlas_routes
 from project_invest.services.experiments import ExperimentEngine
 from project_invest.api.experiments import install_experiment_routes
@@ -191,6 +192,14 @@ async def lifespan(app: FastAPI):
         app.state.resolved_groups = resolve_symbol_groups(
             app.state.resolved_symbols, container.settings.symbol_groups, container.settings.symbol_group_size,
         )
+        app.state.quote_feed = MarketQuoteFeed(
+            getattr(getattr(container, "ingestion", None), "primary_provider", None),
+            app.state.resolved_symbols,
+            refresh_seconds=container.settings.market_quote_refresh_seconds,
+            max_symbols=container.settings.market_quote_max_symbols,
+        )
+        cleanup.push_async_callback(app.state.quote_feed.stop)
+        await app.state.quote_feed.start()
         yield
 
 
@@ -736,6 +745,11 @@ async def trade_memory_summary(request: Request, limit: int = Query(default=500,
     container = get_container(request)
     records = container.storage.load_trade_memory(limit=limit)
     return container.analytics.build_trade_memory_summary(records)
+
+
+@app.get("/api/quotes")
+def market_quotes(request: Request):
+    return request.app.state.quote_feed.snapshot()
 
 
 @app.get("/api/market/{symbol}")

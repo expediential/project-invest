@@ -85,12 +85,13 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda"):
                 active = close < long - 2 * std
             elif family == "mean_reversion":
                 active = close < short * (1 - genome.mean_reversion_threshold)
-            elif family == "breakout":
+            elif family in {"breakout", "donchian"}:
                 prior = torch.full_like(close, float("inf"))
-                window = genome.breakout_lookback
+                window = genome.long_window if family == "donchian" else genome.breakout_lookback
+                values = torch.tensor([bar.high for bar in candles], device=device, dtype=close.dtype) if family == "donchian" else close
                 if len(close) > window:
-                    prior[window:] = close[:-1].unfold(0, window, 1).amax(1)
-                active = close > prior * (1 + genome.breakout_buffer)
+                    prior[window:] = values[:-1].unfold(0, window, 1).amax(1)
+                active = close > prior * (1 + (0 if family == "donchian" else genome.breakout_buffer))
             else:
                 # MA spread is deliberately only a proxy for MACD in this screen.
                 active = short > long * (1 + genome.momentum_threshold / 28)

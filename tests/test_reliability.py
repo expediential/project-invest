@@ -165,10 +165,11 @@ def test_short_cache_fetches_and_refresh_preserves_longer_history(tmp_path):
     service = MarketDataIngestionService(provider, storage)
     _, candles = asyncio.run(service.ingest_symbol("TCS.NS", "5m", 20))
     assert provider.calls == 1 and len(candles) == 20
-    assert len(storage.load_candles("TCS.NS", "5m", "processed")) == 41
+    # The old forming cache row and the provider's unfinished row are excluded.
+    assert len(storage.load_candles("TCS.NS", "5m", "processed")) == 39
     asyncio.run(service.ingest_symbol("TCS.NS", "5m", 5))
     assert provider.calls == 1
-    assert len(storage.load_candles("TCS.NS", "5m", "processed")) == 41
+    assert len(storage.load_candles("TCS.NS", "5m", "processed")) == 39
 
 
 @pytest.mark.parametrize("updates", [{"close": float("nan")}, {"volume": float("inf")},

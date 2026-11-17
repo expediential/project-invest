@@ -21,6 +21,8 @@ class StrategyLibrary:
         candles: list[Candle],
         has_position: bool,
     ) -> TradeSignal:
+        if genome.family == StrategyFamily.DONCHIAN:
+            return self._donchian_signal(genome, candles, has_position)
         if genome.family == StrategyFamily.BOLLINGER:
             return self._bollinger_signal(genome, candles, has_position)
         if genome.family == StrategyFamily.MACD:
@@ -30,6 +32,16 @@ class StrategyLibrary:
         if genome.family == StrategyFamily.BREAKOUT:
             return self._breakout_signal(genome, candles, has_position)
         return self._trend_following_signal(genome, candles, has_position)
+
+    def _donchian_signal(self, genome, candles, has_position):
+        upper = max(bar.high for bar in candles[-genome.long_window-1:-1])
+        lower = min(bar.low for bar in candles[-genome.short_window-1:-1])
+        close = candles[-1].close
+        action = (SignalAction.SELL if has_position and close < lower else
+                  SignalAction.BUY if not has_position and close > upper else SignalAction.HOLD)
+        return TradeSignal(symbol=candles[-1].symbol, strategy_id=genome.strategy_id,
+            action=action, confidence=0.7 if action != SignalAction.HOLD else 0.0,
+            reason=f"Donchian {genome.long_window}/{genome.short_window}: close {close:.4f}, prior high {upper:.4f}, exit low {lower:.4f}. Current bar excluded from channels.")
 
     def _bollinger_signal(self, genome, candles, has_position):
         closes = [bar.close for bar in candles[-genome.long_window:]]
@@ -130,7 +142,7 @@ class StrategyLibrary:
             max(
                 0.05,
                 abs(deviation) * 18
-                + (max(0.0, (genome.rsi_entry_threshold - (rsi or genome.rsi_entry_threshold)) / 25) * 1.8),
+                + (max(0.0, (genome.rsi_entry_threshold - (rsi if rsi is not None else genome.rsi_entry_threshold)) / 25) * 1.8),
             ),
         )
 
@@ -233,6 +245,6 @@ class StrategyLibrary:
         average_loss = sum(losses) / window if losses else 0.0
 
         if average_loss == 0:
-            return 100.0
+            return 100.0 if average_gain > 0 else 50.0
         relative_strength = average_gain / average_loss
         return 100 - (100 / (1 + relative_strength))
