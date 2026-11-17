@@ -50,6 +50,8 @@ Windows PowerShell:
 
 For an already installed checkout, start everything with `.\run-project-invest.cmd` (or double-click that file). It launches the local API and workers and connects local controls automatically. Restart the launcher after updating the code. First-time installation follows below.
 
+The launcher now supervises its children: heartbeats continue while workers wait, failed checks retry, and exited/stale/overlong workers are replaced with backoff. Paper checks run at startup and every minute. Every completed paper position (win or loss) wakes research; new research wakes another paper check. Keep the CMD window and computer running. See [automatic operation and recovery](docs/AUTOMATIC_RUNTIME.md).
+
 ```powershell
 python -m venv .venv
 .venv\Scripts\python -m pip install -e .[dev]
@@ -86,7 +88,7 @@ The Runtime / Compute view samples on a bounded background interval (five second
 .venv\Scripts\python -m project_invest launch --host 127.0.0.1 --port 8000
 ```
 
-Use one worker of each role against shared storage. Paper cycles and research-job executors now acquire exclusive operation ownership, but this is not a distributed scheduler or an atomic trade ledger. Restart all existing processes after an update so they use the same coordination protocol.
+Use one launcher and one worker of each role against shared storage. Ownership checks prevent duplicate stacks, worker roles, paper cycles and research cycles. Local fills use a recoverable journal; PostgreSQL fills use a transaction. Events and learning records are separate, with missing trade memory reconciled from committed fills. Restart all existing processes after this update so they use the same locking protocol.
 
 ### LOCAL-LITE monitoring and jobs
 

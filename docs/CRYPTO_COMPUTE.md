@@ -4,6 +4,8 @@
 
 From an installed Windows checkout, run `run-crypto.cmd` (or double-click it), then open <http://127.0.0.1:8000>. The launcher starts the dashboard, research worker and automatic paper-trading worker. Local controls connect automatically. Stop with Ctrl+C; restart after updating. Stop an older launcher first if it occupies port 8000.
 
+Workers now send heartbeats while idle and the launcher restarts failed/stale workers. Closing a paper position wakes research within the five-second event poll; completed research wakes a fresh trading check. A fill journal and stored candle provenance prevent interrupted cycles from simply replaying a completed candle. Read [automatic operation and its limits](AUTOMATIC_RUNTIME.md).
+
 ```powershell
 .\run-crypto.cmd
 # Optional: use all CPU cores available to this process.

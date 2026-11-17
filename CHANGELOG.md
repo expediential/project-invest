@@ -4,6 +4,15 @@ All notable changes are documented here. This project follows a Keep a Changelog
 
 ## [Unreleased]
 
+### Automatic worker recovery and trade feedback
+
+- Kept worker heartbeats alive during idle/retry periods and surfaced next attempts, triggers, restart counts and launcher health.
+- Added independent child supervision with restart backoff, stale-heartbeat and cycle timeouts, process-tree cleanup and single-owner stack/worker locks.
+- Made closed paper positions wake research and new research wake paper checks; launch profiles check every minute.
+- Replaced orphan-prone local marker locks, journaled local paper fills, added a PostgreSQL fill transaction and recovered missing trade memory from committed orders.
+- Prevented duplicate-candle fills even after interrupted report persistence; retained entry strategy parameters with positions.
+- Removed unused supervisor classes, unreachable live-risk code and unused authoritative-state cache writes. Added occupied-port startup diagnostics.
+
 ### Crypto automation and optional compute
 
 - Added an isolated USDT crypto paper profile with public completed Binance candles, fractional sizing, recurring research and one-minute paper checks.

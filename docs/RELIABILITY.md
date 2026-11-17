@@ -23,9 +23,11 @@ Local operation ownership uses OS file locks (`msvcrt` on Windows, `flock` on Un
 
 Postgres uses a dedicated connection with a schema-scoped session advisory lock. PostgreSQL documents that these locks are released when their session ends: [explicit locking](https://www.postgresql.org/docs/18/explicit-locking.html#ADVISORY-LOCKS). This adapter was implemented against the existing connection interface; no live Postgres service was available for integration validation in this audit.
 
-Portfolio reads bypass the optional Redis cache, so trading decisions read authoritative persisted account state. Existing JSON record-level lock files and multi-file persistence are separate mechanisms. This change does not make portfolio, trade, event and memory writes one crash-atomic transaction. A crash between these writes still requires reconciliation. It also does not provide distributed scheduling, multi-host filesystem guarantees or protection from an old process that predates the lock protocol.
+Portfolio, fill history, trade memory and latest-report reads bypass the optional Redis cache. The November 17 runtime update replaces JSON record marker locks with process-owned locks. A local pending-fill journal recovers portfolio and trade history together after process interruption; PostgreSQL uses one transaction for those writes. Events remain separate. Missing trade memory is reconstructed from committed fills with unavailable signal context explicitly labelled. This is not a distributed scheduler, a power-loss guarantee or a multi-host filesystem guarantee. No live PostgreSQL integration environment was available.
 
 Restart all existing application processes after updating. Keep one research worker and one trading worker; the new ownership checks reject accidental overlap rather than increasing concurrency.
+
+The launcher now supervises those roles, restarts exited or unresponsive workers with bounded backoff, and stops the old process tree before replacement. See [automatic runtime behavior and tests](AUTOMATIC_RUNTIME.md). Older binaries must be stopped once before using the new record-lock protocol; deleting lock files is not a recovery procedure.
 
 ## Verification
 
