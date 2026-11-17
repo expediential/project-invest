@@ -14,6 +14,9 @@ class PaperExecutionEngine(ExecutionEngine):
     def execute(self, signal: TradeSignal, market_price: float, genome: StrategyGenome) -> ExecutionOrder:
         return self.broker.execute_signal(signal, market_price, genome)
 
+    def recover(self) -> None:
+        self.broker.portfolio_repository.recover_paper_fill()
+
     def get_portfolio(self, market_prices: dict[str, float] | None = None) -> PortfolioSnapshot:
         return self.broker.get_portfolio(market_prices)
 

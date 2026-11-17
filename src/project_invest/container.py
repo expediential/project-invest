@@ -80,8 +80,6 @@ def build_container(active_settings: Settings | None = None) -> ServiceContainer
     signal_engine = StrategySignalEngine()
 
     effective_risk = current_settings.max_risk_per_trade
-    if current_settings.execution_mode == ExecutionMode.LIVE.value:
-        effective_risk = min(effective_risk, current_settings.live_max_risk_per_trade)
 
     risk_limits = RiskLimits(
         max_risk_per_trade=effective_risk,
@@ -142,7 +140,6 @@ def build_container(active_settings: Settings | None = None) -> ServiceContainer
 
     paper_broker = PaperBroker(
         portfolio_repository=storage,
-        trade_repository=storage,
         risk_manager=risk_manager,
         starting_capital=current_settings.starting_capital,
         slippage_bps=current_settings.order_slippage_bps,

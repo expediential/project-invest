@@ -231,7 +231,8 @@ def test_gpu_screen_never_sees_validation_or_final_holdout(tmp_path, monkeypatch
     container.close()
 
 
-def test_duplicate_candle_cannot_fill_twice(tmp_path, monkeypatch):
+@pytest.mark.parametrize("interrupt_report", [False, True])
+def test_duplicate_candle_cannot_fill_twice(tmp_path, monkeypatch, interrupt_report):
     from types import SimpleNamespace
 
     container = configured(tmp_path)
@@ -272,9 +273,20 @@ def test_duplicate_candle_cannot_fill_twice(tmp_path, monkeypatch):
             strategy_id=genome.strategy_id,
         ),
     )
-    first = asyncio.run(lab.run_cycle())
+    save_report = lab.report_repository.save_latest_report
+    if interrupt_report:
+
+        def fail_report(*args, **kwargs):
+            raise OSError("simulated stop after fill, before report")
+
+        monkeypatch.setattr(lab.report_repository, "save_latest_report", fail_report)
+        with pytest.raises(OSError):
+            asyncio.run(lab.run_cycle())
+        monkeypatch.setattr(lab.report_repository, "save_latest_report", save_report)
+    else:
+        first = asyncio.run(lab.run_cycle())
+        assert first.results[0].latest_order.status.value == "FILLED"
     second = asyncio.run(lab.run_cycle())
-    assert first.results[0].latest_order.status.value == "FILLED"
     assert second.results[0].latest_order.status.value == "SKIPPED"
     assert len(container.storage.load_trades()) == 1
     container.close()

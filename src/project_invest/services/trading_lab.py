@@ -107,6 +107,10 @@ class TradingLab:
                 return await self._run_cycle(symbols)
 
     async def _run_cycle(self, symbols: list[str] | None = None) -> ResearchCycleReport:
+        self.execution_engine.recover()
+        committed_orders = self.report_repository.load_trades()
+        if self.trade_memory_service is not None:
+            self.trade_memory_service.reconcile_fills(committed_orders)
         active_symbols = list(dict.fromkeys(symbols or self.default_symbols))
         started_at = utc_now()
         cycle_clock = perf_counter()
@@ -119,6 +123,9 @@ class TradingLab:
         report_results = {item.symbol: item for item in latest_report.results} if latest_report else {}
         previous_trading = self.report_repository.load_latest_report(stream="trading")
         filled_candles = dict(getattr(previous_trading, "filled_candles", {}))
+        for order in committed_orders:
+            if order.status == OrderStatus.FILLED and order.candle_at:
+                filled_candles[order.symbol] = max(order.candle_at, filled_candles.get(order.symbol, order.candle_at))
 
         for symbol in active_symbols:
             provider_name, candles = await self.ingestion.ingest_symbol(symbol, self.interval, self.lookback_bars)
@@ -146,7 +153,7 @@ class TradingLab:
 
             if existing_position is not None:
                 if executed_genome is None:
-                    executed_genome = evolution.champion.genome
+                    executed_genome = existing_position.entry_genome or evolution.champion.genome
                 latest_signal = self.signal_engine.generate_signal(executed_genome, candles, has_position=True)
                 move = candles[-1].close / existing_position.average_price - 1
                 if move <= -executed_genome.stop_loss_pct or move >= executed_genome.take_profit_pct:
@@ -244,6 +251,7 @@ class TradingLab:
                 latest_prices[symbol] = latest_price
                 price_observed_at[symbol] = candles[-1].timestamp + timedelta(seconds=step)
             execution_genome = executed_genome or evolution.champion.genome
+            latest_signal = latest_signal.model_copy(update={"candle_at": candles[-1].timestamp})
             order = self.execution_engine.execute(latest_signal, latest_price, execution_genome)
             post_order_portfolio = self.execution_engine.get_portfolio(latest_prices)
             position_active = symbol in post_order_portfolio.positions

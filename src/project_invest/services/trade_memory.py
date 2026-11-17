@@ -50,6 +50,21 @@ class TradeMemoryService:
             return record
         return None
 
+    def reconcile_fills(self, orders: list[ExecutionOrder]) -> None:
+        """Recover learning records after a fill committed but the cycle was interrupted."""
+        known = {trade_id for record in self.repository.load_trade_memory()
+            for trade_id in (record.entry_trade_id, record.exit_trade_id) if trade_id}
+        for order in sorted(orders, key=lambda item: item.timestamp):
+            if order.trade_id in known or order.status != OrderStatus.FILLED:
+                continue
+            event = ResearchEvent(timestamp=order.timestamp, symbol=order.symbol, strategy_id=order.strategy_id,
+                strategy_family=order.strategy_family, signal_action=order.action, signal_confidence=0,
+                signal_reason="Recovered from committed paper fill; original signal context unavailable.",
+                order_action=order.action, order_status=order.status, order_note=order.note,
+                price=order.requested_price, realized_pnl=order.realized_pnl)
+            self.capture(event, order)
+            known.add(order.trade_id)
+
     def outcome_bias(self, symbol: str, as_of, min_records: int = 4, lookback: int = 500) -> dict[str, float]:
         """Shrink after-cost closed-trade evidence; never turns a failed gate into approval."""
         families = defaultdict(list)

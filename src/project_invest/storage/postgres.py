@@ -215,6 +215,23 @@ class PostgresResearchStorage:
             return []
         return [FeatureRow.model_validate(item) for item in row["payload"]]
 
+    def recover_paper_fill(self) -> None:
+        # PostgreSQL commits or rolls back the whole fill transaction.
+        return None
+
+    def commit_paper_fill(self, portfolio: PortfolioSnapshot, order: ExecutionOrder) -> None:
+        from psycopg.types.json import Jsonb
+        snapshot = PortfolioHistorySnapshot.from_portfolio(portfolio)
+        with self._connect() as conn:
+            inserted = conn.execute(f"INSERT INTO {self.schema}.trade_history (trade_id, payload, created_at) VALUES (%s,%s,NOW()) ON CONFLICT (trade_id) DO NOTHING RETURNING trade_id",
+                (order.trade_id, Jsonb(order.model_dump(mode="json")))).fetchone()
+            if inserted is None:
+                return
+            conn.execute(f"INSERT INTO {self.schema}.portfolio_state (state_key,payload,updated_at) VALUES ('latest',%s,NOW()) ON CONFLICT (state_key) DO UPDATE SET payload=EXCLUDED.payload, updated_at=NOW()",
+                (Jsonb(portfolio.model_dump(mode="json")),))
+            conn.execute(f"INSERT INTO {self.schema}.portfolio_history (snapshot_id,captured_at,payload) VALUES (%s,%s,%s)",
+                (snapshot.snapshot_id,snapshot.captured_at,Jsonb(snapshot.model_dump(mode="json"))))
+
     def save_portfolio(self, portfolio: PortfolioSnapshot) -> None:
         self._upsert_json(
             f"""

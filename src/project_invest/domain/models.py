@@ -107,7 +107,7 @@ class RuntimeComponentStatus(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    component: Literal["research_worker", "trading_worker"]
+    component: Literal["research_worker", "trading_worker", "launcher"]
     state: RuntimeComponentState
     updated_at: datetime = Field(default_factory=utc_now)
     heartbeat_at: datetime = Field(default_factory=utc_now)
@@ -117,6 +117,10 @@ class RuntimeComponentStatus(BaseModel):
     last_error: str | None = None
     last_error_at: datetime | None = None
     last_cycle_duration_seconds: float | None = None
+    process_id: int | None = None
+    next_cycle_at: datetime | None = None
+    cycle_reason: str | None = None
+    restart_count: int = 0
 
 
 class Candle(BaseModel):
@@ -178,6 +182,7 @@ class TradeSignal(BaseModel):
     reason: str
     strategy_id: str
     timestamp: datetime = Field(default_factory=utc_now)
+    candle_at: datetime | None = None
 
 
 class BacktestTrade(BaseModel):
@@ -243,6 +248,7 @@ class Position(BaseModel):
 
     symbol: str
     quantity: float
+    entry_genome: StrategyGenome | None = None
     average_price: float
     opened_at: datetime
     last_price: float
@@ -337,6 +343,8 @@ class ExecutionOrder(BaseModel):
     note: str
     strategy_id: str
     timestamp: datetime = Field(default_factory=utc_now)
+    candle_at: datetime | None = None
+    strategy_family: StrategyFamily | None = None
 
 
 class ResearchEvent(BaseModel):

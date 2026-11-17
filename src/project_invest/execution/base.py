@@ -8,6 +8,9 @@ from project_invest.domain.models import ExecutionMode, ExecutionOrder, Portfoli
 class ExecutionEngine(Protocol):
     mode: ExecutionMode
 
+    def recover(self) -> None:
+        """Recover a committed paper fill before making another decision."""
+
     def execute(self, signal: TradeSignal, market_price: float, genome: StrategyGenome) -> ExecutionOrder:
         """Execute or simulate the order."""
 

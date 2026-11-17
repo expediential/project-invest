@@ -65,6 +65,12 @@ class CachedResearchStorage:
     def save_portfolio(self, portfolio: PortfolioSnapshot) -> None:
         self.durable_storage.save_portfolio(portfolio)
 
+    def recover_paper_fill(self) -> None:
+        self.durable_storage.recover_paper_fill()
+
+    def commit_paper_fill(self, portfolio: PortfolioSnapshot, order: ExecutionOrder) -> None:
+        self.durable_storage.commit_paper_fill(portfolio, order)
+
     def load_portfolio(self) -> PortfolioSnapshot | None:
         # Execution decisions must never use a stale or independently written Redis value.
         return self.durable_storage.load_portfolio()
@@ -74,43 +80,15 @@ class CachedResearchStorage:
 
     def append_trade(self, trade: ExecutionOrder) -> None:
         self.durable_storage.append_trade(trade)
-        history = self.cache.get("trades:history")
-        if history is None:
-            return
-        payload = trade.model_dump(mode="json")
-        existing_index = next(
-            (index for index, item in enumerate(history) if item.get("trade_id") == trade.trade_id),
-            None,
-        )
-        if existing_index is None:
-            history.append(payload)
-        elif history[existing_index] != payload:
-            history[existing_index] = payload
-        self.cache.set("trades:history", history)
 
     def load_trades(self, limit: int | None = None) -> list[ExecutionOrder]:
-        history = self.cache.get("trades:history")
-        if history is None:
-            trades = self.durable_storage.load_trades()
-            history = [trade.model_dump(mode="json") for trade in trades]
-            self.cache.set("trades:history", history)
-        trades = [ExecutionOrder.model_validate(item) for item in history]
-        if limit is None:
-            return trades
-        return trades[-limit:]
+        return self.durable_storage.load_trades(limit=limit)
 
     def save_latest_report(self, report: ResearchCycleReport, stream: str = "research") -> None:
         self.durable_storage.save_latest_report(report, stream=stream)
-        self.cache.set(f"reports:latest:{stream}", report.model_dump(mode="json"))
 
     def load_latest_report(self, stream: str = "research") -> ResearchCycleReport | None:
-        cached = self.cache.get(f"reports:latest:{stream}")
-        if cached is not None:
-            return ResearchCycleReport.model_validate(cached)
-        report = self.durable_storage.load_latest_report(stream=stream)
-        if report is not None:
-            self.cache.set(f"reports:latest:{stream}", report.model_dump(mode="json"))
-        return report
+        return self.durable_storage.load_latest_report(stream=stream)
 
     def append_event(self, event: ResearchEvent) -> None:
         self.durable_storage.append_event(event)
@@ -133,29 +111,9 @@ class CachedResearchStorage:
 
     def save_trade_memory(self, record: TradeMemoryRecord) -> None:
         self.durable_storage.save_trade_memory(record)
-        history = self.cache.get("trade-memory:history")
-        if history is None:
-            return
-        updated = False
-        for index, item in enumerate(history):
-            if item.get("memory_id") == record.memory_id:
-                history[index] = record.model_dump(mode="json")
-                updated = True
-                break
-        if not updated:
-            history.append(record.model_dump(mode="json"))
-        self.cache.set("trade-memory:history", history)
 
     def load_trade_memory(self, limit: int | None = None) -> list[TradeMemoryRecord]:
-        history = self.cache.get("trade-memory:history")
-        if history is None:
-            records = self.durable_storage.load_trade_memory()
-            history = [record.model_dump(mode="json") for record in records]
-            self.cache.set("trade-memory:history", history)
-        records = [TradeMemoryRecord.model_validate(item) for item in history]
-        if limit is None:
-            return records
-        return records[-limit:]
+        return self.durable_storage.load_trade_memory(limit=limit)
 
     def load_open_trade_memory(self, symbol: str) -> TradeMemoryRecord | None:
         records = self.load_trade_memory()

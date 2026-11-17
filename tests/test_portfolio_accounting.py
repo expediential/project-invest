@@ -23,7 +23,6 @@ def _broker(tmp_path) -> tuple[PaperBroker, LocalDataLake]:
     return (
         PaperBroker(
             portfolio_repository=storage,
-            trade_repository=storage,
             risk_manager=risk,
             starting_capital=1_000.0,
             slippage_bps=0.0,
@@ -35,9 +34,17 @@ def _broker(tmp_path) -> tuple[PaperBroker, LocalDataLake]:
 
 def test_paper_portfolio_includes_entry_and_exit_fees_in_pnl(tmp_path) -> None:
     broker, storage = _broker(tmp_path)
-    genome = StrategyGenome(strategy_id="fee-aware", risk_fraction=0.2, stop_loss_pct=0.02)
+    genome = StrategyGenome(
+        strategy_id="fee-aware", risk_fraction=0.2, stop_loss_pct=0.02
+    )
     buy = broker.execute_signal(
-        TradeSignal(symbol="FEE", action=SignalAction.BUY, confidence=1.0, reason="enter", strategy_id=genome.strategy_id),
+        TradeSignal(
+            symbol="FEE",
+            action=SignalAction.BUY,
+            confidence=1.0,
+            reason="enter",
+            strategy_id=genome.strategy_id,
+        ),
         market_price=100.0,
         genome=genome,
     )
@@ -49,7 +56,13 @@ def test_paper_portfolio_includes_entry_and_exit_fees_in_pnl(tmp_path) -> None:
     assert after_buy.positions["FEE"].entry_fee_paid == 2.0
 
     sell = broker.execute_signal(
-        TradeSignal(symbol="FEE", action=SignalAction.SELL, confidence=1.0, reason="exit", strategy_id=genome.strategy_id),
+        TradeSignal(
+            symbol="FEE",
+            action=SignalAction.SELL,
+            confidence=1.0,
+            reason="exit",
+            strategy_id=genome.strategy_id,
+        ),
         market_price=110.0,
         genome=genome,
     )
@@ -64,9 +77,17 @@ def test_paper_portfolio_includes_entry_and_exit_fees_in_pnl(tmp_path) -> None:
 
 def test_portfolio_read_is_non_mutating_and_history_is_persisted(tmp_path) -> None:
     broker, storage = _broker(tmp_path)
-    genome = StrategyGenome(strategy_id="read-only", risk_fraction=0.2, stop_loss_pct=0.02)
+    genome = StrategyGenome(
+        strategy_id="read-only", risk_fraction=0.2, stop_loss_pct=0.02
+    )
     broker.execute_signal(
-        TradeSignal(symbol="READ", action=SignalAction.BUY, confidence=1.0, reason="enter", strategy_id=genome.strategy_id),
+        TradeSignal(
+            symbol="READ",
+            action=SignalAction.BUY,
+            confidence=1.0,
+            reason="enter",
+            strategy_id=genome.strategy_id,
+        ),
         market_price=100.0,
         genome=genome,
     )
@@ -85,9 +106,17 @@ def test_portfolio_read_is_non_mutating_and_history_is_persisted(tmp_path) -> No
 
 def test_portfolio_summary_reconciles_accounting_and_position_values(tmp_path) -> None:
     broker, storage = _broker(tmp_path)
-    genome = StrategyGenome(strategy_id="summary", risk_fraction=0.2, stop_loss_pct=0.02)
+    genome = StrategyGenome(
+        strategy_id="summary", risk_fraction=0.2, stop_loss_pct=0.02
+    )
     broker.execute_signal(
-        TradeSignal(symbol="SUMMARY", action=SignalAction.BUY, confidence=1.0, reason="enter", strategy_id=genome.strategy_id),
+        TradeSignal(
+            symbol="SUMMARY",
+            action=SignalAction.BUY,
+            confidence=1.0,
+            reason="enter",
+            strategy_id=genome.strategy_id,
+        ),
         market_price=100.0,
         genome=genome,
     )
@@ -95,7 +124,9 @@ def test_portfolio_summary_reconciles_accounting_and_position_values(tmp_path) -
     storage.save_portfolio(portfolio)
 
     summary = PortfolioSummaryService().build(
-        storage.load_portfolio(), storage.load_portfolio_history(), starting_capital=1_000.0
+        storage.load_portfolio(),
+        storage.load_portfolio_history(),
+        starting_capital=1_000.0,
     )
 
     assert summary["total_pnl"] == 8.0
@@ -109,7 +140,13 @@ def test_local_trade_history_is_idempotent_by_trade_id(tmp_path) -> None:
     broker, storage = _broker(tmp_path)
     genome = StrategyGenome(strategy_id="dedupe", risk_fraction=0.2, stop_loss_pct=0.02)
     order = broker.execute_signal(
-        TradeSignal(symbol="DEDUPE", action=SignalAction.BUY, confidence=1.0, reason="enter", strategy_id=genome.strategy_id),
+        TradeSignal(
+            symbol="DEDUPE",
+            action=SignalAction.BUY,
+            confidence=1.0,
+            reason="enter",
+            strategy_id=genome.strategy_id,
+        ),
         market_price=100.0,
         genome=genome,
     )

@@ -35,6 +35,12 @@ class FeatureRepository(Protocol):
 
 
 class PortfolioRepository(Protocol):
+    def recover_paper_fill(self) -> None:
+        """Complete an interrupted local paper ledger commit before further execution."""
+
+    def commit_paper_fill(self, portfolio: PortfolioSnapshot, order: ExecutionOrder) -> None:
+        """Persist the resulting portfolio and fill as one recoverable operation."""
+
     def save_portfolio(self, portfolio: PortfolioSnapshot) -> None:
         """Persist the latest portfolio state."""
 
@@ -55,7 +61,7 @@ class TradeRepository(Protocol):
         """Load recent or full trade history."""
 
 
-class ReportRepository(Protocol):
+class ReportRepository(TradeRepository, Protocol):
     def exclusive_operation(self, name: str) -> ContextManager[None]:
         """Reject a concurrent owner; release ownership when the process exits."""
 
@@ -137,7 +143,6 @@ class ResearchStorage(
     FeatureRepository,
     PortfolioRepository,
     PortfolioHistoryRepository,
-    TradeRepository,
     ReportRepository,
     EventLogRepository,
     TradeMemoryRepository,

@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-from contextlib import contextmanager
 import json
 import os
 import re
-import time
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -46,7 +44,10 @@ class LocalDataLake:
     def _write_json(self, path: Path, payload: Any) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         temp_path = path.with_name(f".{path.name}.{os.getpid()}.{uuid4().hex}.tmp")
-        temp_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        with temp_path.open("w", encoding="utf-8") as handle:
+            json.dump(payload, handle, indent=2)
+            handle.flush()
+            os.fsync(handle.fileno())
         temp_path.replace(path)
 
     def _read_json(self, path: Path, default: Any | None = None) -> Any:
@@ -107,30 +108,34 @@ class LocalDataLake:
         safe_stream = self._sanitize(stream)
         return self.root / "reports" / f"{safe_stream}-{historical_name}.json"
 
-    def _lock_path(self, path: Path) -> Path:
-        return path.with_name(f".{path.name}.lock")
-
-    @contextmanager
     def _acquire_lock(self, path: Path, timeout_seconds: float = 10.0):
-        lock_path = self._lock_path(path)
-        lock_path.parent.mkdir(parents=True, exist_ok=True)
-        start = time.monotonic()
-        handle: int | None = None
-        while handle is None:
-            try:
-                handle = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_RDWR)
-            except FileExistsError:
-                if time.monotonic() - start >= timeout_seconds:
-                    raise TimeoutError(f"Timed out waiting for lock on {path}")
-                time.sleep(0.05)
-        try:
-            yield
-        finally:
-            os.close(handle)
-            try:
-                lock_path.unlink()
-            except FileNotFoundError:
-                pass
+        # OS ownership survives stale marker files and is released on process death.
+        return file_operation_lock(path.with_name(f".{path.name}.process.lock"), timeout_seconds)
+
+    def recover_paper_fill(self) -> None:
+        with self.exclusive_operation("paper-ledger"):
+            self._recover_paper_fill()
+
+    def _recover_paper_fill(self) -> None:
+        path = self.root / "state" / "paper-fill.pending.json"
+        if not path.exists():
+            return
+        pending = self._read_json(path)
+        portfolio = PortfolioSnapshot.model_validate(pending["portfolio"])
+        order = ExecutionOrder.model_validate(pending["order"])
+        if not any(trade.trade_id == order.trade_id for trade in self.load_trades()):
+            self.save_portfolio(portfolio)
+            self.append_trade(order)
+        path.unlink()
+
+    def commit_paper_fill(self, portfolio: PortfolioSnapshot, order: ExecutionOrder) -> None:
+        with self.exclusive_operation("paper-ledger"):
+            self._recover_paper_fill()
+            if any(trade.trade_id == order.trade_id for trade in self.load_trades()):
+                return
+            path = self.root / "state" / "paper-fill.pending.json"
+            self._write_json(path, {"portfolio": portfolio.model_dump(mode="json"), "order": order.model_dump(mode="json")})
+            self._recover_paper_fill()
 
     def store_candles(self, symbol: str, interval: str, candles: list[Candle], stage: str) -> None:
         path = self._dataset_path(stage, symbol, interval)
@@ -176,6 +181,8 @@ class LocalDataLake:
             payload: list[dict[str, Any]] = []
             if path.exists():
                 payload = self._read_json(path, default=[]) or []
+            if payload and payload[-1].get("as_of") == portfolio.model_dump(mode="json")["as_of"]:
+                return
             payload.append(snapshot.model_dump(mode="json"))
             self._write_json(path, payload)
 
