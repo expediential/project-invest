@@ -42,6 +42,9 @@ class Settings(BaseSettings):
     research_loop_seconds: int = 21600
     trading_loop_enabled: bool = False
     trading_loop_seconds: int = 900
+    worker_stale_seconds: int = Field(default=120, ge=60)
+    research_cycle_timeout_seconds: int = Field(default=7200, ge=60)
+    trading_cycle_timeout_seconds: int = Field(default=600, ge=60)
     live_loop_enabled: bool = False
     live_loop_seconds: int = 300
     runtime_monitor_enabled: bool = True

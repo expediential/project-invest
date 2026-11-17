@@ -1522,7 +1522,7 @@ def render_dashboard(app_name: str, auto_local_auth: bool = False) -> str:
           if (workerIssue) {{
             setBanner(`Worker warning: ${{workerIssue}}`, "error");
           }} else if (health.runtime?.research_worker?.state === "stale" || health.runtime?.trading_worker?.state === "stale") {{
-            setBanner("A worker heartbeat is stale. No automatic restart or order resubmission was performed.", "error");
+            setBanner(health.automatic_worker_recovery ? "A worker heartbeat is stale. The active launcher will restart it after the recovery timeout; completed paper fills are recovered before new decisions." : "A worker heartbeat is stale and the launcher is not connected. Start the CMD launcher to resume supervised automatic checks.", "error");
           }} else if (health.runtime?.research_worker?.state === "not_reported" && health.runtime?.trading_worker?.state === "not_reported") {{
             setBanner("Workers have not reported a heartbeat yet. The dashboard remains usable; start the local stack to run scheduled cycles.", "info");
           }} else {{

@@ -93,6 +93,10 @@ class ResearchLab:
         symbols: list[str] | None = None,
         execute_trades: bool = False,
     ) -> ResearchCycleReport:
+        with self.report_repository.exclusive_operation("research-cycle"):
+            return await self._run_cycle(symbols, execute_trades)
+
+    async def _run_cycle(self, symbols=None, execute_trades=False) -> ResearchCycleReport:
         if execute_trades:
             raise ValueError("Research cycles cannot execute trades. Use the dedicated paper-trading cycle.")
         active_symbols = symbols or self.default_symbols

@@ -91,20 +91,18 @@ def _runtime_component_view(status, interval_seconds: int) -> dict[str, object]:
         }
     now = _utc_now()
     heartbeat_age = max(0.0, (now - status.heartbeat_at).total_seconds())
-    # An in-progress cycle emits a heartbeat every 30 seconds.  Treat a missing
-    # active heartbeat promptly, while an idle worker is allowed to sleep until
-    # its next scheduled cycle.
-    stale_after_seconds = (
-        90
-        if status.state.value in {"starting", "running"}
-        else max(45, interval_seconds * 2 + 15)
-    )
-    is_stale = status.state.value in {"starting", "running", "idle"} and heartbeat_age > stale_after_seconds
+    # Both working and waiting workers now publish independently every 15 seconds.
+    stale_after_seconds = 90
+    is_stale = status.state.value != "stopped" and heartbeat_age > stale_after_seconds
     return {
         "state": "stale" if is_stale else status.state.value,
         "reported_state": status.state.value,
         "heartbeat_at": status.heartbeat_at,
         "heartbeat_age_seconds": round(heartbeat_age, 1),
+        "process_id": status.process_id,
+        "next_cycle_at": status.next_cycle_at,
+        "cycle_reason": status.cycle_reason,
+        "restart_count": status.restart_count,
         "stale_after_seconds": stale_after_seconds,
         "started_at": status.started_at,
         "cycle_started_at": status.cycle_started_at,
@@ -304,7 +302,10 @@ def trading_insights(request: Request):
     closed = list(unique.values())
     report = container.storage.load_latest_report(stream="trading")
     statuses, status_error = _load_runtime_statuses(container)
-    return {"closed_trades": len(closed), "win_rate": sum(r.realized_pnl > 0 for r in closed)/len(closed) if closed else None,
+    launcher = _runtime_component_view(statuses.get("launcher"), 10)
+    return {"automatic_recovery": launcher["state"] == "running",
+        "research_worker": _runtime_component_view(statuses.get("research_worker"), container.settings.research_loop_seconds),
+        "closed_trades": len(closed), "win_rate": sum(r.realized_pnl > 0 for r in closed)/len(closed) if closed else None,
         "worker": _runtime_component_view(statuses.get("trading_worker"), container.settings.trading_loop_seconds),
         "worker_status_error": status_error,
         "learning_note": "Outcome learning adjusts eligible strategy rankings after at least four closed trades in the same symbol/family. Open trades and future outcomes are excluded; risk gates still apply.",
@@ -410,6 +411,7 @@ async def health(request: Request) -> dict[str, object]:
         "trading_worker_running": trading_status["state"] in {"starting", "running", "idle"},
         "embedded_loops_enabled": False,
         "worker_launch_mode": "standalone",
+        "automatic_worker_recovery": _runtime_component_view(persisted_statuses.get("launcher"), 10)["state"] == "running",
         "launch_hint": _build_launch_hint(worker_running),
         "embedded_worker_boot_status": "disabled",
         "worker_running": worker_running,

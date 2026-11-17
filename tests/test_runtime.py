@@ -1,9 +1,19 @@
 from __future__ import annotations
 
 import os
+import socket
+import pytest
 from pathlib import Path
 
 from project_invest import runtime
+
+
+def test_occupied_port_rejected_before_workers_start():
+    with socket.socket() as listener:
+        listener.bind(('127.0.0.1', 0))
+        listener.listen()
+        with pytest.raises(RuntimeError, match='Stop the older launcher'):
+            runtime._assert_port_available('127.0.0.1', listener.getsockname()[1])
 
 
 def test_windows_launcher_uses_project_virtual_environment() -> None:
@@ -80,6 +90,7 @@ def test_launch_stack_starts_separate_api_and_worker_processes(monkeypatch, tmp_
     monkeypatch.setattr(runtime.Path, "cwd", lambda: tmp_path)
     monkeypatch.setattr(runtime.subprocess, "Popen", fake_popen)
     monkeypatch.setattr(runtime, "_wait_for_port", lambda *args, **kwargs: None)
+    monkeypatch.setattr(runtime, "_assert_port_available", lambda *args: None)
     monkeypatch.setattr(runtime.time, "sleep", lambda seconds: (_ for _ in ()).throw(KeyboardInterrupt()))
 
     runtime.launch_stack(host="0.0.0.0", port=8000, public=False)

@@ -4,6 +4,7 @@ from project_invest.services.compute import allocated_cpus, cuda_info
 
 def profile_environment(profile: str, compute: str, root: Path):
     overrides = {
+        "PROJECT_INVEST_TRADING_LOOP_SECONDS": "60",
         "PROJECT_INVEST_COMPUTE_MODE": compute,
         "PROJECT_INVEST_RESEARCH_PROCESSES": str(
             allocated_cpus() if compute in {"full-cpu", "cuda"} else 1

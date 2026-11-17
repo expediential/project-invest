@@ -11,6 +11,6 @@ if not exist "%PROJECT_INVEST_PYTHON%" (
   exit /b 1
 )
 
-"%PROJECT_INVEST_PYTHON%" -m project_invest launch --host 127.0.0.1 --port 8000
+"%PROJECT_INVEST_PYTHON%" -m project_invest launch --host 127.0.0.1 --port 8000 %*
 set "PROJECT_INVEST_EXIT_CODE=%ERRORLEVEL%"
 endlocal & exit /b %PROJECT_INVEST_EXIT_CODE%
