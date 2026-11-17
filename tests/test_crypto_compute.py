@@ -1,0 +1,280 @@
+import asyncio
+from datetime import datetime, timedelta, timezone
+import math
+
+import pytest
+from fastapi.testclient import TestClient
+
+from project_invest.config import Settings
+from project_invest.container import build_container
+from project_invest.domain.models import (
+    Candle,
+    SignalAction,
+    StrategyGenome,
+    TradeSignal,
+)
+from project_invest.profiles import profile_environment
+from project_invest.services.compute import allocated_cpus, screen_candidates
+from project_invest.services.strategy_catalog import catalog_genomes
+
+
+def test_crypto_profile_is_isolated_and_consistent(tmp_path):
+    env = profile_environment("crypto", "cpu", tmp_path)
+    configured = Settings(
+        _env_file=None,
+        **{
+            key.removeprefix("PROJECT_INVEST_").lower(): value
+            for key, value in env.items()
+        },
+    )
+    assert configured.base_currency == "USDT"
+    assert configured.market_data_provider == "binance"
+    assert configured.research_interval == configured.trading_interval == "15m"
+    assert configured.trading_loop_seconds == 60
+    assert configured.data_root == tmp_path / "runtime" / "crypto_paper"
+    assert configured.execution_markets == ["CRYPTO"]
+
+
+def test_crypto_profile_rejects_mixed_currency_and_universe():
+    with pytest.raises(ValueError, match="explicit pairs"):
+        Settings(
+            _env_file=None,
+            market_data_provider="binance",
+            base_currency="USDT",
+            research_symbols=["BTC/USDT"],
+        )
+
+
+def configured(tmp_path, **kwargs):
+    return build_container(
+        Settings(
+            _env_file=None,
+            environment="test",
+            market_data_provider="mock",
+            allow_mock_data=True,
+            data_root=tmp_path,
+            use_market_universes=False,
+            research_symbols=["BTC/USDT"],
+            execution_markets=["CRYPTO"],
+            base_currency="USDT",
+            paper_quantity_step=0.000001,
+            starting_capital=10000,
+            population_size=6,
+            generations=1,
+            **kwargs,
+        )
+    )
+
+
+def test_fractional_crypto_fill_close_and_cash_reconcile(tmp_path):
+    container = configured(tmp_path)
+    genome = StrategyGenome(strategy_id="crypto-demo")
+
+    def signal(action):
+        return TradeSignal(
+            symbol="BTC/USDT",
+            action=action,
+            confidence=0.8,
+            reason="test",
+            strategy_id=genome.strategy_id,
+        )
+
+    buy = container.execution_engine.execute(signal(SignalAction.BUY), 100000, genome)
+    assert 0 < buy.quantity < 1
+    sell = container.execution_engine.execute(signal(SignalAction.SELL), 102000, genome)
+    assert sell.quantity == buy.quantity
+    portfolio = container.storage.load_portfolio()
+    assert portfolio.cash == pytest.approx(10000 + sell.realized_pnl, abs=0.001)
+    assert portfolio.positions == {}
+    container.close()
+
+
+def candles(count=360):
+    now = datetime.now(timezone.utc)
+    return [
+        Candle(
+            symbol="BTC/USDT",
+            timestamp=now - timedelta(minutes=15 * (count - i)),
+            open=100000 + 100 * i + 3000 * math.sin(i / 12),
+            high=100001 + 100 * i + 3000 * math.sin(i / 12),
+            low=99999 + 100 * i + 3000 * math.sin(i / 12),
+            close=100000 + 100 * i + 3000 * math.sin(i / 12),
+            volume=100,
+            data_source="mock",
+        )
+        for i in range(count)
+    ]
+
+
+def test_catalog_families_execute_and_backtest_fractional_positions(tmp_path):
+    container = configured(tmp_path)
+    rows = candles()
+    assert len({genome.family for genome in catalog_genomes()}) == 5
+    for genome in catalog_genomes():
+        assert (
+            container.signal_engine.generate_signal(genome, rows).symbol == "BTC/USDT"
+        )
+    result = container.backtester.run("BTC/USDT", rows, catalog_genomes()[0], 10000)
+    assert result.trades and all(0 < trade.quantity < 1 for trade in result.trades)
+    container.close()
+
+
+def test_full_cpu_respects_scheduler(monkeypatch):
+    monkeypatch.setenv("SLURM_CPUS_PER_TASK", "2")
+    assert 1 <= allocated_cpus() <= 2
+
+
+def test_process_parallel_evolution_matches_serial_metrics(tmp_path):
+    container = configured(tmp_path)
+    rows = candles(160)
+    engine = container.evolution_engine
+    # Identical initial genomes: include all five catalog entries plus a fixed sixth seed.
+    seeds = [StrategyGenome(strategy_id="sixth")]
+    serial = engine.evolve("BTC/USDT", rows, seed_genomes=seeds)
+    engine.processes = 2
+    parallel = engine.evolve("BTC/USDT", rows, seed_genomes=seeds)
+    assert serial.champion.score == parallel.champion.score
+    assert serial.champion.validation_metrics == parallel.champion.validation_metrics
+    container.close()
+
+
+def test_remote_login_protects_reads_and_operations(tmp_path, monkeypatch):
+    import project_invest.api.app as api
+
+    container = configured(
+        tmp_path,
+        remote_auth_required=True,
+        api_auth_token="remote-test-token",
+        job_executor_enabled=False,
+        runtime_monitor_enabled=False,
+    )
+    monkeypatch.setattr(api, "build_container", lambda _: container)
+    monkeypatch.setenv("PROJECT_INVEST_AUTO_LOCAL_DASHBOARD_AUTH", "true")
+    with TestClient(api.app, base_url="https://testserver") as client:
+        assert client.get("/api/portfolio/summary").status_code == 401
+        assert client.get("/", follow_redirects=False).status_code == 303
+        assert (
+            client.post(
+                "/api/session", headers={"Authorization": "Bearer wrong"}
+            ).status_code
+            == 403
+        )
+        login = client.post(
+            "/api/session", headers={"Authorization": "Bearer remote-test-token"}
+        )
+        assert (
+            login.status_code == 200
+            and "Secure" in login.headers["set-cookie"]
+            and "HttpOnly" in login.headers["set-cookie"]
+        )
+        assert client.get("/api/portfolio/summary").status_code == 200
+        assert "Remote session connected" in client.get("/").text
+        assert 'id="token"' not in client.get("/").text
+        assert client.get("/api/strategies/readiness").json()["symbols"] == []
+        assert len(client.get("/api/strategies/catalog").json()["algorithms"]) == 5
+        client.delete("/api/session")
+        assert client.get("/api/portfolio/summary").status_code == 401
+
+
+def test_cuda_screen_agrees_with_cpu():
+    torch = pytest.importorskip("torch")
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA device not available")
+    rows = candles(400)
+    genomes = (
+        catalog_genomes() * 30
+    )  # Exercise chunking across the 128-candidate boundary.
+    cpu = screen_candidates(rows, genomes, 3, 8, device="cpu")
+    gpu = screen_candidates(rows, genomes, 3, 8, device="cuda")
+    assert gpu == pytest.approx(cpu, abs=1e-7)
+
+
+def test_cuda_evolution_runs_cpu_validation_after_screening(tmp_path):
+    torch = pytest.importorskip("torch")
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA device not available")
+    container = configured(tmp_path, compute_mode="cuda", research_processes=2)
+    container.evolution_engine.population_size = 8
+    report = container.evolution_engine.evolve(
+        "BTC/USDT",
+        candles(1200),
+        seed_genomes=[StrategyGenome(strategy_id="learned-seed")],
+    )
+    assert (
+        len(report.leaderboard) == 5 and report.champion.validation_metrics is not None
+    )
+    container.close()
+
+
+def test_gpu_screen_never_sees_validation_or_final_holdout(tmp_path, monkeypatch):
+    container = configured(tmp_path, compute_mode="cuda")
+    engine = container.evolution_engine
+    engine.population_size = 8
+    seen = {}
+
+    def screen(rows, genomes, *args):
+        seen["rows"] = rows
+        return [0.0] * len(genomes)
+
+    def capture(symbol, rows, population, *args):
+        seen["population"] = population
+
+    monkeypatch.setattr("project_invest.services.compute.screen_candidates", screen)
+    monkeypatch.setattr(engine, "_evolve_population", capture)
+    rows = candles(1200)
+    engine.evolve(
+        "BTC/USDT", rows, seed_genomes=[StrategyGenome(strategy_id="learned-seed")]
+    )
+    # 240 final-holdout bars removed, then the earliest fold starts halfway through development.
+    assert seen["rows"] == rows[:480]
+    assert "learned-seed" in [g.strategy_id for g in seen["population"]]
+    container.close()
+
+
+def test_duplicate_candle_cannot_fill_twice(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    container = configured(tmp_path)
+    lab = container.trading_lab
+    rows = candles()
+    original = lab.report_repository.load_latest_report
+    monkeypatch.setattr(
+        lab.report_repository,
+        "load_latest_report",
+        lambda stream: (
+            SimpleNamespace(
+                results=[
+                    SimpleNamespace(
+                        symbol="BTC/USDT", evolution=lab._fallback_evolution("BTC/USDT")
+                    )
+                ]
+            )
+            if stream == "research"
+            else original(stream)
+        ),
+    )
+
+    async def ingest(*args):
+        return "mock", rows
+
+    monkeypatch.setattr(lab.ingestion, "ingest_symbol", ingest)
+    monkeypatch.setattr(lab.promotion_gate, "apply", lambda selected, signal: signal)
+    lab.multi_timeframe_gate = None
+    lab.interval = "15m"
+    monkeypatch.setattr(
+        lab.signal_engine,
+        "generate_signal",
+        lambda genome, rows, has_position: TradeSignal(
+            symbol="BTC/USDT",
+            action=SignalAction.SELL if has_position else SignalAction.BUY,
+            confidence=0.8,
+            reason="test",
+            strategy_id=genome.strategy_id,
+        ),
+    )
+    first = asyncio.run(lab.run_cycle())
+    second = asyncio.run(lab.run_cycle())
+    assert first.results[0].latest_order.status.value == "FILLED"
+    assert second.results[0].latest_order.status.value == "SKIPPED"
+    assert len(container.storage.load_trades()) == 1
+    container.close()

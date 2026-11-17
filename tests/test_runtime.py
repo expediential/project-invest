@@ -25,6 +25,8 @@ def test_build_launch_env_prepends_src(monkeypatch, tmp_path: Path) -> None:
 
 
 def test_run_api_with_public_tunnel_starts_and_stops_tunnel(monkeypatch) -> None:
+    from pydantic import SecretStr
+    monkeypatch.setattr(runtime.settings, 'api_auth_token', SecretStr('test-remote-token'))
     calls: list[str] = []
 
     class DummyProcess:
@@ -43,7 +45,7 @@ def test_run_api_with_public_tunnel_starts_and_stops_tunnel(monkeypatch) -> None
     monkeypatch.setattr(runtime.uvicorn, "run", lambda *args, **kwargs: calls.append("uvicorn"))
     monkeypatch.setattr(runtime, "_stop_process", lambda process: calls.append("stop"))
 
-    runtime.run_api(host="0.0.0.0", port=8000, reload=False, public=True)
+    runtime.run_api(host="127.0.0.1", port=8000, reload=False, public=True)
 
     assert calls == ["spawn:8000", "uvicorn", "stop"]
 

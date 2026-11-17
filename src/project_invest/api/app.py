@@ -214,6 +214,7 @@ def _auto_local_dashboard_auth_enabled(request: Request) -> bool:
     return (
         os.getenv("PROJECT_INVEST_AUTO_LOCAL_DASHBOARD_AUTH", "").strip().lower() == "true"
         and _is_loopback_request(request)
+        and not get_container(request).settings.remote_auth_required
     )
 
 
@@ -227,7 +228,7 @@ def require_operational_access(request: Request) -> None:
     scheme, _, supplied_token = authorization.partition(" ")
     if scheme.lower() != "bearer":
         supplied_token = ""
-    if not supplied_token and _auto_local_dashboard_auth_enabled(request):
+    if not supplied_token and (_auto_local_dashboard_auth_enabled(request) or get_container(request).settings.remote_auth_required):
         supplied_token = request.cookies.get(_LOCAL_AUTH_COOKIE, "")
     if not supplied_token:
         raise HTTPException(status_code=401, detail="Bearer authentication is required.")
@@ -237,6 +238,8 @@ def require_operational_access(request: Request) -> None:
 
 install_atlas_routes(app, require_operational_access)
 install_experiment_routes(app, require_operational_access)
+from project_invest.api.remote import install_remote_auth
+install_remote_auth(app, get_container, require_operational_access, _LOCAL_AUTH_COOKIE)
 
 
 def _build_launch_hint(
@@ -267,7 +270,8 @@ def resolve_interval(request: Request, requested_interval: str | None) -> str:
 async def dashboard(request: Request) -> HTMLResponse:
     container = get_container(request)
     auto_local_auth = _auto_local_dashboard_auth_enabled(request) and container.settings.api_auth_token is not None
-    response = HTMLResponse(render_home(container.settings.app_name, auto_local_auth=auto_local_auth))
+    response = HTMLResponse(render_home(container.settings.app_name, auto_local_auth=auto_local_auth,
+        remote_auth=container.settings.remote_auth_required))
     if auto_local_auth:
         response.set_cookie(
             key=_LOCAL_AUTH_COOKIE,
@@ -309,6 +313,29 @@ def trading_insights(request: Request):
         "symbols_checked": len(report.results) if report else 0,
         "interval_seconds": container.settings.trading_loop_seconds,
         "local_diagnostics": getattr(container.trading_lab, "last_cycle_diagnostics", {})}
+
+
+@app.get('/api/strategies/catalog')
+def algorithm_catalog():
+    from project_invest.services.strategy_catalog import CATALOG
+    return {"algorithms": CATALOG, "note": "Documented seed hypotheses, not pre-approved strategies. Evolution and closed-trade feedback rank candidates; validation and risk gates remain independent."}
+
+
+@app.get('/api/strategies/readiness')
+def strategy_readiness(request: Request):
+    container = get_container(request)
+    report = container.storage.load_latest_report(stream='research')
+    rows = []
+    if report:
+        for result in report.results:
+            candidates = {item.genome.strategy_id: item for item in [result.evolution.champion,*result.evolution.leaderboard]}
+            assessments = [container.promotion_gate.assess(item) for item in candidates.values()]
+            eligible = sum(item.approved for item in assessments)
+            rows.append({'symbol':result.symbol, 'eligible':eligible, 'candidates':len(candidates),
+                'reason':'Validated candidates available; waiting for an entry signal and risk approval.' if eligible else assessments[0].reason,
+                'validation_trades': max((item.validation_metrics or item.metrics).trades for item in candidates.values())})
+    return {'symbols':rows,'required_validation_trades':container.settings.min_validation_trades,
+        'next_step':'Queue a research cycle to evaluate the algorithm catalog.' if not rows else 'Eligibility is evidence-based. More compute searches candidates; it cannot manufacture a valid entry.'}
 
 
 @app.get("/health")
@@ -438,6 +465,7 @@ async def submit_research_job(request: Request, payload: ResearchJobRequest | No
     if executor is None:
         raise HTTPException(status_code=503, detail="The LOCAL-LITE research executor is unavailable.")
     return executor.submit_research(
+        compute_mode=payload.compute_mode if payload else None,
         symbols=payload.symbols if payload else None,
         purpose=payload.purpose if payload else "On-demand research cycle",
     )

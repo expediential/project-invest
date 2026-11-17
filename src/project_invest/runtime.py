@@ -16,6 +16,7 @@ from pathlib import Path
 import uvicorn
 
 from project_invest.config import settings
+from project_invest.profiles import profile_environment
 from project_invest.container import build_container
 from project_invest.services.universe import resolve_symbols
 from project_invest.services.worker import (
@@ -50,6 +51,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     launch_parser.add_argument("--host", default=os.getenv("HOST", "127.0.0.1"))
     launch_parser.add_argument("--port", default=int(os.getenv("PORT", "8000")), type=int)
+    launch_parser.add_argument("--profile", choices=["default", "crypto"], default="default")
+    launch_parser.add_argument("--compute", choices=["cpu", "full-cpu", "cuda"], default="cpu")
+    launch_parser.add_argument("--tunnel-name", help="Existing named Cloudflare tunnel, protected with Access")
     launch_parser.add_argument(
         "--public",
         action="store_true",
@@ -76,7 +80,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         return
 
     if args.command == "launch":
-        launch_stack(host=args.host, port=args.port, public=args.public)
+        launch_stack(host=args.host, port=args.port, public=args.public,
+            profile=args.profile, compute=args.compute, tunnel_name=args.tunnel_name)
         return
 
     if args.command == "worker":
@@ -85,8 +90,14 @@ def main(argv: Sequence[str] | None = None) -> None:
 
 def run_api(host: str, port: int, reload: bool = False, public: bool = False) -> None:
     tunnel_process: subprocess.Popen[str] | None = None
+    previous_remote_auth = settings.remote_auth_required
+    previous_local_auth = os.environ.get("PROJECT_INVEST_AUTO_LOCAL_DASHBOARD_AUTH")
     try:
         if public:
+            if not settings.api_auth_token or not _is_loopback_host(host):
+                raise RuntimeError("Remote mode requires a configured token and a loopback origin")
+            settings.remote_auth_required = True
+            os.environ["PROJECT_INVEST_AUTO_LOCAL_DASHBOARD_AUTH"] = "false"
             if reload:
                 raise RuntimeError("The public tunnel launcher does not support --reload. Start without reload.")
             tunnel_process = _spawn_cloudflared_tunnel(port)
@@ -94,23 +105,42 @@ def run_api(host: str, port: int, reload: bool = False, public: bool = False) ->
         uvicorn.run("project_invest.api.app:app", host=host, port=port, reload=reload)
     finally:
         _stop_process(tunnel_process)
+        settings.remote_auth_required = previous_remote_auth
+        if previous_local_auth is None:
+            os.environ.pop("PROJECT_INVEST_AUTO_LOCAL_DASHBOARD_AUTH", None)
+        else:
+            os.environ["PROJECT_INVEST_AUTO_LOCAL_DASHBOARD_AUTH"] = previous_local_auth
 
 
-def launch_stack(host: str, port: int, public: bool = False) -> None:
+def launch_stack(host: str, port: int, public: bool = False, profile: str = "default", compute: str = "cpu", tunnel_name: str | None = None) -> None:
+    if public and tunnel_name:
+        raise ValueError("Choose a named tunnel or a quick tunnel, not both")
     python_executable = sys.executable
     project_root = Path.cwd()
     launch_env = _build_launch_env(project_root)
     runtime_env = {
         **launch_env,
+        **profile_environment(profile, compute, project_root),
         "PROJECT_INVEST_RESEARCH_LOOP_ENABLED": "false",
         "PROJECT_INVEST_TRADING_LOOP_ENABLED": "false",
         "PROJECT_INVEST_LIVE_LOOP_ENABLED": "false",
     }
-    if _is_loopback_host(host) and not public:
+    if public or tunnel_name:
+        if not _is_loopback_host(host):
+            raise RuntimeError("Tunnel mode requires a loopback origin host")
+        if not settings.api_auth_token:
+            raise RuntimeError("Set PROJECT_INVEST_API_AUTH_TOKEN before remote launch; see docs/CRYPTO_COMPUTE.md")
+        runtime_env["PROJECT_INVEST_REMOTE_AUTH_REQUIRED"] = "true"
+        runtime_env["PROJECT_INVEST_AUTO_LOCAL_DASHBOARD_AUTH"] = "false"
+    if _is_loopback_host(host) and not public and not tunnel_name:
         runtime_env.setdefault("PROJECT_INVEST_API_AUTH_TOKEN", secrets.token_urlsafe(32))
         runtime_env["PROJECT_INVEST_AUTO_LOCAL_DASHBOARD_AUTH"] = "true"
 
     processes: list[subprocess.Popen[str]] = []
+    previous_term_handler = signal.getsignal(signal.SIGTERM)
+    def terminate_stack(signum, frame):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, terminate_stack)
     try:
         api_process = subprocess.Popen(
             [python_executable, "-m", "project_invest", "api", "--host", host, "--port", str(port)],
@@ -136,11 +166,14 @@ def launch_stack(host: str, port: int, public: bool = False) -> None:
 
         _wait_for_port("127.0.0.1", port, timeout_seconds=25.0)
 
-        if public:
+        if tunnel_name:
+            processes.append(_spawn_cloudflared_tunnel(port, tunnel_name))
+        elif public:
             processes.append(_spawn_cloudflared_tunnel(port))
 
         print(f"Project Invest stack is live at http://127.0.0.1:{port}/")
         print("Standalone research and paper-trading workers are enabled in this launch mode.")
+        print(f"Profile: {profile}; compute: {compute}; research processes: {runtime_env['PROJECT_INVEST_RESEARCH_PROCESSES']}")
         if public:
             print("Cloudflared quick tunnel is starting in this same console output.")
 
@@ -154,6 +187,7 @@ def launch_stack(host: str, port: int, public: bool = False) -> None:
     finally:
         for process in reversed(processes):
             _stop_process(process)
+        signal.signal(signal.SIGTERM, previous_term_handler)
 
 
 async def run_once(symbols: list[str] | None = None) -> None:
@@ -229,10 +263,10 @@ def _is_loopback_host(host: str) -> bool:
     return host.strip().lower() in {"127.0.0.1", "::1", "localhost"}
 
 
-def _spawn_cloudflared_tunnel(port: int) -> subprocess.Popen[str]:
+def _spawn_cloudflared_tunnel(port: int, tunnel_name: str | None = None) -> subprocess.Popen[str]:
     try:
         return subprocess.Popen(
-            ["cloudflared", "tunnel", "--url", f"http://127.0.0.1:{port}"],
+            ["cloudflared", "tunnel", "run", tunnel_name] if tunnel_name else ["cloudflared", "tunnel", "--url", f"http://127.0.0.1:{port}"],
             cwd=str(Path.cwd()),
         )
     except FileNotFoundError as exc:
