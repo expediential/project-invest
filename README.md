@@ -1,6 +1,8 @@
 # Project Invest
 
-[![CI](https://github.com/expediential/project-invest/actions/workflows/ci.yml/badge.svg)](https://github.com/expediential/project-invest/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![CI](https://github.com/expediential/project-invest/actions/workflows/ci.yml/badge.svg)](https://github.com/expediential/project-invest/actions/workflows/ci.yml)
+
+**Private, proprietary quantitative research software for Indian equities and cryptocurrency markets.**
 
 Project Invest is an experimental, paper-only quantitative research workspace. It collects permitted market data, engineers simple features, evaluates bounded strategy candidates, applies independent risk controls, and records simulated portfolio activity. Its purpose is to make research decisions inspectable—not to predict markets or promise returns.
 
@@ -148,10 +150,14 @@ Docker Compose files exist for local experimentation and a VM topology, but they
 - [Contributing](CONTRIBUTING.md)
 - [Security policy](SECURITY.md)
 - [Changelog](CHANGELOG.md)
-- [MIT License](LICENSE)
+- [Proprietary license notice](LICENSE)
+- [Third-party and historical license notices](THIRD_PARTY_NOTICES.md)
+- [Repository access and licensing audit](docs/REPOSITORY_ACCESS_AUDIT.md)
 
 Cosmos/HPC is a future optional research accelerator. It must remain separate from order execution and is not integrated or assumed available.
 
 ## Contributing and license
 
-Please read [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) before opening an external contribution. Project Invest is licensed under the [MIT License](LICENSE).
+Copyright (c) 2026 Expediential. All Rights Reserved. Newly proprietary-licensed code requires prior written authorization from the appropriate copyright holder to use, copy, modify, redistribute, sublicense, or commercialize, except where applicable law permits otherwise. Repository access alone grants no reuse rights. See [LICENSE](LICENSE).
+
+Earlier MIT-distributed versions retain their existing permissions; third-party components retain their own licenses. Making the repository private restricts future access but does not erase public forks or previously obtained copies. Outside contributions require prior authorization and an agreed contribution and intellectual-property arrangement; read [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).

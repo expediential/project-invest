@@ -4,6 +4,13 @@ All notable changes are documented here. This project follows a Keep a Changelog
 
 ## [Unreleased]
 
+### Repository privacy and licensing
+
+- Changed `expediential/project-invest` from public to private, verified through GitHub's API on 2026-11-17.
+- Adopted an Expediential All Rights Reserved notice for authorized proprietary distributions, retaining earlier MIT rights and third-party license obligations.
+- Updated README, contribution requirements and package license metadata; preserved the historical MIT text in `licenses/MIT-legacy.txt`.
+- Removed the unused live-engine stub, backend protocol and no-op cache; documented the access audit and remaining limits.
+
 ### Automatic worker recovery and trade feedback
 
 - Kept worker heartbeats alive during idle/retry periods and surfaced next attempts, triggers, restart counts and launcher health.

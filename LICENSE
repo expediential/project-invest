@@ -1,21 +1,34 @@
-MIT License
+PROJECT INVEST — PROPRIETARY SOFTWARE
 
-Copyright (c) 2026 Expediential
+Copyright (c) 2026 Expediential. All Rights Reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+Project Invest is proprietary software. For code and documentation owned by
+Expediential and distributed with this notice, no general license is granted
+to use, copy, modify, distribute, sublicense, sell, or otherwise commercialize
+the software. These activities require prior written authorization from
+Expediential, except to the extent permitted by applicable law or by an
+existing license applicable to the material concerned.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+Access to the repository, possession of a copy, or permission to view the
+source does not itself grant reuse, modification, redistribution, or
+commercialization rights.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+This notice applies only to rights Expediential owns or is authorized to
+license. Third-party software, contributions owned by others, and their
+copyright notices remain subject to their applicable license terms. This
+notice does not claim ownership of those materials or override those terms.
+See THIRD_PARTY_NOTICES.md.
+
+Earlier Project Invest versions distributed under the MIT License retain
+their previously granted MIT permissions. This notice does not revoke those
+permissions or restrict use of material under a previously granted MIT
+license. The historical MIT notice is preserved in licenses/MIT-legacy.txt;
+its inclusion preserves earlier rights and is not a blanket MIT grant for
+new proprietary additions. Published Git history is preserved.
+
+Unless separately agreed in writing, the software is provided "AS IS",
+without warranties of any kind, express or implied, including warranties
+of merchantability, fitness for a particular purpose, and noninfringement.
+To the extent permitted by applicable law, the copyright holders are not
+liable for claims, damages, or other liability arising from the software
+or its use.

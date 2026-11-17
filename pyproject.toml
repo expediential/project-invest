@@ -1,14 +1,15 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77.0.3", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "project-invest"
 version = "0.1.0"
-description = "Personal quantitative trading research platform with paper execution."
+description = "Private, proprietary quantitative research software for Indian equities and cryptocurrency markets."
 readme = "README.md"
 requires-python = ">=3.11"
-license = {text = "MIT"}
+license = "LicenseRef-Proprietary"
+license-files = ["LICENSE", "licenses/*.txt", "THIRD_PARTY_NOTICES.md"]
 keywords = ["quantitative-research", "paper-trading", "fastapi"]
 dependencies = [
   "fastapi>=0.115,<1",

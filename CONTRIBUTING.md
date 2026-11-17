@@ -1,6 +1,8 @@
 # Contributing
 
-Project Invest accepts focused, evidence-backed contributions. It is a paper-trading and research project; live brokerage functionality is out of scope.
+Project Invest is private, proprietary software. Outside contributions require prior authorization from the maintainers and a written contribution and intellectual-property arrangement agreed with the appropriate copyright holder(s) before submission. That arrangement must establish ownership or sufficient licensing rights for the intended proprietary distribution. Submitting a contribution or receiving repository access does not automatically transfer copyright or grant reuse rights.
+
+Authorized contributors should submit focused, evidence-backed changes. It is a paper-trading and research project; live brokerage functionality is out of scope. Preserve third-party notices and identify all third-party material and its license. Earlier MIT-distributed code retains its existing permissions; see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Setup
 
