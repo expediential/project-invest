@@ -1,5 +1,7 @@
 # Dependency Map
 
+> Historical Phase Zero snapshot at `2d2fb84767f8bd0934019bd68d2efaf29dd594dd`, retained as audit evidence. These findings are not the current architecture. See [Architecture](../ARCHITECTURE.md), [Reliability](RELIABILITY.md), and [Automatic runtime](AUTOMATIC_RUNTIME.md) for implemented behavior. The former unused live-engine stub has since been removed.
+
 ## Runtime flow
 
 ```text

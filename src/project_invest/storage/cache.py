@@ -20,22 +20,6 @@ class JsonCache(Protocol):
         """Release any resources held by the cache backend."""
 
 
-class NullJsonCache:
-    backend_name = "none"
-
-    def get(self, key: str) -> Any | None:
-        return None
-
-    def set(self, key: str, value: Any, ttl_seconds: int | None = None) -> None:
-        return None
-
-    def delete(self, key: str) -> None:
-        return None
-
-    def close(self) -> None:
-        return None
-
-
 class RedisJsonCache:
     backend_name = "redis"
 

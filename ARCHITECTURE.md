@@ -33,9 +33,9 @@ This repository implements the first runnable slice of a larger quant research o
 - `src/project_invest/services/job_queue.py`
   - durable `LOCAL-LITE` research-only queue with atomic claims and restart recovery
 - `src/project_invest/services/execution_backends.py`
-  - local/remote execution contract; Cosmos is explicitly unconfigured
+  - explicit unavailable-backend response for unconfigured Cosmos access
 - `src/project_invest/execution/`
-  - execution mode boundary between paper and live
+  - paper execution interface and implementation
 - `src/project_invest/api/`
   - FastAPI control center and dashboard
 - `src/project_invest/runtime.py`
@@ -43,20 +43,19 @@ This repository implements the first runnable slice of a larger quant research o
 
 ## Execution boundary
 
-The research stack stays the same in both modes:
+The research stack produces signals for simulated execution:
 
 ```text
 data -> features -> strategy evolution -> backtesting -> signal
 ```
 
-Only the execution engine changes:
+The supported execution path is:
 
 ```text
 paper mode: signal -> PaperExecutionEngine -> local simulated portfolio
-live mode:  signal -> LiveExecutionEngine  -> broker adapter
 ```
 
-`LiveExecutionEngine` is intentionally present now even though no broker adapter is wired yet. That keeps the interface stable for future Zerodha or Angel One integrations.
+Settings and container construction reject live execution. The unused live-engine stub has been removed; no broker adapter is implemented.
 
 ## Storage boundary
 
@@ -105,7 +104,6 @@ The monitor does not block HTTP requests and does not retain unlimited samples. 
 - object storage for large historical datasets
 - migration/versioning support for Postgres schemas
 - mock/yahoo provider mix -> dedicated collectors for news, fundamentals, and options data
-- live execution stub -> broker adapter implementation
 - simple portfolio optimizer -> multi-strategy allocator with richer covariance/risk modeling
 
 ## Suggested next build order
@@ -115,4 +113,3 @@ The monitor does not block HTTP requests and does not retain unlimited samples. 
 3. Add multi-source ingestion for news and fundamentals.
 4. Add model training jobs and ensemble predictors.
 5. Expand allocation logic across multiple champion strategies.
-6. Implement a real broker adapter behind `LiveExecutionEngine`.
