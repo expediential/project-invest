@@ -1,5 +1,6 @@
 from __future__ import annotations
 from math import isfinite
+from project_invest.domain.quantity import floor_quantity
 
 from project_invest.domain.models import (
     ExecutionMode,
@@ -121,7 +122,7 @@ class PaperBroker:
         genome: StrategyGenome,
         portfolio: PortfolioSnapshot,
     ) -> ExecutionOrder:
-        desired_quantity = int((portfolio.cash * max(genome.risk_fraction, 0.02) * max(signal.confidence, 0.25)) / market_price)
+        desired_quantity = floor_quantity((portfolio.cash * max(genome.risk_fraction, 0.02) * max(signal.confidence, 0.25)) / market_price, self.risk_manager.quantity_step)
         decision = self.risk_manager.evaluate_entry(signal.symbol, portfolio, market_price, desired_quantity, genome)
         quantity = decision.allowed_quantity
         if not decision.approved or quantity <= 0:
@@ -141,8 +142,8 @@ class PaperBroker:
         fill_price = market_price * (1 + self.slippage_multiplier)
         fee = fill_price * quantity * self.fee_multiplier
         total_cost = (fill_price * quantity) + fee
-        while quantity > 0 and total_cost > portfolio.cash:
-            quantity -= 1
+        if total_cost > portfolio.cash:
+            quantity = floor_quantity(portfolio.cash / (fill_price * (1 + self.fee_multiplier)), self.risk_manager.quantity_step)
             fee = fill_price * quantity * self.fee_multiplier
             total_cost = (fill_price * quantity) + fee
 

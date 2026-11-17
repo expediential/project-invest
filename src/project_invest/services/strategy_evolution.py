@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import random
+import multiprocessing
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import nullcontext
 from uuid import uuid4
 
 from project_invest.domain.models import (
@@ -14,6 +17,12 @@ from project_invest.domain.models import (
 )
 from project_invest.services.backtesting import BacktestingEngine
 from project_invest.services.strategy_signals import StrategySignalEngine
+from project_invest.services.strategy_catalog import catalog_genomes
+
+
+def _evaluate_candidate(args):
+    engine, symbol, candles, genome = args
+    return engine._evaluate(symbol, candles, genome)
 
 
 class StrategyEvolutionEngine:
@@ -25,6 +34,8 @@ class StrategyEvolutionEngine:
         generations: int,
         seed: int,
         initial_capital: float,
+        processes: int = 1,
+        compute_mode: str = "cpu",
     ) -> None:
         self.backtester = backtester
         self.signal_engine = signal_engine
@@ -32,6 +43,8 @@ class StrategyEvolutionEngine:
         self.generations = max(1, generations)
         self.initial_capital = initial_capital
         self.random = random.Random(seed)
+        self.processes = processes
+        self.compute_mode = compute_mode
 
     def evolve(
         self,
@@ -41,12 +54,27 @@ class StrategyEvolutionEngine:
         seed_genomes: list[StrategyGenome] | None = None,
         market_regime: MarketRegime | None = None,
     ) -> EvolutionReport:
-        population = self._build_initial_population(seed_genomes or [], market_regime)
+        # Keep catalog seeds available even as learned registry candidates accumulate.
+        population = self._build_initial_population([*catalog_genomes(), *(seed_genomes or [])], market_regime)
+        if self.compute_mode == "cuda" and len(candles) >= 300:
+            from project_invest.services.compute import screen_candidates
+            pool = [self._random_genome(market_regime) for _ in range(self.population_size*16)]
+            training = min((self.backtester.initial_training_slice(candles, genome) for genome in pool), key=len)
+            if len(training) >= 2:
+                scores = screen_candidates(training, pool,
+                    self.backtester.fee_multiplier*10000, self.backtester.slippage_multiplier*10000)
+                ranked = [genome for _,genome in sorted(zip(scores,pool),key=lambda pair:pair[0],reverse=True)]
+                learned_seeds = (seed_genomes or [])[:max(0, (self.population_size-5)//2)]
+                population = self._build_initial_population([*catalog_genomes(),*learned_seeds,*ranked],market_regime)
+        with ProcessPoolExecutor(max_workers=self.processes, mp_context=multiprocessing.get_context("spawn")) if self.processes>1 else nullcontext(None) as executor:
+            return self._evolve_population(symbol, candles, population, has_position, market_regime, executor)
+
+    def _evolve_population(self, symbol, candles, population, has_position, market_regime, executor):
         champion: StrategyEvaluation | None = None
         leaderboard: list[StrategyEvaluation] = []
 
         for _ in range(self.generations):
-            evaluations = [self._evaluate(symbol, candles, genome) for genome in population]
+            evaluations = list(executor.map(_evaluate_candidate, [(self,symbol,candles,genome) for genome in population])) if executor else [self._evaluate(symbol, candles, genome) for genome in population]
             evaluations.sort(key=lambda item: item.score, reverse=True)
 
             if champion is None or evaluations[0].score > champion.score:
@@ -160,6 +188,8 @@ class StrategyEvolutionEngine:
         return self.signal_engine.normalize_genome(genome)
 
     def _choose_family(self, market_regime: MarketRegime | None) -> StrategyFamily:
+        if self.random.random() < .2:
+            return self.random.choice([StrategyFamily.BOLLINGER, StrategyFamily.MACD])
         if market_regime is None:
             return self.random.choice(list(StrategyFamily))
 

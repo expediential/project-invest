@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+import asyncio
 
 from project_invest.domain.models import (
     Candle,
@@ -129,7 +130,7 @@ class ResearchLab:
                 strategy_registry,
                 limit=max(2, self.evolution_engine.population_size // 3),
             )
-            evolution = self.evolution_engine.evolve(
+            evolution = await asyncio.to_thread(self.evolution_engine.evolve,
                 symbol,
                 candles,
                 has_position=False,

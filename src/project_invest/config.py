@@ -12,7 +12,11 @@ class Settings(BaseSettings):
     base_currency: str = "INR"
     environment: Literal["development", "test", "production"] = "development"
     execution_mode: Literal["paper"] = "paper"
-    market_data_provider: Literal["yahoo", "mock"] = "yahoo"
+    market_data_provider: Literal["yahoo", "mock", "binance"] = "yahoo"
+    paper_quantity_step: float = Field(default=1, gt=0, le=1)
+    research_processes: int = Field(default=1, ge=1, le=256)
+    compute_mode: Literal["cpu", "full-cpu", "cuda"] = "cpu"
+    remote_auth_required: bool = False
     allow_mock_data: bool = False
     allow_mock_fallback: bool = False
     api_auth_token: SecretStr | None = None
@@ -184,7 +188,7 @@ class Settings(BaseSettings):
         if not isinstance(value, str):
             raise ValueError("base_currency must be a three-letter ISO currency code.")
         normalized = value.strip().upper()
-        if len(normalized) != 3 or not normalized.isalpha():
+        if normalized != "USDT" and (len(normalized) != 3 or not normalized.isalpha()):
             raise ValueError("base_currency must be a three-letter ISO currency code.")
         return normalized
 
@@ -199,6 +203,11 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_safe_operation(self) -> "Settings":
+        if self.market_data_provider == "binance":
+            if self.use_market_universes or any(not pair.endswith('/' + self.base_currency) for pair in self.research_symbols):
+                raise ValueError("Binance paper mode requires explicit pairs in the portfolio quote currency; use the crypto launch profile.")
+        if self.remote_auth_required and not self.api_auth_token:
+            raise ValueError("Remote mode requires an operational token")
         if self.execution_mode != "paper":
             raise ValueError("Only paper execution is supported; live execution is disabled.")
         if self.allow_mock_fallback:

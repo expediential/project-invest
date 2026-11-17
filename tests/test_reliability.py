@@ -83,6 +83,7 @@ def test_hold_marks_positions_without_claiming_stale_quotes_are_fresh(tmp_path, 
     container = _container(tmp_path)
     now = datetime.now(timezone.utc)
     original_time = now-timedelta(days=1)
+    container.storage.save_active_strategy("TCS.NS", container.trading_lab._fallback_genome("TCS.NS").model_copy(update={"take_profit_pct":.25}))
     container.storage.save_portfolio(PortfolioSnapshot(as_of=original_time, starting_capital=1000,
         cash=900, total_equity=1000, open_exposure=100, positions={"TCS.NS": Position(
             symbol="TCS.NS", quantity=1, average_price=100, opened_at=original_time,

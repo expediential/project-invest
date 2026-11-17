@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -69,11 +70,14 @@ class LocalResearchJobExecutor:
                 self._ownership.__exit__(None, None, None)
                 self._ownership = None
 
-    def submit_research(self, symbols: list[str] | None = None, purpose: str = "On-demand research cycle") -> ResearchJob:
+    def submit_research(self, symbols: list[str] | None = None, purpose: str = "On-demand research cycle", compute_mode: str | None = None) -> ResearchJob:
+        if compute_mode not in {None, 'cpu', 'full-cpu', 'cuda'}:
+            raise ValueError('Unsupported compute mode')
         job = ResearchJob(
             purpose=purpose[:240],
             execution_backend="local",
-            experiment_config={"symbols": list(symbols or []), "execute_trades": False},
+            experiment_config={"symbols": list(symbols or []), "execute_trades": False,
+                **({"compute_mode": compute_mode} if compute_mode is not None else {})},
         )
         self.storage.create_job(job)
         return job
@@ -142,8 +146,20 @@ class LocalResearchJobExecutor:
                 reference = await asyncio.wait_for(self.market_atlas.ingest(job.experiment_config),
                                                    timeout=self.job_timeout_seconds)
             else:
+                lab = self.research_lab
+                if job.experiment_config.get('compute_mode'):
+                    from project_invest.services.compute import allocated_cpus, cuda_info
+                    mode = job.experiment_config['compute_mode']
+                    if mode not in {'cpu','full-cpu','cuda'}:
+                        raise ValueError('Unsupported compute mode')
+                    if mode == 'cuda':
+                        await asyncio.to_thread(cuda_info)
+                    lab = copy.copy(lab)
+                    lab.evolution_engine = copy.deepcopy(lab.evolution_engine)
+                    lab.evolution_engine.compute_mode = mode
+                    lab.evolution_engine.processes = allocated_cpus() if mode != 'cpu' else 1
                 report = await asyncio.wait_for(
-                    self.research_lab.run_cycle(symbols or None, execute_trades=False),
+                    lab.run_cycle(symbols or None, execute_trades=False),
                     timeout=self.job_timeout_seconds,
                 )
                 reference = f"research-report:{getattr(report, 'report_id', job.job_id)}"

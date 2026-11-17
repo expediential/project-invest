@@ -5,7 +5,7 @@ def market_for_symbol(symbol: str) -> str:
     normalized = symbol.upper().strip()
     if normalized.endswith(".NS"):
         return "NSE"
-    if normalized.endswith("-USD"):
+    if normalized.endswith("-USD") or "/" in normalized:
         return "CRYPTO"
     if normalized.endswith("=X"):
         return "FOREX"

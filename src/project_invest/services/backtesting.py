@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from statistics import fmean, stdev
+from project_invest.domain.quantity import floor_quantity
 
 from project_invest.domain.models import (
     BacktestMetrics,
@@ -20,11 +21,15 @@ class BacktestingEngine:
         slippage_bps: float,
         fee_bps: float,
         max_risk_per_trade: float,
+        quantity_step: float = 1,
+        periods_per_year: float = 252,
     ) -> None:
         self.signal_engine = signal_engine
         self.slippage_multiplier = slippage_bps / 10_000
         self.fee_multiplier = fee_bps / 10_000
         self.max_risk_per_trade = max_risk_per_trade
+        self.quantity_step = quantity_step
+        self.periods_per_year = periods_per_year
 
     def run(
         self,
@@ -48,7 +53,7 @@ class BacktestingEngine:
 
         for index in range(warmup_start_index, len(candles)):
             candle = candles[index]
-            window = candles[: index + 1]
+            window = candles[max(0, index + 1 - required_bars): index + 1]
 
             if position is not None:
                 exit_price = self._determine_exit_price(candle, position, genome)
@@ -59,7 +64,7 @@ class BacktestingEngine:
 
                 if exit_price is not None:
                     fill_price = exit_price * (1 - self.slippage_multiplier)
-                    quantity = int(position["quantity"])
+                    quantity = float(position["quantity"])
                     fee = fill_price * quantity * self.fee_multiplier
                     proceeds = (fill_price * quantity) - fee
                     cash += proceeds
@@ -97,12 +102,12 @@ class BacktestingEngine:
                                 "quantity": quantity,
                             }
 
-            equity = cash + ((int(position["quantity"]) * candle.close) if position is not None else 0.0)
+            equity = cash + ((float(position["quantity"]) * candle.close) if position is not None else 0.0)
             equity_curve.append(round(equity, 4))
 
         if position is not None:
             last_candle = candles[-1]
-            quantity = int(position["quantity"])
+            quantity = float(position["quantity"])
             fill_price = last_candle.close * (1 - self.slippage_multiplier)
             fee = fill_price * quantity * self.fee_multiplier
             proceeds = (fill_price * quantity) - fee
@@ -135,16 +140,10 @@ class BacktestingEngine:
         initial_capital: float,
     ) -> BacktestMetrics:
         genome = self.signal_engine.normalize_genome(genome)
-        required_bars = self.signal_engine.required_bars(genome)
-        minimum_total_bars = max((required_bars * 2) + 20, 80)
-        if len(candles) < minimum_total_bars:
+        bounds = self._walk_forward_bounds(candles, genome)
+        if bounds is None:
             return self._empty_metrics(initial_capital)
-
-        test_size = max(required_bars, len(candles) // 6, 30)
-        initial_train_size = max(required_bars * 3, len(candles) // 2, 90)
-        holdout_size = max(test_size, len(candles) // 5, 20)
-        validation_end = len(candles) - holdout_size
-        initial_train_size = min(initial_train_size, validation_end - max(test_size, 15))
+        required_bars, test_size, initial_train_size, validation_end = bounds
         if initial_train_size <= required_bars:
             return self.run(symbol, candles, genome, initial_capital).metrics
 
@@ -157,25 +156,36 @@ class BacktestingEngine:
             if out_of_sample_bars < max(10, min(required_bars, 20)):
                 break
 
-            # The execution simulation receives only its allowed warm-up and
-            # out-of-sample validation bars. The untouched final holdout is
-            # deliberately excluded from candidate validation.
             warmup_start = max(0, train_end - required_bars)
             segment = candles[warmup_start:test_end]
-            result = self.run(
-                symbol,
-                segment,
-                genome,
-                initial_capital,
-                trade_start_index=train_end - warmup_start,
-            )
+            result = self.run(symbol, segment, genome, initial_capital,
+                trade_start_index=train_end - warmup_start)
             fold_metrics.append(result.metrics)
             train_end = test_end
 
-        if not fold_metrics:
-            return self._empty_metrics(initial_capital)
+        return self._aggregate_metrics(initial_capital, fold_metrics) if fold_metrics else self._empty_metrics(initial_capital)
 
-        return self._aggregate_metrics(initial_capital, fold_metrics)
+    def _walk_forward_bounds(self, candles, genome):
+        required_bars = self.signal_engine.required_bars(genome)
+        minimum_total_bars = max((required_bars * 2) + 20, 80)
+        if len(candles) < minimum_total_bars:
+            return None
+
+        test_size = max(required_bars, len(candles) // 6, 30)
+        initial_train_size = max(required_bars * 3, len(candles) // 2, 90)
+        holdout_size = max(test_size, len(candles) // 5, 20)
+        validation_end = len(candles) - holdout_size
+        initial_train_size = min(initial_train_size, validation_end - max(test_size, 15))
+        return required_bars, test_size, initial_train_size, validation_end
+
+    def initial_training_slice(self, candles: list[Candle], genome: StrategyGenome) -> list[Candle]:
+        """Screening must end before the first validation fold, after holdout removal."""
+        genome = self.signal_engine.normalize_genome(genome)
+        development = self.development_slice(candles, genome)
+        bounds = self._walk_forward_bounds(development, genome)
+        if bounds is None or bounds[2] <= bounds[0]:
+            return []
+        return development[:bounds[2]]
 
     def development_slice(self, candles: list[Candle], genome: StrategyGenome) -> list[Candle]:
         """Return data eligible for fitting/candidate comparison, excluding final holdout."""
@@ -191,15 +201,15 @@ class BacktestingEngine:
         fill_price: float,
         genome: StrategyGenome,
         confidence: float,
-    ) -> int:
+    ) -> float:
         desired_budget = cash * max(0.02, genome.risk_fraction * max(confidence, 0.25))
-        quantity = int(desired_budget / fill_price)
+        quantity = floor_quantity(desired_budget / fill_price, self.quantity_step)
         per_share_risk = fill_price * max(genome.stop_loss_pct, 0.005)
         if per_share_risk <= 0:
             return max(0, quantity)
 
         risk_budget = cash * self.max_risk_per_trade
-        capped_quantity = int(risk_budget / per_share_risk)
+        capped_quantity = floor_quantity(risk_budget / per_share_risk, self.quantity_step)
         if capped_quantity <= 0:
             return 0
         return max(0, min(quantity, capped_quantity))
@@ -275,7 +285,7 @@ class BacktestingEngine:
         volatility = stdev(returns)
         if volatility == 0:
             return 0.0
-        return (fmean(returns) / volatility) * (252 ** 0.5)
+        return (fmean(returns) / volatility) * (self.periods_per_year ** 0.5)
 
     def _empty_metrics(self, initial_capital: float) -> BacktestMetrics:
         return BacktestMetrics(

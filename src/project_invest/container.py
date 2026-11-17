@@ -4,10 +4,12 @@ from dataclasses import dataclass
 
 from project_invest.config import Settings, settings
 from project_invest.domain.models import ExecutionMode, RiskLimits
+from project_invest.domain.instruments import RESOLUTIONS
 from project_invest.execution.base import ExecutionEngine
 from project_invest.execution.paper import PaperExecutionEngine
 from project_invest.providers.mock import MockMarketDataProvider
 from project_invest.providers.yahoo import YahooFinanceProvider
+from project_invest.providers.binance import BinanceSpotProvider
 from project_invest.services.analytics import AnalyticsService
 from project_invest.services.backtesting import BacktestingEngine
 from project_invest.services.feature_engineering import FeatureEngineeringEngine
@@ -89,13 +91,15 @@ def build_container(active_settings: Settings | None = None) -> ServiceContainer
         max_position_pct=current_settings.max_position_pct,
         max_drawdown=current_settings.max_drawdown,
     )
-    risk_manager = RiskManager(risk_limits)
+    risk_manager = RiskManager(risk_limits, quantity_step=current_settings.paper_quantity_step)
 
     backtester = BacktestingEngine(
         signal_engine=signal_engine,
         slippage_bps=current_settings.order_slippage_bps,
         fee_bps=current_settings.fee_bps,
         max_risk_per_trade=effective_risk,
+        quantity_step=current_settings.paper_quantity_step,
+        periods_per_year=365*86400/RESOLUTIONS[current_settings.research_interval] if current_settings.market_data_provider == 'binance' else 252,
     )
     evolution_engine = StrategyEvolutionEngine(
         backtester=backtester,
@@ -104,6 +108,8 @@ def build_container(active_settings: Settings | None = None) -> ServiceContainer
         generations=current_settings.generations,
         seed=current_settings.evolution_seed,
         initial_capital=current_settings.starting_capital,
+        processes=current_settings.research_processes,
+        compute_mode=current_settings.compute_mode,
     )
     promotion_gate = StrategyPromotionGate(
         PromotionThresholds(
@@ -228,6 +234,8 @@ def build_container(active_settings: Settings | None = None) -> ServiceContainer
 
 
 def _build_market_provider(provider_name: str):
+    if provider_name == "binance":
+        return BinanceSpotProvider()
     if provider_name == "yahoo":
         return YahooFinanceProvider()
     return MockMarketDataProvider()

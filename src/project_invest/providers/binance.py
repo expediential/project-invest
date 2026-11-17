@@ -1,12 +1,13 @@
 """Read-only spot history from Binance's public market-data-only host."""
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import httpx
 
 from project_invest.domain.instruments import HistoricalBar, Instrument, RESOLUTIONS
 from project_invest.providers.base import MarketDataProviderError
+from project_invest.domain.models import Candle
 
 
 class BinanceSpotProvider:
@@ -16,6 +17,19 @@ class BinanceSpotProvider:
     def __init__(self, transport=None, sleep=asyncio.sleep):
         self.transport = transport
         self.sleep = sleep
+        self._instruments = {}
+
+    async def fetch_candles(self, symbol: str, interval: str, lookback_bars: int) -> list[Candle]:
+        if symbol not in self._instruments:
+            self._instruments[symbol] = await self.instrument(symbol)
+        instrument = self._instruments[symbol]
+        if instrument.status != "TRADING":
+            raise MarketDataProviderError("Spot pair is not trading")
+        end = datetime.now(timezone.utc)
+        start = end - timedelta(seconds=RESOLUTIONS[interval] * (lookback_bars + 1))
+        rows = await self.history(instrument, interval, start, end)
+        return [Candle(symbol=symbol, timestamp=row.open_time, open=row.open, high=row.high,
+            low=row.low, close=row.close, volume=row.volume, data_source=self.name) for row in rows[-lookback_bars:]]
 
     async def _get(self, client, path, params):
         for attempt in range(3):

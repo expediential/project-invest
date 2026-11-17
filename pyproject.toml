@@ -22,6 +22,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Install the CUDA wheel from the official index first; see docs/CRYPTO_COMPUTE.md.
+gpu = ["torch==2.11.0"]
 dev = [
   "pytest>=8.3,<9",
   "ruff==0.17.5",

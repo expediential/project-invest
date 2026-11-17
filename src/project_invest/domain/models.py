@@ -33,6 +33,8 @@ class StrategyFamily(str, Enum):
     TREND_FOLLOWING = "trend_following"
     MEAN_REVERSION = "mean_reversion"
     BREAKOUT = "breakout"
+    BOLLINGER = "bollinger"
+    MACD = "macd"
 
 
 class MarketRegime(str, Enum):
@@ -187,7 +189,7 @@ class BacktestTrade(BaseModel):
     exit_time: datetime
     entry_price: float
     exit_price: float
-    quantity: int
+    quantity: float
     pnl: float
     return_pct: float
 
@@ -240,7 +242,7 @@ class Position(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     symbol: str
-    quantity: int
+    quantity: float
     average_price: float
     opened_at: datetime
     last_price: float
@@ -315,7 +317,7 @@ class RiskDecision(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     approved: bool
-    allowed_quantity: int
+    allowed_quantity: float
     reason: str
 
 
@@ -327,7 +329,7 @@ class ExecutionOrder(BaseModel):
     symbol: str
     action: SignalAction
     status: OrderStatus
-    quantity: int
+    quantity: float
     requested_price: float
     fill_price: float
     fee_paid: float
@@ -380,7 +382,7 @@ class TradeMemoryRecord(BaseModel):
     opened_at: datetime
     closed_at: datetime | None = None
     holding_minutes: float | None = None
-    quantity: int
+    quantity: float
     entry_price: float
     exit_price: float | None = None
     entry_fee: float = 0.0
@@ -450,3 +452,4 @@ class ResearchCycleReport(BaseModel):
     symbols: list[str]
     results: list[SymbolResearchResult]
     portfolio: PortfolioSnapshot
+    filled_candles: dict[str, datetime] = Field(default_factory=dict)

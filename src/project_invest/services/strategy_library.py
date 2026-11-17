@@ -1,12 +1,14 @@
 from __future__ import annotations
 
-from statistics import fmean
+from statistics import fmean, pstdev
 
 from project_invest.domain.models import Candle, SignalAction, StrategyFamily, StrategyGenome, TradeSignal
 
 
 class StrategyLibrary:
     def required_bars(self, genome: StrategyGenome) -> int:
+        if genome.family == StrategyFamily.MACD:
+            return genome.long_window * 3 + 9
         if genome.family == StrategyFamily.MEAN_REVERSION:
             return max(genome.long_window + 1, 20)
         if genome.family == StrategyFamily.BREAKOUT:
@@ -19,11 +21,40 @@ class StrategyLibrary:
         candles: list[Candle],
         has_position: bool,
     ) -> TradeSignal:
+        if genome.family == StrategyFamily.BOLLINGER:
+            return self._bollinger_signal(genome, candles, has_position)
+        if genome.family == StrategyFamily.MACD:
+            return self._macd_signal(genome, candles, has_position)
         if genome.family == StrategyFamily.MEAN_REVERSION:
             return self._mean_reversion_signal(genome, candles, has_position)
         if genome.family == StrategyFamily.BREAKOUT:
             return self._breakout_signal(genome, candles, has_position)
         return self._trend_following_signal(genome, candles, has_position)
+
+    def _bollinger_signal(self, genome, candles, has_position):
+        closes = [bar.close for bar in candles[-genome.long_window:]]
+        mean, deviation = fmean(closes), pstdev(closes)
+        buy = closes[-1] < mean - 2 * deviation
+        sell = closes[-1] >= mean
+        action = SignalAction.SELL if has_position and sell else SignalAction.BUY if not has_position and buy else SignalAction.HOLD
+        return TradeSignal(symbol=candles[-1].symbol, strategy_id=genome.strategy_id, action=action,
+            confidence=min(.9, abs(closes[-1]-mean)/(deviation or 1)/4),
+            reason=f"Bollinger reversion: price {closes[-1]:.4f}, mean {mean:.4f}, lower band {mean-2*deviation:.4f}.")
+
+    def _macd_signal(self, genome, candles, has_position):
+        closes = [bar.close for bar in candles[-self.required_bars(genome):]]
+        fast = slow = closes[0]
+        line = 0.0
+        signal = 0.0
+        for value in closes[1:]:
+            fast += 2/(genome.short_window+1)*(value-fast)
+            slow += 2/(genome.long_window+1)*(value-slow)
+            line = fast-slow
+            signal += .2*(line-signal)  # Nine-period EMA signal line.
+        action = SignalAction.SELL if has_position and line < signal else SignalAction.BUY if not has_position and line > signal and line > 0 else SignalAction.HOLD
+        return TradeSignal(symbol=candles[-1].symbol, strategy_id=genome.strategy_id, action=action,
+            confidence=min(.9, max(.1, abs(line-signal)/closes[-1]*100)),
+            reason=f"MACD momentum: line {line:.4f}, signal {signal:.4f}.")
 
     def _trend_following_signal(
         self,

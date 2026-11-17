@@ -117,6 +117,8 @@ class TradingLab:
         provider_name = getattr(self.ingestion.primary_provider, "name", "unknown")
         latest_report = self.report_repository.load_latest_report(stream="research")
         report_results = {item.symbol: item for item in latest_report.results} if latest_report else {}
+        previous_trading = self.report_repository.load_latest_report(stream="trading")
+        filled_candles = dict(getattr(previous_trading, "filled_candles", {}))
 
         for symbol in active_symbols:
             provider_name, candles = await self.ingestion.ingest_symbol(symbol, self.interval, self.lookback_bars)
@@ -146,6 +148,11 @@ class TradingLab:
                 if executed_genome is None:
                     executed_genome = evolution.champion.genome
                 latest_signal = self.signal_engine.generate_signal(executed_genome, candles, has_position=True)
+                move = candles[-1].close / existing_position.average_price - 1
+                if move <= -executed_genome.stop_loss_pct or move >= executed_genome.take_profit_pct:
+                    latest_signal = TradeSignal(symbol=symbol, action=SignalAction.SELL, confidence=1,
+                        strategy_id=executed_genome.strategy_id,
+                        reason="Paper exit: completed-candle stop loss or take profit reached.")
             else:
                 if base_evolution is not None:
                     evaluations = [evolution.champion, *evolution.leaderboard]
@@ -177,6 +184,9 @@ class TradingLab:
                     )
 
             alignments = []
+            if filled_candles.get(symbol) == candles[-1].timestamp and latest_signal.action != SignalAction.HOLD:
+                latest_signal = latest_signal.model_copy(update={"action":SignalAction.HOLD,"confidence":0,
+                    "reason":"A paper fill already used this completed candle; waiting for new market evidence."})
             latest_signal = self._apply_execution_market_gate(latest_signal, existing_position is not None)
             step = RESOLUTIONS.get(self.interval, 86400)
             data_is_stale = (utc_now() - candles[-1].timestamp).total_seconds() > step * 3
@@ -242,6 +252,7 @@ class TradingLab:
                 self.active_strategy_repository.save_active_strategy(symbol, executed_genome)
 
             if order.status == OrderStatus.FILLED:
+                filled_candles[symbol] = candles[-1].timestamp
                 if order.action == SignalAction.BUY and executed_genome is not None:
                     self.active_strategy_repository.save_active_strategy(symbol, executed_genome)
                 elif order.action == SignalAction.SELL:
@@ -311,6 +322,7 @@ class TradingLab:
             symbols=active_symbols,
             results=results,
             portfolio=portfolio,
+            filled_candles=filled_candles,
         )
         self.report_repository.save_latest_report(report, stream="trading")
         self.last_cycle_diagnostics = {"duration_seconds": perf_counter()-cycle_clock,
