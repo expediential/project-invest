@@ -4,6 +4,11 @@ All notable changes are documented here. This project follows a Keep a Changelog
 
 ## [Unreleased]
 
+### Learning from alternative decisions
+
+- Paper checks record each family's signal before future candles arrive. Completed comparisons can influence strategy ranking once enough matching observations accumulate.
+- The dashboard shows pending and completed comparisons and provides a read-only replay of each recorded decision.
+
 ### Market quotes and algorithm library
 
 - Added independent, bounded Yahoo/Binance quote polling and an automatically refreshing overview with provider timestamps, closed-session, delayed and disconnected states.

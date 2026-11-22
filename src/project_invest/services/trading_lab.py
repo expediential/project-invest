@@ -70,6 +70,8 @@ class TradingLab:
         default_symbols: list[str],
         execution_markets: list[str],
         allow_mock_data: bool,
+        decision_evidence=None,
+        evidence_learning_enabled: bool = True,
     ) -> None:
         self.ingestion = ingestion
         self.feature_engine = feature_engine
@@ -96,6 +98,8 @@ class TradingLab:
         self.default_symbols = default_symbols
         self.execution_markets = {market.upper() for market in execution_markets}
         self.allow_mock_data = allow_mock_data
+        self.decision_evidence = decision_evidence
+        self.evidence_learning_enabled = evidence_learning_enabled
         self.last_cycle_diagnostics: dict[str, object] = {}
         self._cycle_lock = asyncio.Lock()
 
@@ -115,6 +119,7 @@ class TradingLab:
         started_at = utc_now()
         cycle_clock = perf_counter()
         confirmation_requests = 0
+        evidence_error = None
         results: list[SymbolResearchResult] = []
         latest_prices: dict[str, float] = {}
         price_observed_at = {}
@@ -144,6 +149,18 @@ class TradingLab:
                 active_genome = None
 
             market_regime = self.market_regime_detector.detect(candles)
+            shadow_bias = {}
+            if self.decision_evidence is not None:
+                try:
+                    self.decision_evidence.settle(symbol, self.interval, candles)
+                    if self.evidence_learning_enabled:
+                        shadow_bias = self.decision_evidence.learning(symbol, self.interval,
+                            candles[-1].data_source, market_regime.value, as_of=started_at)["bias"]
+                except Exception as exc:
+                    evidence_error = f"Decision evidence unavailable: {type(exc).__name__}: {str(exc)[:160]}"
+            closed_bias = self.trade_memory_service.outcome_bias(symbol, started_at) if self.trade_memory_service else {}
+            combined_bias = {family: max(-.15,min(.15,closed_bias.get(family,0)+shadow_bias.get(family,0)))
+                for family in closed_bias.keys() | shadow_bias.keys()}
             strategy_registry = self.strategy_registry_repository.load_strategy_registry(symbol)
             base_evolution = report_results.get(symbol).evolution if report_results.get(symbol) else None
 
@@ -167,8 +184,7 @@ class TradingLab:
                         [item for item in evaluations if self.promotion_gate.assess(item).approved] or evaluations,
                         strategy_registry,
                         market_regime,
-                        outcome_bias=self.trade_memory_service.outcome_bias(symbol, started_at)
-                        if self.trade_memory_service else None,
+                        outcome_bias=combined_bias or None,
                     )
                     selected = meta_selected or evolution.champion
                     executed_genome = selected.genome
@@ -261,6 +277,14 @@ class TradingLab:
                 price_observed_at[symbol] = candles[-1].timestamp + timedelta(seconds=step)
             execution_genome = executed_genome or evolution.champion.genome
             latest_signal = latest_signal.model_copy(update={"candle_at": candles[-1].timestamp})
+            if self.decision_evidence is not None and not data_is_stale and evidence_error is None:
+                try:
+                    self.decision_evidence.capture(symbol, self.interval, candles, market_regime.value,
+                        latest_signal, existing_position is not None, self.signal_engine,
+                        evaluations=[evolution.champion,*evolution.leaderboard] if base_evolution else (),
+                        promotion_gate=self.promotion_gate)
+                except Exception as exc:
+                    evidence_error = f"Decision evidence unavailable: {type(exc).__name__}: {str(exc)[:160]}"
             order = self.execution_engine.execute(latest_signal, latest_price, execution_genome)
             post_order_portfolio = self.execution_engine.get_portfolio(latest_prices)
             position_active = symbol in post_order_portfolio.positions
@@ -340,6 +364,7 @@ class TradingLab:
             results=results,
             portfolio=portfolio,
             filled_candles=filled_candles,
+            decision_evidence_error=evidence_error,
         )
         self.report_repository.save_latest_report(report, stream="trading")
         self.last_cycle_diagnostics = {"duration_seconds": perf_counter()-cycle_clock,

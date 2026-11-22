@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import secrets
+import sqlite3
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
@@ -329,6 +330,41 @@ def trading_insights(request: Request):
 def algorithm_catalog():
     from project_invest.services.strategy_catalog import CATALOG
     return {"algorithms": CATALOG, "note": "Documented seed hypotheses, not pre-approved strategies. Evolution and closed-trade feedback rank candidates; validation and risk gates remain independent."}
+
+
+@app.get('/api/research/decision-evidence')
+def decision_evidence(request: Request):
+    container = get_container(request)
+    ledger = getattr(container, "decision_evidence", None)
+    if ledger is None:
+        return {"enabled": False, "counts": {}, "episodes": [], "learning": [], "error": None}
+    try:
+        result = ledger.overview()
+        contexts = {(item["decision"]["symbol"],item["decision"]["interval"],
+                     item["decision"]["source"],item["decision"]["regime"]) for item in result["episodes"]}
+        result["learning"] = [{"symbol": symbol, "regime": regime, **ledger.learning(symbol,interval,source,regime)}
+                              for symbol,interval,source,regime in sorted(contexts)]
+        report = container.storage.load_latest_report(stream="trading")
+        return {**result, "enabled": True, "learning_enabled": container.settings.decision_evidence_learning_enabled,
+                "error": getattr(report,"decision_evidence_error",None)}
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        raise HTTPException(status_code=503, detail=f"Decision evidence could not be verified: {type(exc).__name__}") from exc
+
+
+@app.get('/api/research/decision-evidence/{episode_id}/replay')
+def replay_decision_evidence(episode_id: str, request: Request):
+    if len(episode_id) != 64 or any(c not in '0123456789abcdef' for c in episode_id):
+        raise HTTPException(status_code=422, detail="Invalid evidence identifier")
+    container = get_container(request)
+    ledger = getattr(container,"decision_evidence",None)
+    if ledger is None:
+        raise HTTPException(status_code=503, detail="Decision evidence is disabled")
+    try:
+        return ledger.replay(episode_id, container.signal_engine)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Evidence record not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail="Evidence integrity or implementation does not match") from exc
 
 
 @app.get('/api/strategies/readiness')

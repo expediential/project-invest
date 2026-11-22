@@ -10,6 +10,8 @@ Project Invest is an experimental, paper-only quantitative research workspace. I
 
 ## What works today
 
+During paper checks the system records what each of six strategy families would do using the same completed candles. Open **Learning from alternatives** on the dashboard to see how those choices compared after fees and slippage, and replay a decision with its original inputs. [How the system learns from these comparisons](docs/DECISION_EVIDENCE.md).
+
 - **Updating market prices:** the overview polls a shared Yahoo/Binance quote feed with provider timestamps and explicit closed/delayed/disconnected status. A readable six-family algorithm library includes Donchian channels. See [feed behavior, candle refresh and learning](docs/MARKET_FEED.md).
 
 - **Crypto automation and compute:** `run-crypto.cmd` starts public Binance data, a separate fractional USDT paper account, recurring research and one-minute paper checks. Six documented algorithm families, allocated-CPU evaluation and optional CUDA candidate screening are implemented. The overview explains validation blockers and offers a compute selector. See [GPU installation, headless Cosmos setup and authenticated Cloudflare access](docs/CRYPTO_COMPUTE.md). Cluster deployment is not configured.

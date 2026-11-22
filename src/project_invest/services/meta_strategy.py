@@ -48,7 +48,7 @@ class MetaStrategySelector:
         if regime is None:
             reason = "Meta selection used registry weighting."
         if outcome_bias:
-            reason += " Bounded after-cost closed-trade learning was applied."
+            reason += " Bounded after-cost outcome evidence was applied."
         return best, reason
 
     def _family_bias_from_registry(self, registry: list[StrategyRegistryEntry]) -> dict[str, float]:

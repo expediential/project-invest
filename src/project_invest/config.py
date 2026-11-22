@@ -15,6 +15,10 @@ class Settings(BaseSettings):
     market_data_provider: Literal["yahoo", "mock", "binance"] = "yahoo"
     market_quote_refresh_seconds: int = Field(default=10, ge=5, le=300)
     market_quote_max_symbols: int = Field(default=12, ge=1, le=50)
+    decision_evidence_enabled: bool = True
+    decision_evidence_learning_enabled: bool = True
+    decision_evidence_horizon: int = Field(default=6, ge=1, le=48)
+    decision_evidence_min_samples: int = Field(default=8, ge=4, le=200)
     paper_quantity_step: float = Field(default=1, gt=0, le=1)
     research_processes: int = Field(default=1, ge=1, le=256)
     compute_mode: Literal["cpu", "full-cpu", "cuda"] = "cpu"

@@ -462,3 +462,4 @@ class ResearchCycleReport(BaseModel):
     results: list[SymbolResearchResult]
     portfolio: PortfolioSnapshot
     filled_candles: dict[str, datetime] = Field(default_factory=dict)
+    decision_evidence_error: str | None = None

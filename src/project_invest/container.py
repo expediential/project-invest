@@ -11,6 +11,7 @@ from project_invest.providers.mock import MockMarketDataProvider
 from project_invest.providers.yahoo import YahooFinanceProvider
 from project_invest.providers.binance import BinanceSpotProvider
 from project_invest.services.analytics import AnalyticsService
+from project_invest.services.decision_evidence import DecisionEvidence
 from project_invest.services.backtesting import BacktestingEngine
 from project_invest.services.feature_engineering import FeatureEngineeringEngine
 from project_invest.services.ingestion import MarketDataIngestionService
@@ -54,6 +55,7 @@ class ServiceContainer:
     trading_lab: TradingLab
     optimizer: PortfolioOptimizer
     analytics: AnalyticsService
+    decision_evidence: DecisionEvidence | None = None
 
     def close(self) -> None:
         self.storage.close()
@@ -178,7 +180,13 @@ def build_container(active_settings: Settings | None = None) -> ServiceContainer
         confirmation_lookback_bars=current_settings.confirmation_lookback_bars,
         default_symbols=resolved_symbols,
     )
+    decision_evidence = DecisionEvidence(current_settings.data_root / "decision_evidence",
+        horizon=current_settings.decision_evidence_horizon,
+        fee_bps=current_settings.fee_bps, slippage_bps=current_settings.order_slippage_bps,
+        min_samples=current_settings.decision_evidence_min_samples) if current_settings.decision_evidence_enabled else None
     trading_lab = TradingLab(
+        decision_evidence=decision_evidence,
+        evidence_learning_enabled=current_settings.decision_evidence_learning_enabled,
         ingestion=ingestion,
         feature_engine=feature_engine,
         signal_engine=signal_engine,
@@ -227,6 +235,7 @@ def build_container(active_settings: Settings | None = None) -> ServiceContainer
         trading_lab=trading_lab,
         optimizer=optimizer,
         analytics=analytics,
+        decision_evidence=decision_evidence,
     )
 
 

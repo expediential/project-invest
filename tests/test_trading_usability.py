@@ -88,7 +88,7 @@ def test_learning_changes_selection_without_changing_base_evidence():
     selector = MetaStrategySelector()
     assert selector.select([a,b],[],None)[0].genome.strategy_id == "a"
     winner,reason = selector.select([a,b],[],None,{"trend_following":-.1,"mean_reversion":.1})
-    assert winner.genome.strategy_id == "b" and "closed-trade" in reason
+    assert winner.genome.strategy_id == "b" and "outcome evidence" in reason
     assert a.score == .5
 
 
