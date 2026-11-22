@@ -154,7 +154,11 @@ def test_real_paper_check_captures_hold_and_api_replays_without_orders(tmp_path,
         with container.decision_evidence.connect() as db:
             db.execute("UPDATE episodes SET payload=?",(json.dumps({}),))
         assert client.get('/api/research/decision-evidence').status_code == 503
-        after = asyncio.run(container.trading_lab.run_cycle(["ABC"]))
-        assert "checksum mismatch" in after.decision_evidence_error
+        after = asyncio.run(container.trading_lab.run_cycle(["ABC", "XYZ"]))
+        assert "ABC:" in after.decision_evidence_error and "checksum mismatch" in after.decision_evidence_error
+        with container.decision_evidence.connect() as db:
+            assert db.execute("SELECT state FROM episodes WHERE symbol='XYZ'").fetchone()["state"] == "pending"
         assert container.storage.load_latest_report(stream="trading").decision_evidence_error
+        container.decision_evidence.path = tmp_path / "missing-directory" / "decisions.sqlite"
+        assert client.get('/api/research/decision-evidence/'+episode["id"]+'/replay').status_code == 503
     assert container.storage.load_trades() == []

@@ -119,7 +119,7 @@ class TradingLab:
         started_at = utc_now()
         cycle_clock = perf_counter()
         confirmation_requests = 0
-        evidence_error = None
+        evidence_errors: list[str] = []
         results: list[SymbolResearchResult] = []
         latest_prices: dict[str, float] = {}
         price_observed_at = {}
@@ -149,6 +149,7 @@ class TradingLab:
                 active_genome = None
 
             market_regime = self.market_regime_detector.detect(candles)
+            evidence_error = None
             shadow_bias = {}
             if self.decision_evidence is not None:
                 try:
@@ -165,12 +166,10 @@ class TradingLab:
             base_evolution = report_results.get(symbol).evolution if report_results.get(symbol) else None
 
             evolution = base_evolution or self._fallback_evolution(symbol)
-            executed_genome: StrategyGenome | None = active_genome
             latest_signal: TradeSignal
 
             if existing_position is not None:
-                if executed_genome is None:
-                    executed_genome = existing_position.entry_genome or evolution.champion.genome
+                executed_genome = active_genome or existing_position.entry_genome or evolution.champion.genome
                 latest_signal = self.signal_engine.generate_signal(executed_genome, candles, has_position=True)
                 move = candles[-1].close / existing_position.average_price - 1
                 if move <= -executed_genome.stop_loss_pct or move >= executed_genome.take_profit_pct:
@@ -197,14 +196,8 @@ class TradingLab:
                         }
                     )
                 else:
-                    executed_genome = self._fallback_genome(symbol)
-                    latest_signal = TradeSignal(
-                        symbol=symbol,
-                        action=SignalAction.HOLD,
-                        confidence=0.0,
-                        reason="No research results yet. Run a research cycle first.",
-                        strategy_id=executed_genome.strategy_id,
-                    )
+                    executed_genome = evolution.champion.genome
+                    latest_signal = evolution.latest_signal
 
             alignments = []
             if filled_candles.get(symbol) == candles[-1].timestamp and latest_signal.action != SignalAction.HOLD:
@@ -260,7 +253,7 @@ class TradingLab:
                 if self.sentiment_memory_enabled and self.trade_memory_service is not None:
                     memory_edge = self.trade_memory_service.evaluate_sentiment_edge(
                         symbol=symbol,
-                        strategy_family=executed_genome.family if executed_genome is not None else None,
+                        strategy_family=executed_genome.family,
                         sentiment_score=latest_feature.sentiment_score if latest_feature else None,
                         news_intensity=latest_feature.news_intensity if latest_feature else None,
                         lookback=self.sentiment_memory_lookback,
@@ -275,7 +268,6 @@ class TradingLab:
             if not data_is_stale:
                 latest_prices[symbol] = latest_price
                 price_observed_at[symbol] = candles[-1].timestamp + timedelta(seconds=step)
-            execution_genome = executed_genome or evolution.champion.genome
             latest_signal = latest_signal.model_copy(update={"candle_at": candles[-1].timestamp})
             if self.decision_evidence is not None and not data_is_stale and evidence_error is None:
                 try:
@@ -285,16 +277,18 @@ class TradingLab:
                         promotion_gate=self.promotion_gate)
                 except Exception as exc:
                     evidence_error = f"Decision evidence unavailable: {type(exc).__name__}: {str(exc)[:160]}"
-            order = self.execution_engine.execute(latest_signal, latest_price, execution_genome)
+            if evidence_error:
+                evidence_errors.append(f"{symbol}: {evidence_error}")
+            order = self.execution_engine.execute(latest_signal, latest_price, executed_genome)
             post_order_portfolio = self.execution_engine.get_portfolio(latest_prices)
             position_active = symbol in post_order_portfolio.positions
 
-            if existing_position is not None and active_genome is None and executed_genome is not None:
+            if existing_position is not None and active_genome is None:
                 self.active_strategy_repository.save_active_strategy(symbol, executed_genome)
 
             if order.status == OrderStatus.FILLED:
                 filled_candles[symbol] = candles[-1].timestamp
-                if order.action == SignalAction.BUY and executed_genome is not None:
+                if order.action == SignalAction.BUY:
                     self.active_strategy_repository.save_active_strategy(symbol, executed_genome)
                 elif order.action == SignalAction.SELL:
                     self.active_strategy_repository.delete_active_strategy(symbol)
@@ -312,9 +306,9 @@ class TradingLab:
 
             event = ResearchEvent(
                 symbol=symbol,
-                strategy_id=execution_genome.strategy_id,
+                strategy_id=executed_genome.strategy_id,
                 regime=market_regime,
-                strategy_family=execution_genome.family,
+                strategy_family=executed_genome.family,
                 meta_reason=evolution.meta_reason,
                 timeframe_alignment=[asdict(item) for item in alignments] if alignments else None,
                 signal_action=latest_signal.action,
@@ -342,7 +336,7 @@ class TradingLab:
                     symbol=symbol,
                     candles_collected=len(candles),
                     feature_rows=len(features),
-                    executed_strategy_id=execution_genome.strategy_id if execution_genome is not None else None,
+                    executed_strategy_id=executed_genome.strategy_id,
                     evolution=evolution,
                     latest_order=order,
                 )
@@ -364,7 +358,7 @@ class TradingLab:
             results=results,
             portfolio=portfolio,
             filled_candles=filled_candles,
-            decision_evidence_error=evidence_error,
+            decision_evidence_error="; ".join(evidence_errors) or None,
         )
         self.report_repository.save_latest_report(report, stream="trading")
         self.last_cycle_diagnostics = {"duration_seconds": perf_counter()-cycle_clock,

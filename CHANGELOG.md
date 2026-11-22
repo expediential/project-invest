@@ -4,6 +4,9 @@ All notable changes are documented here. This project follows a Keep a Changelog
 
 ## [Unreleased]
 
+- Worker status now uses the supervisor's configured heartbeat timeout.
+- A decision-evidence error identifies the affected symbol and allows other instruments in the same paper cycle to record comparisons. Replay reports unavailable storage with HTTP 503.
+
 ### Learning from alternative decisions
 
 - Paper checks record each family's signal before future candles arrive. Completed comparisons can influence strategy ranking once enough matching observations accumulate.

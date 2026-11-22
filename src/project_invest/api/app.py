@@ -77,7 +77,7 @@ def _job_runtime_view(request: Request, container: ServiceContainer) -> dict[str
     }
 
 
-def _runtime_component_view(status, interval_seconds: int) -> dict[str, object]:
+def _runtime_component_view(status, stale_after_seconds: int) -> dict[str, object]:
     if status is None:
         return {
             "state": "not_reported",
@@ -94,7 +94,6 @@ def _runtime_component_view(status, interval_seconds: int) -> dict[str, object]:
     now = _utc_now()
     heartbeat_age = max(0.0, (now - status.heartbeat_at).total_seconds())
     # Both working and waiting workers now publish independently every 15 seconds.
-    stale_after_seconds = 90
     is_stale = status.state.value != "stopped" and heartbeat_age > stale_after_seconds
     return {
         "state": "stale" if is_stale else status.state.value,
@@ -312,11 +311,11 @@ def trading_insights(request: Request):
     closed = list(unique.values())
     report = container.storage.load_latest_report(stream="trading")
     statuses, status_error = _load_runtime_statuses(container)
-    launcher = _runtime_component_view(statuses.get("launcher"), 10)
+    launcher = _runtime_component_view(statuses.get("launcher"), container.settings.worker_stale_seconds)
     return {"automatic_recovery": launcher["state"] == "running",
-        "research_worker": _runtime_component_view(statuses.get("research_worker"), container.settings.research_loop_seconds),
+        "research_worker": _runtime_component_view(statuses.get("research_worker"), container.settings.worker_stale_seconds),
         "closed_trades": len(closed), "win_rate": sum(r.realized_pnl > 0 for r in closed)/len(closed) if closed else None,
-        "worker": _runtime_component_view(statuses.get("trading_worker"), container.settings.trading_loop_seconds),
+        "worker": _runtime_component_view(statuses.get("trading_worker"), container.settings.worker_stale_seconds),
         "worker_status_error": status_error,
         "learning_note": "Outcome learning adjusts eligible strategy rankings after at least four closed trades in the same symbol/family. Open trades and future outcomes are excluded; risk gates still apply.",
         "last_cycle_at": report.finished_at if report else None,
@@ -361,6 +360,8 @@ def replay_decision_evidence(episode_id: str, request: Request):
         raise HTTPException(status_code=503, detail="Decision evidence is disabled")
     try:
         return ledger.replay(episode_id, container.signal_engine)
+    except (OSError, sqlite3.Error) as exc:
+        raise HTTPException(status_code=503, detail="Decision evidence storage is unavailable") from exc
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Evidence record not found") from exc
     except ValueError as exc:
@@ -407,10 +408,10 @@ async def health(request: Request) -> dict[str, object]:
     )
     persisted_statuses, runtime_status_error = _load_runtime_statuses(container)
     research_status = _runtime_component_view(
-        persisted_statuses.get("research_worker"), container.settings.research_loop_seconds
+        persisted_statuses.get("research_worker"), container.settings.worker_stale_seconds
     )
     trading_status = _runtime_component_view(
-        persisted_statuses.get("trading_worker"), container.settings.trading_loop_seconds
+        persisted_statuses.get("trading_worker"), container.settings.worker_stale_seconds
     )
     jobs_status = _job_runtime_view(request, container)
     runtime_monitor = getattr(request.app.state, "runtime_monitor", None)
@@ -456,7 +457,7 @@ async def health(request: Request) -> dict[str, object]:
         "trading_worker_running": trading_status["state"] in {"starting", "running", "idle"},
         "embedded_loops_enabled": False,
         "worker_launch_mode": "standalone",
-        "automatic_worker_recovery": _runtime_component_view(persisted_statuses.get("launcher"), 10)["state"] == "running",
+        "automatic_worker_recovery": _runtime_component_view(persisted_statuses.get("launcher"), container.settings.worker_stale_seconds)["state"] == "running",
         "launch_hint": _build_launch_hint(worker_running),
         "embedded_worker_boot_status": "disabled",
         "worker_running": worker_running,

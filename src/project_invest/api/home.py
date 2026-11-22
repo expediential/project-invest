@@ -40,7 +40,18 @@ async function api(path,body,timeout=15000){const headers={};const token=el('tok
 function row(label,value){const d=document.createElement('div');d.className='row';const a=document.createElement('span'),b=document.createElement('strong');a.textContent=label;b.textContent=value;d.append(a,b);return d;}
 function cells(values){const tr=document.createElement('tr');for(const v of values){const td=document.createElement('td');if(v instanceof Node)td.append(v);else td.textContent=v;tr.append(td);}return tr;}
 function tag(text){const span=document.createElement('span');span.className='tag '+(/^[A-Z_]+$/.test(text||'')?text:'');span.textContent=text||'Unavailable';return span;}
-function workerStatus(data){const worker=data.worker||{};const state=worker.state||'not_reported';const labels={running:'Checking markets',idle:'Waiting for next scheduled check',starting:'Starting worker',stopped:'Automatic checks stopped',stale:'Worker heartbeat is stale',failed:'Last worker check failed',not_reported:'Worker has not connected'};el('worker-state').textContent=labels[state]||state;el('worker-note').textContent=data.worker_status_error?'Worker status unavailable: '+data.worker_status_error:worker.last_error||(['stopped','stale','not_reported'].includes(state)?'Start or restart the launcher for this account to connect the automatic workers. A manual check is also available below.':state==='running'?'A paper check is in progress. Overlapping checks are rejected.':'Completed checks record portfolio history even when there is no trade.');}
+function workerStatus(data){
+  const worker=data.worker||{}, state=worker.state||'not_reported';
+  const labels={running:'Checking markets',idle:'Waiting for next scheduled check',starting:'Starting worker',stopped:'Automatic checks stopped',stale:'Worker heartbeat is stale',failed:'Last worker check failed',not_reported:'Worker has not connected'};
+  el('worker-state').textContent=labels[state]||state;
+  let note='Completed checks record portfolio history even when there is no trade.';
+  if(['stopped','stale','not_reported'].includes(state)){
+    note=data.automatic_recovery?'The launcher is connected and supervises worker recovery.':'Start the launcher for this account to connect the automatic workers.';
+  }else if(state==='running'){
+    note='A paper check is in progress. Overlapping checks are rejected.';
+  }
+  el('worker-note').textContent=data.worker_status_error?'Worker status unavailable: '+data.worker_status_error:worker.last_error||note;
+}
 async function panel(path,render,errorNode){try{render(await api(path));el(errorNode).classList.remove('error');return true;}catch(e){el(errorNode).textContent='Unavailable: '+e.message+' (previous values may be stale)';el(errorNode).classList.add('error');return false;}}
 async function refresh(){if(loading)return;loading=true;el('refresh').disabled=true;try{const results=await Promise.allSettled([
 panel('/api/portfolio/summary',p=>{currency=p.base_currency||'INR';el('equity').textContent=money(p.equity);el('pnl').textContent=money(p.total_pnl);el('cash').textContent=money(p.cash);el('portfolio-note').textContent=p.state==='empty'?'No simulated trades recorded yet.':'Marked '+stamp(p.as_of);el('exposure').textContent='Invested: '+num(p.gross_exposure_pct)+'%';el('positions').replaceChildren(...(p.positions||[]).map(x=>cells([x.symbol,quantity(x.quantity),money(x.last_price),money(x.unrealized_pnl)])));el('positions-note').textContent=(p.positions||[]).length?'Values use the last stored market observations.':'No open paper positions.';},'portfolio-note'),

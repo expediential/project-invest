@@ -53,10 +53,11 @@ def test_stale_heartbeat_is_distinguished_from_running() -> None:
         heartbeat_at=utc_now() - timedelta(minutes=5),
     )
 
-    view = app_module._runtime_component_view(status, interval_seconds=10)
+    view = app_module._runtime_component_view(status, stale_after_seconds=120)
 
     assert view["state"] == "stale"
     assert view["reported_state"] == "running"
+    assert app_module._runtime_component_view(status, stale_after_seconds=600)["state"] == "running"
 
 
 def test_local_runtime_status_survives_a_separate_storage_instance(tmp_path) -> None:
