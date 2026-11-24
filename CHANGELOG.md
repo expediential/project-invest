@@ -4,6 +4,8 @@ All notable changes are documented here. This project follows a Keep a Changelog
 
 ## [Unreleased]
 
+- Portfolio equity and drawdown charts use capture time and retain the worst observed decline under a point budget. Inspect individual snapshots with the slider or request the typed chart API with conditional GET. Market price charts offer shorter time windows for both asset classes.
+
 - Short histories with no independent validation window now yield zero validation trades. A missing validation report blocks paper entries and no longer contributes full-backtest trades to dashboard validation counts.
 - Reuse unchanged elites within a research run and reserve learned-seed slots for candidates outside the catalog. Delayed crypto stream observations allow a fresh public quote poll.
 

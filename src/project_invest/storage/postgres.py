@@ -267,9 +267,9 @@ class PostgresResearchStorage:
     def load_portfolio_history(self, limit: int | None = None) -> list[PortfolioHistorySnapshot]:
         limit_clause = ""
         params: list[Any] = []
-        order_clause = "ORDER BY captured_at ASC"
+        order_clause = "ORDER BY captured_at ASC, snapshot_id ASC"
         if limit is not None:
-            order_clause = "ORDER BY captured_at DESC"
+            order_clause = "ORDER BY captured_at DESC, snapshot_id DESC"
             limit_clause = "LIMIT %s"
             params.append(limit)
         rows = self._fetch_all(

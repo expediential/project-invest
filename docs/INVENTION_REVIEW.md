@@ -26,6 +26,10 @@ The repository was public under MIT before becoming private on 2026-11-17. Earli
 
 ## Evidence still needed before claiming a defensible invention
 
+**Chart engineering addendum.** The portfolio projection fixes a response budget, retains the window endpoints and both source observations of its worst observed drawdown, then selects equity minima and maxima in time buckets. Raw timestamps determine line breaks. In a synthetic 2,000-observation stress case with a brief decline, 112 plotted observations retained the full 17.14% drawdown. Taking every seventeenth observation in that case showed 0.25%. This comparison measures a deliberately constructed failure mode. The guarantee covers the worst decline among saved observations in the selected window. Other local movements can be omitted, and the feed cannot reveal losses between observations.
+
+Selecting bucket extrema has established precedents in time-series visualization. The implementation and stress test provide material for a technical claim comparison. Novelty and patentability remain open. [Jugel et al., M4: A Visualization-Oriented Time Series Data Aggregation (VLDB, 2014)](https://www.vldb.org/pvldb/vol7/p797-jugel.pdf).
+
 1. A human conception/contribution chronology and confirmation of ownership/assignment authority.
 2. A patent professional's prior-art search and claim comparison in the intended jurisdictions, including the project's own earlier public releases.
 3. Controlled comparisons against simpler implementations: capture/replay correctness, duplicate suppression, exclusion accuracy, storage/latency costs, and decision quality on untouched future data.

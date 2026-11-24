@@ -10,6 +10,10 @@ Project Invest is an experimental, paper-only quantitative research workspace. I
 
 ## What works today
 
+**Portfolio history** shows paper equity or its percentage decline from the highest observed equity in the displayed window. The slider inspects a saved observation. A ring marks the trough of the largest decline, and a break in the line indicates a reporting gap. Stock and crypto price charts also offer one-minute and five-minute views ending at the latest provider sample.
+
+API clients can request `GET /api/portfolio/chart?observations=2000&max_points=120`. The first parameter selects the latest 1–10,000 saved observations and the second limits the response to 8–600 plotted points. Each point carries its snapshot ID and capture time. The API computes risk over the full selected window before reducing the chart, and returns peak and trough IDs for a positive decline. An empty account returns an empty point list and a null drawdown. A private ETag supports conditional GETs. The full history remains available at `/api/portfolio/history`.
+
 Open **Market prices** on the overview and select an instrument to chart the latest 180 sampled prices. Stocks use timestamped Yahoo regular-session quotes. The crypto launcher subscribes to Binance public spot aggregate trades after verifying each pair and uses public REST quotes during interruptions. The chart retains the last observed price per active second in memory and starts a new trace after a gap. The browser refreshes the display every five seconds. [Binance public market data endpoints](https://developers.binance.com/docs/binance-spot-api-docs/faqs/market_data_only).
 
 Multi-generation research now reserves some trials for tuning parameters within individual algorithm families. It retains each family's best evaluated trial across generations for the strategy registry and forward comparisons. Expand **Algorithm comparison** under **What is blocking a trade?** to compare walk-forward returns and trade counts after the next research cycle. Those results participate in candidate selection and therefore still require prospective evaluation.

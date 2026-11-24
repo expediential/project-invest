@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import secrets
 import sqlite3
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse
 
 from project_invest.api.dashboard import render_dashboard
@@ -25,6 +26,7 @@ from project_invest.services.universe import (
     symbol_market_map,
 )
 from project_invest.services.portfolio_summary import PortfolioSummaryService
+from project_invest.services.portfolio_chart import PortfolioChart, portfolio_chart
 from project_invest.services.job_queue import LocalResearchJobExecutor, summarize_jobs
 from project_invest.services.runtime_monitor import RuntimeMonitor
 from project_invest.services.market_atlas import MarketAtlas
@@ -692,6 +694,33 @@ async def portfolio_summary(request: Request) -> dict[str, object]:
 @app.get("/api/portfolio/history")
 async def portfolio_history(request: Request, limit: int = Query(default=2_000, ge=1, le=10_000)):
     return get_container(request).storage.load_portfolio_history(limit=limit)
+
+
+@app.get("/api/portfolio/chart", response_model=PortfolioChart, responses={
+    304: {"description": "Chart representation unchanged"},
+    503: {"description": "Saved history could not be read or verified"},
+})
+def chart_portfolio(request: Request,
+                    observations: int = Query(2000, ge=1, le=10000, description="Most recent saved snapshots to analyze"),
+                    max_points: int = Query(120, ge=8, le=600, description="Maximum number of plotted observations")):
+    """Compute window-relative drawdown from every observation before reducing the display series."""
+    container = get_container(request)
+    try:
+        history = container.storage.load_portfolio_history(limit=observations)
+    except Exception as exc:
+        raise HTTPException(503, "Saved portfolio history could not be read") from exc
+    try:
+        chart = portfolio_chart(history,
+            container.settings.base_currency, max_points, max(60, 3 * container.settings.trading_loop_seconds))
+        body = chart.model_dump_json().encode()
+    except ValueError as exc:
+        raise HTTPException(503, "Saved portfolio history is unavailable or invalid") from exc
+    etag = '"' + hashlib.sha256(body).hexdigest() + '"'
+    headers = {"ETag": etag, "Cache-Control": "private, no-cache", "Vary": "Authorization, Cookie"}
+    validators = [tag.strip().removeprefix("W/") for tag in request.headers.get("if-none-match", "").split(",")]
+    if "*" in validators or etag in validators:
+        return Response(status_code=304, headers=headers)
+    return Response(body, media_type="application/json", headers=headers)
 
 
 @app.get("/api/positions")
