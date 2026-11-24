@@ -384,7 +384,7 @@ def strategy_readiness(request: Request):
                     'validation_trades': item.validation_metrics.trades}
                     for item in result.evolution.family_finalists if item.validation_metrics],
                 'reason':'Validated candidates available; waiting for an entry signal and risk approval.' if eligible else assessments[0].reason,
-                'validation_trades': max((item.validation_metrics or item.metrics).trades for item in candidates.values())})
+                'validation_trades': max((item.validation_metrics.trades for item in candidates.values() if item.validation_metrics), default=0)})
     return {'symbols':rows,'required_validation_trades':container.settings.min_validation_trades,
         'next_step':'Queue a research cycle to evaluate the algorithm catalog.' if not rows else 'Eligibility is evidence-based. More compute searches candidates; it cannot manufacture a valid entry.'}
 

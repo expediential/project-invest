@@ -29,6 +29,7 @@ class StrategyRegistryService:
         self,
         entries: list[StrategyRegistryEntry],
         limit: int | None = None,
+        exclude_ids: set[str] | None = None,
     ) -> list[StrategyGenome]:
         requested_limit = max(1, limit or self.max_seed_genomes)
         ordered = sorted(
@@ -38,7 +39,7 @@ class StrategyRegistryService:
         )
 
         seeds: list[StrategyGenome] = []
-        seen: set[str] = set()
+        seen = set(exclude_ids or ())
         for entry in ordered:
             strategy_id = entry.genome.strategy_id
             if strategy_id in seen:
@@ -137,11 +138,12 @@ class StrategyRegistryService:
         evaluation: StrategyEvaluation,
         finished_at: datetime,
     ) -> StrategyRegistryEntry:
-        validation_metrics = evaluation.validation_metrics or evaluation.metrics
+        validation_metrics = evaluation.validation_metrics
         entry.genome = evaluation.genome
         entry.last_score = round(evaluation.score, 6)
-        entry.last_validation_sharpe = round(validation_metrics.sharpe_ratio, 6)
-        entry.last_validation_return = round(validation_metrics.total_return, 6)
+        if validation_metrics is not None:
+            entry.last_validation_sharpe = round(validation_metrics.sharpe_ratio, 6)
+            entry.last_validation_return = round(validation_metrics.total_return, 6)
         entry.last_seen_at = finished_at
         entry.stale_cycles = 0
         if entry.status == StrategyRegistryStatus.RETIRED:

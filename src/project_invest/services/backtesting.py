@@ -144,8 +144,6 @@ class BacktestingEngine:
         if bounds is None:
             return self._empty_metrics(initial_capital)
         required_bars, test_size, initial_train_size, validation_end = bounds
-        if initial_train_size <= required_bars:
-            return self.run(symbol, candles, genome, initial_capital).metrics
 
         fold_metrics: list[BacktestMetrics] = []
         train_end = initial_train_size
@@ -176,6 +174,8 @@ class BacktestingEngine:
         holdout_size = max(test_size, len(candles) // 5, 20)
         validation_end = len(candles) - holdout_size
         initial_train_size = min(initial_train_size, validation_end - max(test_size, 15))
+        if initial_train_size <= required_bars:
+            return None
         return required_bars, test_size, initial_train_size, validation_end
 
     def initial_training_slice(self, candles: list[Candle], genome: StrategyGenome) -> list[Candle]:
@@ -183,7 +183,7 @@ class BacktestingEngine:
         genome = self.signal_engine.normalize_genome(genome)
         development = self.development_slice(candles, genome)
         bounds = self._walk_forward_bounds(development, genome)
-        if bounds is None or bounds[2] <= bounds[0]:
+        if bounds is None:
             return []
         return development[:bounds[2]]
 

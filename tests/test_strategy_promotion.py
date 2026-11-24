@@ -83,6 +83,12 @@ def test_promotion_gate_blocks_weak_buy_candidates() -> None:
     assert gated_signal.action == SignalAction.HOLD
     assert "Paper-trading gate blocked entry" in gated_signal.reason
 
+    # The full backtest above clears these thresholds. A legacy report with no
+    # separate validation must still block a new entry.
+    legacy = evaluation.model_copy(update={"validation_metrics": None})
+    signal = gate.apply(legacy, make_buy_signal())
+    assert signal.action == SignalAction.HOLD and "validation is missing" in signal.reason
+
 
 def test_promotion_gate_leaves_sell_signals_untouched() -> None:
     gate = StrategyPromotionGate(

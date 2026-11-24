@@ -78,6 +78,16 @@ def test_walk_forward_validation_preserves_positive_trend_edge() -> None:
     assert metrics.total_return >= 0
 
 
+def test_short_history_cannot_report_in_sample_trades_as_validation() -> None:
+    engine = BacktestingEngine(StrategySignalEngine(), 0, 0, .05)
+    genome = StrategyGenome(family=StrategyFamily.TREND_FOLLOWING, long_window=20,
+                            short_window=10, momentum_threshold=0)
+    bars = make_trending_candles(80)
+    assert engine.run("TREND", bars, genome, 100000).metrics.trades > 0
+    validation = engine.run_walk_forward("TREND", bars, genome, 100000)
+    assert validation.trades == 0 and validation.total_return == 0
+
+
 def test_walk_forward_excludes_the_final_holdout_from_candidate_validation() -> None:
     signal_engine = StrategySignalEngine()
     backtester = BacktestingEngine(

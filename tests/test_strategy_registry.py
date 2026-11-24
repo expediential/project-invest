@@ -72,6 +72,7 @@ def test_seed_genomes_prefers_active_and_non_retired_entries() -> None:
     seeds = service.seed_genomes(entries, limit=3)
 
     assert [seed.strategy_id for seed in seeds] == ["active-seed", "candidate-seed"]
+    assert service.seed_genomes(entries, limit=1, exclude_ids={"active-seed"}) == [candidate_genome]
 
 
 def test_update_registry_tracks_realized_sell_outcome_and_demotes_closed_strategy() -> None:

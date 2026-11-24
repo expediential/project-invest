@@ -161,3 +161,17 @@ def test_live_stream_recovers_to_polling_and_rejects_late_poll_response():
         await feed.refresh()
         assert feed.quotes["ABC"].price == 106 and feed.quotes["ABC"].transport == "poll"
     asyncio.run(scenario())
+
+
+def test_delayed_stream_event_does_not_suppress_polling():
+    async def scenario():
+        async def fetch(symbol):
+            return quote(price=106)
+        feed = MarketQuoteFeed(SimpleNamespace(fetch_quote=fetch), iter(["ABC", "DEF"]), max_symbols=1)
+        feed.stream_status = "receiving"
+        feed._record("ABC", quote(transport="stream", observed_at=utc_now()-timedelta(minutes=3)))
+        await feed.refresh()
+        result = feed.snapshot()
+        assert result["omitted_symbols"] == 1
+        assert result["quotes"][0]["transport"] == "poll" and result["quotes"][0]["state"] == "fresh"
+    asyncio.run(scenario())

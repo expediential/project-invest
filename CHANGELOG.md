@@ -4,6 +4,9 @@ All notable changes are documented here. This project follows a Keep a Changelog
 
 ## [Unreleased]
 
+- Short histories with no independent validation window now yield zero validation trades. A missing validation report blocks paper entries and no longer contributes full-backtest trades to dashboard validation counts.
+- Reuse unchanged elites within a research run and reserve learned-seed slots for candidates outside the catalog. Delayed crypto stream observations allow a fresh public quote poll.
+
 - Stream verified Binance spot pairs with public REST fallback. The overview charts stock and crypto price samples by provider time, including gaps.
 - Preserve per-family finalists across generations, tune challengers within families and display walk-forward return alongside validation trade count.
 

@@ -55,7 +55,13 @@ class StrategyEvolutionEngine:
         market_regime: MarketRegime | None = None,
     ) -> EvolutionReport:
         # Keep catalog seeds available even as learned registry candidates accumulate.
-        population = self._build_initial_population([*catalog_genomes(), *(seed_genomes or [])], market_regime)
+        seeds = catalog_genomes()
+        catalog_size = len(seeds)
+        seed_ids = {genome.strategy_id for genome in seeds}
+        for genome in seed_genomes or ():
+            if genome.strategy_id not in seed_ids:
+                seeds.append(genome)
+                seed_ids.add(genome.strategy_id)
         if self.compute_mode == "cuda" and len(candles) >= 300:
             from project_invest.services.compute import screen_candidates
             pool = [self._random_genome(market_regime) for _ in range(self.population_size*16)]
@@ -64,35 +70,37 @@ class StrategyEvolutionEngine:
                 scores = screen_candidates(training, pool,
                     self.backtester.fee_multiplier*10000, self.backtester.slippage_multiplier*10000)
                 ranked = [genome for _,genome in sorted(zip(scores,pool),key=lambda pair:pair[0],reverse=True)]
-                learned_seeds = (seed_genomes or [])[:max(0, (self.population_size-len(catalog_genomes()))//2)]
-                population = self._build_initial_population([*catalog_genomes(),*learned_seeds,*ranked],market_regime)
+                learned_slots = (self.population_size - catalog_size) // 2
+                seeds = [*seeds[:catalog_size + learned_slots], *ranked]
+        population = self._build_initial_population(seeds, market_regime)
         with ProcessPoolExecutor(max_workers=self.processes, mp_context=multiprocessing.get_context("spawn")) if self.processes>1 else nullcontext(None) as executor:
-            return self._evolve_population(symbol, candles, population, has_position, market_regime, executor)
+            return self._evolve_population(symbol, candles, population, has_position, executor)
 
-    def _evolve_population(self, symbol, candles, population, has_position, market_regime, executor):
-        champion: StrategyEvaluation | None = None
-        leaderboard: list[StrategyEvaluation] = []
+    def _evolve_population(self, symbol, candles, population, has_position, executor):
+        retained = []
         family_best = {}
         family_order = list(dict.fromkeys(genome.family for genome in population))
         self.random.shuffle(family_order)
 
         for generation in range(self.generations):
-            evaluations = list(executor.map(_evaluate_candidate, [(self,symbol,candles,genome) for genome in population])) if executor else [self._evaluate(symbol, candles, genome) for genome in population]
+            if executor:
+                jobs = ((self, symbol, candles, genome) for genome in population)
+                new_results = executor.map(_evaluate_candidate, jobs)
+            else:
+                new_results = (self._evaluate(symbol, candles, genome) for genome in population)
+            evaluations = [*retained, *new_results]
             evaluations.sort(key=lambda item: item.score, reverse=True)
             for candidate in evaluations:
                 family = candidate.genome.family
                 if family not in family_best or candidate.score > family_best[family].score:
                     family_best[family] = candidate
 
-            if champion is None or evaluations[0].score > champion.score:
-                champion = evaluations[0]
-            leaderboard = evaluations[: min(5, len(evaluations))]
             if generation + 1 == self.generations:
                 break
 
             elite_count = max(2, self.population_size // 4)
-            elites = [evaluation.genome for evaluation in evaluations[:elite_count]]
-            next_population = elites.copy()
+            retained = evaluations[:elite_count]
+            next_population = []
             # Reserve trials for within-family tuning even when one family dominates.
             trials = min(len(family_order), max(1, self.population_size // 4))
             for offset in range(trials):
@@ -100,27 +108,24 @@ class StrategyEvolutionEngine:
                 next_population.append(self._mutate(family_best[family].genome, keep_family=True))
 
             selection_pool = evaluations[: max(3, len(evaluations) // 2)]
-            while len(next_population) < self.population_size:
+            while len(next_population) + len(retained) < self.population_size:
                 parent_a = self.random.choice(selection_pool).genome
                 parent_b = self.random.choice(selection_pool).genome
                 child = self._crossover(parent_a, parent_b)
                 if self.random.random() < 0.35:
                     child = self._mutate(child)
-                next_population.append(self.signal_engine.normalize_genome(child))
+                next_population.append(child)
 
             population = next_population
 
-        if champion is None:
-            champion = self._evaluate(symbol, candles, self._random_genome())
-            leaderboard = [champion]
-
+        champion = evaluations[0]  # The highest scoring candidate survives each generation.
         latest_signal = self.signal_engine.generate_signal(champion.genome, candles, has_position=has_position)
         return EvolutionReport(
             symbol=symbol,
             population_size=self.population_size,
             generations=self.generations,
             champion=champion,
-            leaderboard=leaderboard,
+            leaderboard=evaluations[:5],
             family_finalists=sorted(family_best.values(), key=lambda item: item.score, reverse=True),
             latest_signal=latest_signal,
         )

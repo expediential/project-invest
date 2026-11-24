@@ -218,7 +218,10 @@ def test_each_family_keeps_its_best_trial_across_generations(tmp_path, monkeypat
         return result
     monkeypatch.setattr(engine, "_evaluate", record)
     report = engine.evolve("BTC/USDT", candles(300))
-    assert len(seen) == engine.population_size * 3
+    elite_count = max(2, engine.population_size // 4)
+    assert len(seen) == engine.population_size * 3 - 2 * elite_count
+    assert len({item.genome.strategy_id for item in seen}) == len(seen)
+    assert report.champion.score == max(item.score for item in seen)
     assert {c.genome.family for c in report.family_finalists} == {g.family for g in catalog_genomes()}
     for finalist in report.family_finalists:
         assert finalist.score == max(c.score for c in seen if c.genome.family == finalist.genome.family)
@@ -243,7 +246,7 @@ def test_gpu_screen_never_sees_validation_or_final_holdout(tmp_path, monkeypatch
     monkeypatch.setattr(engine, "_evolve_population", capture)
     rows = candles(1200)
     engine.evolve(
-        "BTC/USDT", rows, seed_genomes=[StrategyGenome(strategy_id="learned-seed")]
+        "BTC/USDT", rows, seed_genomes=[catalog_genomes()[0], StrategyGenome(strategy_id="learned-seed")]
     )
     # 240 final-holdout bars removed, then the earliest fold starts halfway through development.
     assert seen["rows"] == rows[:480]

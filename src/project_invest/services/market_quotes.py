@@ -32,8 +32,9 @@ class MarketQuote(BaseModel):
 class MarketQuoteFeed:
     def __init__(self, provider, symbols, refresh_seconds=10, max_symbols=12):
         self.provider = provider
-        self.symbols = list(dict.fromkeys(symbols))[:max_symbols]
-        self.omitted_symbols = max(0, len(set(symbols)) - len(self.symbols))
+        unique_symbols = list(dict.fromkeys(symbols))
+        self.symbols = unique_symbols[:max_symbols]
+        self.omitted_symbols = len(unique_symbols) - len(self.symbols)
         self.refresh_seconds = refresh_seconds
         self.quotes = {}
         self.errors = {}
@@ -81,6 +82,8 @@ class MarketQuoteFeed:
                         delay = 1
             except Exception as exc:
                 self.stream_status = f"Reconnecting ({type(exc).__name__}); polling available"
+            else:
+                self.stream_status = "Reconnecting; polling available"
             await asyncio.sleep(delay)
             delay = min(delay * 2, 30)
 
@@ -111,8 +114,10 @@ class MarketQuoteFeed:
             async def fetch(symbol):
                 async with semaphore:
                     initial = self.quotes.get(symbol)
-                    if initial and initial.transport == "stream" and (utc_now()-initial.received_at).total_seconds() < self.refresh_seconds:
-                        return
+                    if initial and initial.transport == "stream" and self.stream_status == "receiving":
+                        now = utc_now()
+                        if (now - min(initial.received_at, initial.observed_at)).total_seconds() < self.refresh_seconds:
+                            return
                     try:
                         method = getattr(self.provider, "fetch_quote", None)
                         if method is None:

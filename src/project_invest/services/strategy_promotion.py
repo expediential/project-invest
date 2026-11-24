@@ -30,7 +30,9 @@ class StrategyPromotionGate:
         self.thresholds = thresholds
 
     def assess(self, evaluation: StrategyEvaluation) -> PromotionAssessment:
-        metrics = evaluation.validation_metrics or evaluation.metrics
+        metrics = evaluation.validation_metrics
+        if metrics is None:
+            return PromotionAssessment(False, True, "Walk-forward validation is missing. Run a new research cycle.")
         full_metrics = evaluation.metrics
         soft_reason: str | None = None
 
@@ -78,16 +80,15 @@ class StrategyPromotionGate:
                 hard_failure=True,
                 reason="Validation drawdown is above the paper-trading threshold.",
             )
-        if evaluation.validation_metrics is not None:
-            coverage = metrics.trades / max(full_metrics.trades, 1)
-            if coverage < self.thresholds.min_validation_trade_coverage:
-                soft_reason = soft_reason or "Validation trade coverage is too low compared to the full backtest."
-            return_gap = abs(full_metrics.total_return - metrics.total_return)
-            if return_gap > self.thresholds.max_validation_return_gap:
-                soft_reason = soft_reason or "Validation return diverges too far from the full backtest."
-            sharpe_gap = abs(full_metrics.sharpe_ratio - metrics.sharpe_ratio)
-            if sharpe_gap > self.thresholds.max_validation_sharpe_gap:
-                soft_reason = soft_reason or "Validation Sharpe diverges too far from the full backtest."
+        coverage = metrics.trades / max(full_metrics.trades, 1)
+        if coverage < self.thresholds.min_validation_trade_coverage:
+            soft_reason = soft_reason or "Validation trade coverage is too low compared to the full backtest."
+        return_gap = abs(full_metrics.total_return - metrics.total_return)
+        if return_gap > self.thresholds.max_validation_return_gap:
+            soft_reason = soft_reason or "Validation return diverges too far from the full backtest."
+        sharpe_gap = abs(full_metrics.sharpe_ratio - metrics.sharpe_ratio)
+        if sharpe_gap > self.thresholds.max_validation_sharpe_gap:
+            soft_reason = soft_reason or "Validation Sharpe diverges too far from the full backtest."
         if soft_reason is not None:
             return PromotionAssessment(
                 approved=False,
