@@ -1,6 +1,7 @@
 """Bounded, read-only quote polling; quotes never enter the fill ledger or backtests."""
 import asyncio
-from contextlib import suppress
+from collections import deque
+from contextlib import aclosing, suppress
 from datetime import datetime
 from typing import Literal
 
@@ -18,6 +19,7 @@ class MarketQuote(BaseModel):
     received_at: datetime = Field(default_factory=utc_now)
     market_state: Literal["open", "closed", "unknown"] = "unknown"
     note: str
+    transport: Literal["poll", "stream"] = "poll"
 
     @field_validator("observed_at", "received_at")
     @classmethod
@@ -37,6 +39,9 @@ class MarketQuoteFeed:
         self.errors = {}
         self.last_attempt_at = None
         self._task = None
+        self._stream_task = None
+        self.stream_status = "connecting" if hasattr(provider, "stream_quotes") else None
+        self.history = {symbol: deque(maxlen=180) for symbol in self.symbols}
         self._refresh_lock = asyncio.Lock()
 
     async def start(self):
@@ -49,11 +54,52 @@ class MarketQuoteFeed:
             with suppress(asyncio.CancelledError):
                 await self._task
             self._task = None
+        if self._stream_task:
+            self._stream_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await self._stream_task
+            self._stream_task = None
 
     async def _run(self):
         while True:
             await self.refresh()
+            if self._stream_task is None and self.symbols and hasattr(self.provider, "stream_quotes"):
+                self._stream_task = asyncio.create_task(self._stream())
             await asyncio.sleep(self.refresh_seconds)
+
+    async def _stream(self):
+        delay = 1
+        while True:
+            try:
+                async with aclosing(self.provider.stream_quotes(self.symbols)) as quotes:
+                    async for quote in quotes:
+                        previous = self.quotes.get(quote.symbol)
+                        if previous and quote.observed_at < previous.observed_at:
+                            continue  # A REST bootstrap may have arrived ahead of buffered trades.
+                        self._record(quote.symbol, quote)
+                        self.stream_status = "receiving"
+                        delay = 1
+            except Exception as exc:
+                self.stream_status = f"Reconnecting ({type(exc).__name__}); polling available"
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 30)
+
+    def _record(self, symbol, quote):
+        if symbol not in self.history or quote.symbol != symbol:
+            raise ValueError("Provider returned a different instrument")
+        if (quote.observed_at - utc_now()).total_seconds() > 5:
+            raise ValueError("Provider quote timestamp is in the future")
+        previous = self.quotes.get(symbol)
+        if previous and quote.observed_at < previous.observed_at:
+            raise ValueError("Provider quote timestamp moved backwards")
+        self.quotes[symbol] = quote
+        self.errors.pop(symbol, None)
+        points = self.history[symbol]
+        point = (int(quote.observed_at.timestamp() * 1000), quote.price)
+        if points and points[-1][0] // 1000 == point[0] // 1000:
+            points[-1] = point
+        else:
+            points.append(point)
 
     async def refresh(self):
         if self._refresh_lock.locked():
@@ -64,23 +110,21 @@ class MarketQuoteFeed:
 
             async def fetch(symbol):
                 async with semaphore:
+                    initial = self.quotes.get(symbol)
+                    if initial and initial.transport == "stream" and (utc_now()-initial.received_at).total_seconds() < self.refresh_seconds:
+                        return
                     try:
                         method = getattr(self.provider, "fetch_quote", None)
                         if method is None:
                             raise ValueError("This provider does not supply live quotes (mock data is not a live feed).")
                         quote = await asyncio.wait_for(method(symbol), timeout=12)
-                        if quote.symbol != symbol:
-                            raise ValueError("Provider returned a different instrument")
-                        age = (utc_now() - quote.observed_at).total_seconds()
-                        if age < -5:
-                            raise ValueError("Provider quote timestamp is in the future")
-                        previous = self.quotes.get(symbol)
-                        if previous and quote.observed_at < previous.observed_at:
-                            raise ValueError("Provider quote timestamp moved backwards")
-                        self.quotes[symbol] = quote
-                        self.errors.pop(symbol, None)
+                        latest = self.quotes.get(symbol)
+                        if latest is not initial and latest and latest.observed_at >= quote.observed_at:
+                            return
+                        self._record(symbol, quote)
                     except Exception as exc:
-                        self.errors[symbol] = f"{type(exc).__name__}: {str(exc)[:180]}"
+                        if self.quotes.get(symbol) is initial:
+                            self.errors[symbol] = f"{type(exc).__name__}: {str(exc)[:180]}"
 
             await asyncio.gather(*(fetch(symbol) for symbol in self.symbols))
 
@@ -99,8 +143,8 @@ class MarketQuoteFeed:
                     state = "disconnected"
             rows.append({**(quote.model_dump(mode="json") if quote else {"symbol": symbol, "price": None}),
                          "state": state, "age_seconds": round(age, 1) if age is not None else None,
-                         "error": error})
+                         "history": list(self.history[symbol]), "error": error})
         return {"quotes": rows, "refresh_seconds": self.refresh_seconds,
-                "last_attempt_at": self.last_attempt_at, "as_of": now,
+                "last_attempt_at": self.last_attempt_at, "stream_status": self.stream_status, "as_of": now,
                 "omitted_symbols": self.omitted_symbols,
-                "note": "Provider quotes polled independently of completed-candle paper decisions. Not an exchange tick-for-tick feed."}
+                "note": "Charts sample provider timestamps. Paper decisions use completed candles."}

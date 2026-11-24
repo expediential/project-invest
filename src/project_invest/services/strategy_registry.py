@@ -65,7 +65,7 @@ class StrategyRegistryService:
         }
         touched_ids: set[str] = set()
 
-        for evaluation in self._dedupe_evaluations([evolution.champion, *evolution.leaderboard]):
+        for evaluation in self._dedupe_evaluations([evolution.champion, *evolution.leaderboard, *evolution.family_finalists]):
             entry = entries_by_id.get(evaluation.genome.strategy_id) or StrategyRegistryEntry(
                 symbol=symbol,
                 genome=evaluation.genome,

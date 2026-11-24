@@ -238,6 +238,7 @@ class EvolutionReport(BaseModel):
     generations: int
     champion: StrategyEvaluation
     leaderboard: list[StrategyEvaluation] = Field(default_factory=list)
+    family_finalists: list[StrategyEvaluation] = Field(default_factory=list)
     latest_signal: TradeSignal
     market_regime: MarketRegime | None = None
     meta_selected: StrategyEvaluation | None = None

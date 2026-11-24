@@ -206,6 +206,26 @@ def test_cuda_evolution_runs_cpu_validation_after_screening(tmp_path):
     container.close()
 
 
+def test_each_family_keeps_its_best_trial_across_generations(tmp_path, monkeypatch):
+    container = configured(tmp_path)
+    engine = container.evolution_engine
+    engine.generations = 3
+    evaluate = engine._evaluate
+    seen = []
+    def record(*args):
+        result = evaluate(*args)
+        seen.append(result)
+        return result
+    monkeypatch.setattr(engine, "_evaluate", record)
+    report = engine.evolve("BTC/USDT", candles(300))
+    assert len(seen) == engine.population_size * 3
+    assert {c.genome.family for c in report.family_finalists} == {g.family for g in catalog_genomes()}
+    for finalist in report.family_finalists:
+        assert finalist.score == max(c.score for c in seen if c.genome.family == finalist.genome.family)
+    assert len(report.leaderboard) == 5
+    container.close()
+
+
 def test_gpu_screen_never_sees_validation_or_final_holdout(tmp_path, monkeypatch):
     container = configured(tmp_path, compute_mode="cuda")
     engine = container.evolution_engine

@@ -1,9 +1,11 @@
 """Read-only spot history from Binance's public market-data-only host."""
 import asyncio
+import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import httpx
+from websockets.asyncio.client import connect
 
 from project_invest.domain.instruments import HistoricalBar, Instrument, RESOLUTIONS
 from project_invest.providers.base import MarketDataProviderError
@@ -44,6 +46,31 @@ class BinanceSpotProvider:
             source=self.name, observed_at=datetime.fromtimestamp(int(rows[-1]["T"])/1000, timezone.utc),
             market_state="open" if instrument.status == "TRADING" else "closed",
             note="Latest public Binance spot trade; polling can miss intermediate ticks.")
+
+    async def stream_quotes(self, symbols):
+        # REST bootstrap verifies base asset, quote asset and spot status.
+        pairs = {self._instruments[s].native_symbol: s for s in symbols
+                 if s in self._instruments and self._instruments[s].status == "TRADING"}
+        if not pairs:
+            raise MarketDataProviderError("Waiting for verified spot instruments")
+        streams = "/".join(native.lower() + "@aggTrade" for native in pairs)
+        waiting = set(symbols) - set(pairs.values())
+        async with connect("wss://data-stream.binance.vision/stream?streams=" + streams,
+                           open_timeout=10, close_timeout=2, max_size=65536) as socket:
+            while True:
+                packet = json.loads(await asyncio.wait_for(socket.recv(), timeout=60))
+                if any(s in self._instruments and self._instruments[s].status == "TRADING" for s in waiting):
+                    return  # A later REST refresh verified additional subscriptions.
+                trade = packet["data"]
+                native = trade["s"]
+                if (native not in pairs or trade["e"] != "aggTrade"
+                        or packet["stream"] != native.lower() + "@aggTrade"):
+                    raise MarketDataProviderError("Unexpected spot trade stream")
+                symbol = pairs[native]
+                yield MarketQuote(symbol=symbol, price=trade["p"], source=self.name,
+                    currency=self._instruments[symbol].quote_currency, market_state="open",
+                    observed_at=datetime.fromtimestamp(trade["T"]/1000, timezone.utc),
+                    transport="stream", note="Binance public spot aggregate trade")
 
     async def _get(self, client, path, params):
         for attempt in range(3):

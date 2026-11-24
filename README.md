@@ -10,6 +10,10 @@ Project Invest is an experimental, paper-only quantitative research workspace. I
 
 ## What works today
 
+Open **Market prices** on the overview and select an instrument to chart the latest 180 sampled prices. Stocks use timestamped Yahoo regular-session quotes. The crypto launcher subscribes to Binance public spot aggregate trades after verifying each pair and uses public REST quotes during interruptions. The chart retains the last observed price per active second in memory and starts a new trace after a gap. The browser refreshes the display every five seconds. [Binance public market data endpoints](https://developers.binance.com/docs/binance-spot-api-docs/faqs/market_data_only).
+
+Multi-generation research now reserves some trials for tuning parameters within individual algorithm families. It retains each family's best evaluated trial across generations for the strategy registry and forward comparisons. Expand **Algorithm comparison** under **What is blocking a trade?** to compare walk-forward returns and trade counts after the next research cycle. Those results participate in candidate selection and therefore still require prospective evaluation.
+
 During paper checks the system records what each of six strategy families would do using the same completed candles. Open **Learning from alternatives** on the dashboard to see how those choices compared after fees and slippage, and replay a decision with its original inputs. [How the system learns from these comparisons](docs/DECISION_EVIDENCE.md).
 
 - **Updating market prices:** the overview polls a shared Yahoo/Binance quote feed with provider timestamps and explicit closed/delayed/disconnected status. A readable six-family algorithm library includes Donchian channels. See [feed behavior, candle refresh and learning](docs/MARKET_FEED.md).

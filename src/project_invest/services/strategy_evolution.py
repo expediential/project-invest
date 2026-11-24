@@ -72,18 +72,32 @@ class StrategyEvolutionEngine:
     def _evolve_population(self, symbol, candles, population, has_position, market_regime, executor):
         champion: StrategyEvaluation | None = None
         leaderboard: list[StrategyEvaluation] = []
+        family_best = {}
+        family_order = list(dict.fromkeys(genome.family for genome in population))
+        self.random.shuffle(family_order)
 
-        for _ in range(self.generations):
+        for generation in range(self.generations):
             evaluations = list(executor.map(_evaluate_candidate, [(self,symbol,candles,genome) for genome in population])) if executor else [self._evaluate(symbol, candles, genome) for genome in population]
             evaluations.sort(key=lambda item: item.score, reverse=True)
+            for candidate in evaluations:
+                family = candidate.genome.family
+                if family not in family_best or candidate.score > family_best[family].score:
+                    family_best[family] = candidate
 
             if champion is None or evaluations[0].score > champion.score:
                 champion = evaluations[0]
             leaderboard = evaluations[: min(5, len(evaluations))]
+            if generation + 1 == self.generations:
+                break
 
             elite_count = max(2, self.population_size // 4)
             elites = [evaluation.genome for evaluation in evaluations[:elite_count]]
             next_population = elites.copy()
+            # Reserve trials for within-family tuning even when one family dominates.
+            trials = min(len(family_order), max(1, self.population_size // 4))
+            for offset in range(trials):
+                family = family_order[(generation * trials + offset) % len(family_order)]
+                next_population.append(self._mutate(family_best[family].genome, keep_family=True))
 
             selection_pool = evaluations[: max(3, len(evaluations) // 2)]
             while len(next_population) < self.population_size:
@@ -107,6 +121,7 @@ class StrategyEvolutionEngine:
             generations=self.generations,
             champion=champion,
             leaderboard=leaderboard,
+            family_finalists=sorted(family_best.values(), key=lambda item: item.score, reverse=True),
             latest_signal=latest_signal,
         )
 
@@ -253,9 +268,9 @@ class StrategyEvolutionEngine:
         )
         return self.signal_engine.normalize_genome(child)
 
-    def _mutate(self, genome: StrategyGenome) -> StrategyGenome:
+    def _mutate(self, genome: StrategyGenome, *, keep_family: bool = False) -> StrategyGenome:
         family = genome.family
-        if self.random.random() < 0.12:
+        if not keep_family and self.random.random() < 0.12:
             family = self.random.choice(list(StrategyFamily))
 
         mutations = {

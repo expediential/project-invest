@@ -273,7 +273,7 @@ class TradingLab:
                 try:
                     self.decision_evidence.capture(symbol, self.interval, candles, market_regime.value,
                         latest_signal, existing_position is not None, self.signal_engine,
-                        evaluations=[evolution.champion,*evolution.leaderboard] if base_evolution else (),
+                        evaluations=[*evolution.family_finalists, evolution.champion, *evolution.leaderboard] if base_evolution else (),
                         promotion_gate=self.promotion_gate)
                 except Exception as exc:
                     evidence_error = f"Decision evidence unavailable: {type(exc).__name__}: {str(exc)[:160]}"

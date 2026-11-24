@@ -4,6 +4,9 @@ All notable changes are documented here. This project follows a Keep a Changelog
 
 ## [Unreleased]
 
+- Stream verified Binance spot pairs with public REST fallback. The overview charts stock and crypto price samples by provider time, including gaps.
+- Preserve per-family finalists across generations, tune challengers within families and display walk-forward return alongside validation trade count.
+
 - Worker status now uses the supervisor's configured heartbeat timeout.
 - A decision-evidence error identifies the affected symbol and allows other instruments in the same paper cycle to record comparisons. Replay reports unavailable storage with HTTP 503.
 

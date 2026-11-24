@@ -379,6 +379,10 @@ def strategy_readiness(request: Request):
             assessments = [container.promotion_gate.assess(item) for item in candidates.values()]
             eligible = sum(item.approved for item in assessments)
             rows.append({'symbol':result.symbol, 'eligible':eligible, 'candidates':len(candidates),
+                'family_finalists': [{'family': item.genome.family.value,
+                    'validation_return': item.validation_metrics.total_return,
+                    'validation_trades': item.validation_metrics.trades}
+                    for item in result.evolution.family_finalists if item.validation_metrics],
                 'reason':'Validated candidates available; waiting for an entry signal and risk approval.' if eligible else assessments[0].reason,
                 'validation_trades': max((item.validation_metrics or item.metrics).trades for item in candidates.values())})
     return {'symbols':rows,'required_validation_trades':container.settings.min_validation_trades,
@@ -785,7 +789,7 @@ async def trade_memory_summary(request: Request, limit: int = Query(default=500,
 
 
 @app.get("/api/quotes")
-def market_quotes(request: Request):
+async def market_quotes(request: Request):
     return request.app.state.quote_feed.snapshot()
 
 

@@ -125,3 +125,39 @@ def test_mock_cannot_masquerade_as_live_quote():
     row = feed.snapshot()["quotes"][0]
     assert row["price"] is None and row["state"] == "unavailable"
     assert "not a live feed" in row["error"]
+
+
+def test_sampled_chart_uses_market_time_and_bounds_memory():
+    feed = MarketQuoteFeed(None, ["ABC"])
+    base = utc_now().replace(microsecond=0) - timedelta(minutes=4)
+    for i in range(201):
+        feed._record("ABC", quote(price=100+i, observed_at=base+timedelta(seconds=i)))
+    feed._record("ABC", quote(price=310, observed_at=base+timedelta(seconds=200, milliseconds=50)))
+    points = feed.snapshot()["quotes"][0]["history"]
+    assert len(points) == 180 and points[0][1] == 121 and points[-1][1] == 310
+    assert points[-1][0] == int(base.timestamp()*1000)+200050
+
+
+def test_live_stream_recovers_to_polling_and_rejects_late_poll_response():
+    async def scenario():
+        now = utc_now()
+        started, release = asyncio.Event(), asyncio.Event()
+        async def fetch(symbol):
+            started.set()
+            await release.wait()
+            return quote(price=99, observed_at=now-timedelta(seconds=1))
+        feed = MarketQuoteFeed(SimpleNamespace(fetch_quote=fetch), ["ABC"])
+        polling = asyncio.create_task(feed.refresh())
+        await started.wait()
+        feed._record("ABC", quote(price=105, observed_at=now, transport="stream"))
+        release.set()
+        await polling
+        row = feed.snapshot()["quotes"][0]
+        assert row["price"] == 105 and row["transport"] == "stream" and row["error"] is None
+        feed.quotes["ABC"] = feed.quotes["ABC"].model_copy(update={"received_at": now-timedelta(minutes=1)})
+        async def recovered(symbol):
+            return quote(price=106, observed_at=now+timedelta(milliseconds=1))
+        feed.provider.fetch_quote = recovered
+        await feed.refresh()
+        assert feed.quotes["ABC"].price == 106 and feed.quotes["ABC"].transport == "poll"
+    asyncio.run(scenario())
