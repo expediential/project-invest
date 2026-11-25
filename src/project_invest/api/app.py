@@ -6,8 +6,9 @@ import secrets
 import sqlite3
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import datetime, timedelta, timezone
+from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi import FastAPI, HTTPException, Path, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from project_invest.api.dashboard import render_dashboard
@@ -828,24 +829,27 @@ async def market_quotes(request: Request):
     return request.app.state.quote_feed.snapshot()
 
 
-@app.get("/api/market/{symbol}")
-async def market_data(symbol: str, request: Request, interval: str | None = None):
+MarketSymbol = Annotated[str, Path(pattern=r"^[^/]+(/[^/]+)?$", description="Instrument symbol or BASE/QUOTE spot pair")]
+
+
+@app.get("/api/market/{symbol:path}")
+async def market_data(symbol: MarketSymbol, request: Request, interval: str | None = None):
     container = get_container(request)
     resolved_interval = resolve_interval(request, interval)
     candles = container.storage.load_candles(symbol, resolved_interval, stage="processed")
     return candles[-100:]
 
 
-@app.get("/api/features/{symbol}")
-async def features(symbol: str, request: Request, interval: str | None = None):
+@app.get("/api/features/{symbol:path}")
+async def features(symbol: MarketSymbol, request: Request, interval: str | None = None):
     container = get_container(request)
     resolved_interval = resolve_interval(request, interval)
     rows = container.storage.load_features(symbol, resolved_interval)
     return rows[-100:]
 
 
-@app.get("/api/strategies/{symbol}")
-async def strategies(symbol: str, request: Request):
+@app.get("/api/strategies/{symbol:path}")
+async def strategies(symbol: MarketSymbol, request: Request):
     container = get_container(request)
     return container.storage.load_strategy_registry(symbol)
 

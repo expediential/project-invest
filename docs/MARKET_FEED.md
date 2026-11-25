@@ -19,6 +19,10 @@ The API must remain running. The stock launcher uses Yahoo and the crypto launch
 
 The UI distinguishes recent quotes, provider delays, a closed session, and a disconnected feed. It preserves a last-known price on an error without replacing its market timestamp. A successful HTTP request does not make an old quote current. Future and regressing quote timestamps are rejected. Quotes older than two minutes during an open/unknown session are labeled delayed; even closed-session quotes are marked disconnected if refreshes stop. Watchlist truncation is disclosed.
 
+The overview keeps one closing sample per active provider second, up to 301 per instrument. One-minute and five-minute selections use the server snapshot time and the elapsed time since receipt. A quiet or disconnected instrument can therefore have an empty recent window while its retained history remains visible under **All samples**.
+
+For Binance pairs, the feed compares the aggregate trade ID across the poll and stream when resolving updates received in the same millisecond. `GET /api/quotes` exposes it as `aggregate_trade_id`. The stored-candle, feature and strategy routes accept slash-separated pairs such as `/api/market/BTC/USDT?interval=1m`. [Binance aggregate trade stream](https://developers.binance.com/docs/binance-spot-api-docs/web-socket-streams) and [REST aggregate trades](https://developers.binance.com/docs/binance-spot-api-docs/rest-api/market-data-endpoints).
+
 These are display observations. They do not rewrite portfolio cash, history, fills or backtest candles. Paper decisions still require a completed candle, independent validation and risk approval. A genuine tick-by-tick equity service requires a suitable exchange/broker data subscription and adapter; neither a quote panel nor more frequent HTTP polling creates that entitlement or guarantees latency.
 
 ## Why the old stale message appeared

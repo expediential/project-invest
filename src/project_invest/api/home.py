@@ -132,23 +132,29 @@ function drawRisk(){
   if(v!==null)add('circle',{cx:x(picked),cy:y(v),r:4,fill:'#b59cff'});
 }
 el('risk-point').oninput=drawRisk;el('risk-view').onchange=drawRisk;
-let quoteRows=[], gapSeconds=30;
+let quoteRows=[], gapSeconds=30, snapshotTime=0, snapshotReceived=0, feedDisconnected=false;
 function drawTape(){
   const q=quoteRows.find(x=>x.symbol===el('tape-symbol').value);
   const history=q?.history||[], seconds=Number(el('tape-window').value);
-  const points=seconds&&history.length?history.filter(p=>p[0]>=history.at(-1)[0]-1000*seconds):history, svg=el('tape');
+  const now=snapshotTime+(performance.now()-snapshotReceived);
+  const cutoff=now-seconds*1000;
+  const points=seconds?history.filter(([t])=>t>=cutoff&&t<=now):history, svg=el('tape');
   svg.replaceChildren();
   const add=(name,attrs,text)=>svgMark(svg,name,attrs,text);
   el('tape-return').textContent='';
-  el('tape-caption').textContent=points.length<2?'Waiting for two distinct market timestamps.':'';
-  if(points.length<2)return;
+  const state=feedDisconnected?'Feed disconnected':q?.state;
+  if(!points.length){
+    el('tape-caption').textContent=q?q.symbol+' · '+state+' · '+(seconds?'No observations in this time window.':'Waiting for a provider observation.'):'Waiting for a market instrument.';
+    return;
+  }
   const [start,first]=points[0],[end,last]=points.at(-1);
   const prices=points.map(p=>p[1]), low=Math.min(...prices), high=Math.max(...prices);
-  const x=t=>12+(t-start)*506/(end-start);
+  const left=seconds?cutoff:start, right=seconds?now:end;
+  const x=t=>right===left?265:12+(t-left)*506/(right-left);
   const y=p=>high===low?69:120-106*(p-low)/(high-low);
   const color=last>=first?'#ddff8c':'#ffadcc';
   const change=(last/first-1)*100;
-  el('tape-return').textContent=(change>0?'+':'')+change.toFixed(3)+'% in view';
+  if(points.length>1)el('tape-return').textContent=(change>0?'+':'')+change.toFixed(3)+'% in view';
   for(const p of new Set([low,high])){
     add('line',{x1:12,x2:520,y1:y(p),y2:y(p),stroke:'#403b48'});
     add('text',{x:528,y:y(p)+4},quantity(p));
@@ -161,13 +167,16 @@ function drawTape(){
   });
   add('path',{d:path,stroke:color,'stroke-width':2,fill:'none'});
   add('circle',{cx:x(end),cy:y(last),r:3,fill:color});
-  for(const [t,anchor] of [[start,'start'],[end,'end']])
+  for(const [t,anchor] of (left===right?[[left,'middle']]:[[left,'start'],[right,'end']]))
     add('text',{x:x(t),y:146,'text-anchor':anchor},new Date(t).toLocaleTimeString());
-  el('tape-caption').textContent=q.symbol+' · '+q.currency+' · '+q.source+' · '+points.length+' sampled prices · '+q.state;
+  el('tape-caption').textContent=q.symbol+' · '+q.currency+' · '+q.source+' · '+points.length+(points.length===1?' sampled price':' sampled prices')+' · '+state;
 }
 function updateTape(data){
   const select=el('tape-symbol'), previous=select.value;
   quoteRows=data.quotes;
+  snapshotTime=Date.parse(data.as_of);
+  snapshotReceived=performance.now();
+  feedDisconnected=false;
   gapSeconds=Math.max(30,3*data.refresh_seconds);
   if(quoteRows.map(q=>q.symbol).join()!==Array.from(select.options,o=>o.value).join()){
     select.replaceChildren(...quoteRows.map(q=>new Option(q.symbol,q.symbol)));
@@ -177,7 +186,37 @@ function updateTape(data){
 }
 el('tape-symbol').onchange=drawTape;el('tape-window').onchange=drawTape;
 let quotesBusy=false;
-async function refreshQuotes(){if(quotesBusy)return;quotesBusy=true;try{const data=await api('/api/quotes');updateTape(data);el('quotes').replaceChildren(...data.quotes.map(q=>cells([q.symbol,q.price===null?'Unavailable':q.currency+' '+quantity(q.price),stamp(q.observed_at),q.error||({fresh:q.transport==='stream'?'Exchange trade stream':'Recent provider quote',closed:'Session closed',delayed:'Provider delayed',disconnected:'Disconnected · last known price',unavailable:'Waiting for provider'}[q.state]||q.state)])));const good=data.quotes.filter(q=>['fresh','closed'].includes(q.state)).length;el('quote-state').textContent=good+' / '+data.quotes.length+' reporting';el('quote-note').textContent='Public quote polling every '+data.refresh_seconds+' s · '+(data.stream_status?'Trade stream: '+data.stream_status+' · ':'')+data.note+(data.omitted_symbols?' Showing the first '+data.quotes.length+' configured instruments; '+data.omitted_symbols+' more are outside this bounded watchlist.':'');el('quote-updated').textContent='Feed checked: '+stamp(data.last_attempt_at)+' · source: '+[...new Set(data.quotes.map(q=>q.source).filter(Boolean))].join(', ');el('quote-state').classList.remove('error');}catch(e){el('quote-state').textContent='Feed disconnected';el('quote-state').classList.add('error');el('quote-updated').textContent=e.message+' · displayed prices are last known observations, not current quotes.';}finally{quotesBusy=false;}}
+function renderQuoteTable(){
+  const labels={closed:'Session closed',delayed:'Provider delayed',disconnected:'Disconnected · last known price',unavailable:'Waiting for provider'};
+  el('quotes').replaceChildren(...quoteRows.map(q=>{
+    const fresh=q.transport==='stream'?'Exchange trade stream':'Recent provider quote';
+    const status=feedDisconnected?'Feed disconnected':q.error||(q.state==='fresh'?fresh:labels[q.state]||q.state);
+    return cells([q.symbol,q.price===null?'Unavailable':q.currency+' '+quantity(q.price),stamp(q.observed_at),status]);
+  }));
+}
+async function refreshQuotes(){
+  if(quotesBusy)return;
+  quotesBusy=true;
+  try{
+    const data=await api('/api/quotes');
+    updateTape(data);
+    renderQuoteTable();
+    const good=quoteRows.filter(q=>['fresh','closed'].includes(q.state)).length;
+    el('quote-state').textContent=good+' / '+quoteRows.length+' reporting';
+    el('quote-note').textContent='Public quote polling every '+data.refresh_seconds+' s · '+(data.stream_status?'Trade stream: '+data.stream_status+' · ':'')+data.note+(data.omitted_symbols?' Showing the first '+quoteRows.length+' configured instruments; '+data.omitted_symbols+' more are outside this bounded watchlist.':'');
+    const sources=[...new Set(quoteRows.map(q=>q.source).filter(Boolean))];
+    el('quote-updated').textContent='Feed checked: '+stamp(data.last_attempt_at)+(sources.length?' · source: '+sources.join(', '):'');
+    el('quote-state').classList.remove('error');
+  }catch(e){
+    feedDisconnected=true;
+    renderQuoteTable();
+    drawTape();
+    el('quote-state').textContent='Feed disconnected';
+    el('quote-state').classList.add('error');
+    el('quote-updated').textContent=e.message+' · displayed prices are last known observations.';
+    el('quote-note').textContent='Waiting to reconnect to the market feed.';
+  }finally{quotesBusy=false;}
+}
 async function loadAlgorithms(){try{const data=await api('/api/strategies/catalog');el('algorithms').replaceChildren(...data.algorithms.map(a=>{const block=document.createElement('div'),title=document.createElement('strong'),note=document.createElement('p'),link=document.createElement('a');title.textContent=a.name;note.textContent=a.rules;link.textContent='Method source ↗';link.href=a.source;link.target='_blank';link.rel='noopener';block.append(title,note,link);return block;}));}catch(e){el('algorithms').textContent='Catalog unavailable: '+e.message;}}
 refreshQuotes();loadAlgorithms();setInterval(()=>{if(!document.hidden)refreshQuotes();},5000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshQuotes();});

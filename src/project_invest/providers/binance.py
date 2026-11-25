@@ -23,9 +23,7 @@ class BinanceSpotProvider:
         self._instruments = {}
 
     async def fetch_candles(self, symbol: str, interval: str, lookback_bars: int) -> list[Candle]:
-        if symbol not in self._instruments:
-            self._instruments[symbol] = await self.instrument(symbol)
-        instrument = self._instruments[symbol]
+        instrument = await self._verified_instrument(symbol)
         if instrument.status != "TRADING":
             raise MarketDataProviderError("Spot pair is not trading")
         end = datetime.now(timezone.utc)
@@ -34,15 +32,18 @@ class BinanceSpotProvider:
         return [Candle(symbol=symbol, timestamp=row.open_time, open=row.open, high=row.high,
             low=row.low, close=row.close, volume=row.volume, data_source=self.name) for row in rows[-lookback_bars:]]
 
-    async def fetch_quote(self, symbol: str) -> MarketQuote:
+    async def _verified_instrument(self, symbol: str) -> Instrument:
         if symbol not in self._instruments:
             self._instruments[symbol] = await self.instrument(symbol)
-        instrument = self._instruments[symbol]
+        return self._instruments[symbol]
+
+    async def fetch_quote(self, symbol: str) -> MarketQuote:
+        instrument = await self._verified_instrument(symbol)
         async with httpx.AsyncClient(base_url=self.base_url, timeout=10, transport=self.transport) as client:
             rows = await self._get(client, "/api/v3/aggTrades", {"symbol": instrument.native_symbol, "limit": 1})
         if not isinstance(rows, list) or not rows:
             raise MarketDataProviderError("No recent public spot trades returned")
-        return MarketQuote(symbol=symbol, price=rows[-1]["p"], currency=instrument.quote_currency,
+        return MarketQuote(symbol=symbol, price=rows[-1]["p"], aggregate_trade_id=rows[-1]["a"], currency=instrument.quote_currency,
             source=self.name, observed_at=datetime.fromtimestamp(int(rows[-1]["T"])/1000, timezone.utc),
             market_state="open" if instrument.status == "TRADING" else "closed",
             note="Latest public Binance spot trade; polling can miss intermediate ticks.")
@@ -67,7 +68,7 @@ class BinanceSpotProvider:
                         or packet["stream"] != native.lower() + "@aggTrade"):
                     raise MarketDataProviderError("Unexpected spot trade stream")
                 symbol = pairs[native]
-                yield MarketQuote(symbol=symbol, price=trade["p"], source=self.name,
+                yield MarketQuote(symbol=symbol, price=trade["p"], aggregate_trade_id=trade["a"], source=self.name,
                     currency=self._instruments[symbol].quote_currency, market_state="open",
                     observed_at=datetime.fromtimestamp(trade["T"]/1000, timezone.utc),
                     transport="stream", note="Binance public spot aggregate trade")

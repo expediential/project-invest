@@ -2,10 +2,9 @@
 import asyncio
 from collections import deque
 from contextlib import aclosing, suppress
-from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, Field
 
 from project_invest.domain.models import utc_now
 
@@ -15,18 +14,13 @@ class MarketQuote(BaseModel):
     price: float = Field(gt=0, allow_inf_nan=False)
     currency: str
     source: str
-    observed_at: datetime
-    received_at: datetime = Field(default_factory=utc_now)
+    observed_at: AwareDatetime
+    received_at: AwareDatetime = Field(default_factory=utc_now)
     market_state: Literal["open", "closed", "unknown"] = "unknown"
     note: str
     transport: Literal["poll", "stream"] = "poll"
 
-    @field_validator("observed_at", "received_at")
-    @classmethod
-    def aware_time(cls, value):
-        if value.utcoffset() is None:
-            raise ValueError("Quote timestamps must include a timezone")
-        return value
+    aggregate_trade_id: int | None = Field(default=None, ge=0)
 
 
 class MarketQuoteFeed:
@@ -42,7 +36,8 @@ class MarketQuoteFeed:
         self._task = None
         self._stream_task = None
         self.stream_status = "connecting" if hasattr(provider, "stream_quotes") else None
-        self.history = {symbol: deque(maxlen=180) for symbol in self.symbols}
+        # Five minutes can intersect 301 distinct provider seconds at the boundaries.
+        self.history = {symbol: deque(maxlen=301) for symbol in self.symbols}
         self._refresh_lock = asyncio.Lock()
 
     async def start(self):
@@ -74,10 +69,7 @@ class MarketQuoteFeed:
             try:
                 async with aclosing(self.provider.stream_quotes(self.symbols)) as quotes:
                     async for quote in quotes:
-                        previous = self.quotes.get(quote.symbol)
-                        if previous and quote.observed_at < previous.observed_at:
-                            continue  # A REST bootstrap may have arrived ahead of buffered trades.
-                        self._record(quote.symbol, quote)
+                        self._record(quote.symbol, quote, ignore_older=True)
                         self.stream_status = "receiving"
                         delay = 1
             except Exception as exc:
@@ -87,14 +79,29 @@ class MarketQuoteFeed:
             await asyncio.sleep(delay)
             delay = min(delay * 2, 30)
 
-    def _record(self, symbol, quote):
+    def _record(self, symbol, quote, *, ignore_older=False):
         if symbol not in self.history or quote.symbol != symbol:
             raise ValueError("Provider returned a different instrument")
         if (quote.observed_at - utc_now()).total_seconds() > 5:
             raise ValueError("Provider quote timestamp is in the future")
         previous = self.quotes.get(symbol)
-        if previous and quote.observed_at < previous.observed_at:
-            raise ValueError("Provider quote timestamp moved backwards")
+        if previous:
+            older = quote.observed_at < previous.observed_at
+            if previous.aggregate_trade_id is not None and quote.aggregate_trade_id is not None:
+                if previous.aggregate_trade_id == quote.aggregate_trade_id and (
+                    previous.price != quote.price or previous.observed_at != quote.observed_at
+                ):
+                    raise ValueError("Conflicting observations for the same aggregate trade")
+                if ignore_older and quote.transport == "poll" and quote.aggregate_trade_id == previous.aggregate_trade_id:
+                    return
+                older = older or quote.aggregate_trade_id < previous.aggregate_trade_id
+            elif ignore_older and quote.transport == "poll" and quote.observed_at == previous.observed_at:
+                # A concurrent quote arrived first. There is no exchange ID to order this tie.
+                return
+            if older:
+                if ignore_older:
+                    return
+                raise ValueError("Provider quote time or trade ID moved backwards")
         self.quotes[symbol] = quote
         self.errors.pop(symbol, None)
         points = self.history[symbol]
@@ -124,9 +131,7 @@ class MarketQuoteFeed:
                             raise ValueError("This provider does not supply live quotes (mock data is not a live feed).")
                         quote = await asyncio.wait_for(method(symbol), timeout=12)
                         latest = self.quotes.get(symbol)
-                        if latest is not initial and latest and latest.observed_at >= quote.observed_at:
-                            return
-                        self._record(symbol, quote)
+                        self._record(symbol, quote, ignore_older=latest is not initial)
                     except Exception as exc:
                         if self.quotes.get(symbol) is initial:
                             self.errors[symbol] = f"{type(exc).__name__}: {str(exc)[:180]}"

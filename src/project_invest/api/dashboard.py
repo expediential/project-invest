@@ -1846,25 +1846,29 @@ def render_dashboard(app_name: str, auto_local_auth: bool = False) -> str:
         ].join("");
       }}
 
+      let symbolRequest = 0;
       async function loadSymbolPanels(symbol) {{
+        const request = ++symbolRequest;
         if (!symbol) {{
           return;
         }}
         try {{
-          const report = await fetchJsonSafe("/api/trading/latest", null) || await fetchJsonSafe("/api/research/latest", null);
           const intervalQuery = activeInterval ? `?interval=${{encodeURIComponent(activeInterval)}}` : "";
-          const [candles, features, trades, events] = await Promise.all([
-            fetchJsonSafe(`/api/market/${{symbol}}${{intervalQuery}}`, [], true),
-            fetchJsonSafe(`/api/features/${{symbol}}${{intervalQuery}}`, [], true),
+          const instrument = encodeURIComponent(symbol);
+          const [candles, features, trades, events, report] = await Promise.all([
+            fetchJsonSafe(`/api/market/${{instrument}}${{intervalQuery}}`, [], true),
+            fetchJsonSafe(`/api/features/${{instrument}}${{intervalQuery}}`, [], true),
             fetchJsonSafe("/api/trades?limit=200", []),
             fetchJsonSafe("/api/events?limit=200", []),
+            fetchJsonSafe("/api/trading/latest", null).then(result => result || fetchJsonSafe("/api/research/latest", null)),
           ]);
-
+          if (request !== symbolRequest) return;
           const symbolTrades = trades.filter((trade) => trade.symbol === symbol);
           renderChart(chartCanvas, chartMetaNode, symbol, candles, features, symbolTrades);
           renderBrain(symbol, report, features, events);
           renderChartSnapshot(symbol, candles, features, report);
         }} catch (error) {{
+          if (request !== symbolRequest) return;
           chartMetaNode.textContent = `Chart data unavailable: ${{error.message}}`;
           drawCanvasPlaceholder(chartCanvas, "Stored chart data is unavailable.");
           brainNoteNode.textContent = "Symbol details could not be refreshed.";

@@ -1,7 +1,12 @@
 from __future__ import annotations
 
 from datetime import timedelta
+import asyncio
 
+import httpx
+import pytest
+
+from project_invest.providers.base import MarketDataProviderError
 from project_invest.providers.yahoo import YahooFinanceProvider
 
 
@@ -25,3 +30,26 @@ def test_yahoo_intraday_history_window_is_bounded() -> None:
 
     assert history_1m <= timedelta(days=60)
     assert history_5m <= timedelta(days=60)
+
+
+@pytest.mark.parametrize("codes", [(429, 200), (429, 429, 429), (404,)])
+def test_quote_retries_only_rate_limits_and_reports_terminal_status(monkeypatch, codes):
+    responses = iter(codes)
+    delays = []
+
+    async def sleep(delay):
+        delays.append(delay)
+
+    async def respond(_request):
+        return httpx.Response(next(responses), json={"ok": True})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr("project_invest.providers.yahoo.httpx.AsyncClient", lambda **kwargs: client)
+    monkeypatch.setattr("project_invest.providers.yahoo.asyncio.sleep", sleep)
+    call = YahooFinanceProvider()._fetch_payload("https://example.test/chart", {})
+    if codes[-1] == 200:
+        assert asyncio.run(call) == {"ok": True}
+    else:
+        with pytest.raises(MarketDataProviderError, match=f"status {codes[-1]}"):
+            asyncio.run(call)
+    assert delays == [1.25, 2.5][:len(codes)-1]

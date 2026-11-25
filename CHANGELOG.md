@@ -4,6 +4,8 @@ All notable changes are documented here. This project follows a Keep a Changelog
 
 ## [Unreleased]
 
+- Fixed advanced dashboard requests for slash-separated crypto pairs and stale responses after switching instruments. Recent-price windows now expire against server time and display single observations. Binance REST and stream quotes use the exchange aggregate trade ID to resolve same-millisecond arrivals.
+
 - Preserve distinct paper balances that share an accounting timestamp. Interrupted local balance updates resume from a journal, and invalid accounting archives raise an error before a new update can overwrite them.
 - The portfolio chart API includes a SHA-256 fingerprint of the full equity window so clients can detect changes to observations omitted from a compact chart.
 

@@ -122,26 +122,22 @@ class YahooFinanceProvider:
         return candles[-lookback_bars:]
 
     async def _fetch_payload(self, url: str, params: dict[str, str | int]) -> dict[str, object]:
-        last_error: Exception | None = None
         async with httpx.AsyncClient(timeout=self.timeout_seconds, headers=self.headers, follow_redirects=True) as client:
-            for attempt in range(3):
-                try:
-                    response = await client.get(url, params=params)
-                    response.raise_for_status()
-                    return response.json()
-                except httpx.HTTPStatusError as exc:
-                    last_error = exc
-                    if exc.response.status_code != 429 or attempt == 2:
+            try:
+                response = await client.get(url, params=params)
+                for delay in (1.25, 2.5):
+                    if response.status_code != 429:
                         break
-                    await asyncio.sleep(1.25 * (attempt + 1))
-                except httpx.HTTPError as exc:
-                    raise MarketDataProviderError(f"Yahoo request failed: {exc}") from exc
-
-        if isinstance(last_error, httpx.HTTPStatusError):
-            raise MarketDataProviderError(
-                f"Yahoo request failed with status {last_error.response.status_code}: {last_error.response.text[:200]}"
-            ) from last_error
-        raise MarketDataProviderError("Yahoo request failed for an unknown reason.")
+                    await asyncio.sleep(delay)
+                    response = await client.get(url, params=params)
+                response.raise_for_status()
+                return response.json()
+            except httpx.HTTPStatusError as exc:
+                raise MarketDataProviderError(
+                    f"Yahoo request failed with status {exc.response.status_code}: {exc.response.text[:200]}"
+                ) from exc
+            except httpx.HTTPError as exc:
+                raise MarketDataProviderError(f"Yahoo request failed: {exc}") from exc
 
     def _interval_to_delta(self, interval: str) -> timedelta:
         if interval.endswith("m"):

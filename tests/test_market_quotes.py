@@ -4,8 +4,9 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
-from project_invest.domain.models import Candle, StrategyFamily, StrategyGenome, SignalAction, utc_now
+from project_invest.domain.models import Candle, FeatureRow, StrategyFamily, StrategyGenome, StrategyRegistryEntry, SignalAction, utc_now
 from project_invest.providers.binance import BinanceSpotProvider
 from project_invest.providers.yahoo import YahooFinanceProvider
 from project_invest.services.market_quotes import MarketQuote, MarketQuoteFeed
@@ -97,11 +98,12 @@ def test_binance_quote_uses_latest_trade_time_without_api_key():
         assert request.url.path == "/api/v3/aggTrades"
         assert request.url.params["symbol"] == "BTCUSDT"
         assert "x-mbx-apikey" not in request.headers
-        return httpx.Response(200, json=[{"p": "100.25", "T": int(now.timestamp()*1000)}])
+        return httpx.Response(200, json=[{"a": 901, "p": "100.25", "T": int(now.timestamp()*1000)}])
     provider = BinanceSpotProvider(transport=httpx.MockTransport(handle))
     provider._instruments["BTC/USDT"] = SimpleNamespace(native_symbol="BTCUSDT", quote_currency="USDT", status="TRADING")
     result = asyncio.run(provider.fetch_quote("BTC/USDT"))
     assert result.price == 100.25 and abs((result.observed_at-now).total_seconds()) < .001
+    assert result.aggregate_trade_id == 901
 
 
 def test_donchian_uses_prior_highs_and_lows_and_flat_rsi_is_neutral():
@@ -129,13 +131,13 @@ def test_mock_cannot_masquerade_as_live_quote():
 
 def test_sampled_chart_uses_market_time_and_bounds_memory():
     feed = MarketQuoteFeed(None, ["ABC"])
-    base = utc_now().replace(microsecond=0) - timedelta(minutes=4)
-    for i in range(201):
+    base = utc_now().replace(microsecond=0) - timedelta(minutes=6)
+    for i in range(351):
         feed._record("ABC", quote(price=100+i, observed_at=base+timedelta(seconds=i)))
-    feed._record("ABC", quote(price=310, observed_at=base+timedelta(seconds=200, milliseconds=50)))
+    feed._record("ABC", quote(price=455, observed_at=base+timedelta(seconds=350, milliseconds=50)))
     points = feed.snapshot()["quotes"][0]["history"]
-    assert len(points) == 180 and points[0][1] == 121 and points[-1][1] == 310
-    assert points[-1][0] == int(base.timestamp()*1000)+200050
+    assert len(points) == 301 and points[0][1] == 150 and points[-1][1] == 455
+    assert points[-1][0] == int(base.timestamp()*1000)+350050
 
 
 def test_live_stream_recovers_to_polling_and_rejects_late_poll_response():
@@ -175,3 +177,52 @@ def test_delayed_stream_event_does_not_suppress_polling():
         assert result["omitted_symbols"] == 1
         assert result["quotes"][0]["transport"] == "poll" and result["quotes"][0]["state"] == "fresh"
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("poll_id,winning_transport", [(10, "stream"), (11, "stream"), (12, "poll")])
+def test_same_millisecond_poll_stream_race_uses_exchange_id(poll_id, winning_transport):
+    async def scenario():
+        observed = utc_now()
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def fetch(_symbol):
+            started.set()
+            await release.wait()
+            return quote(price=poll_id, aggregate_trade_id=poll_id, observed_at=observed)
+
+        feed = MarketQuoteFeed(SimpleNamespace(fetch_quote=fetch), ["ABC"])
+        polling = asyncio.create_task(feed.refresh())
+        await started.wait()
+        feed._record("ABC", quote(price=11, aggregate_trade_id=11, observed_at=observed, transport="stream"))
+        release.set()
+        await polling
+        feed._record("ABC", quote(price=9, aggregate_trade_id=9, observed_at=observed, transport="stream"), ignore_older=True)
+        row = feed.snapshot()["quotes"][0]
+        assert row["price"] == row["aggregate_trade_id"] == max(11, poll_id)
+        assert row["transport"] == winning_transport and row["error"] is None
+        assert len(row["history"]) == 1
+        with pytest.raises(ValueError, match="Conflicting"):
+            feed._record("ABC", quote(price=800, aggregate_trade_id=row["aggregate_trade_id"], observed_at=observed))
+        assert feed.quotes["ABC"].price == row["price"]
+    asyncio.run(scenario())
+
+
+def test_dashboard_symbol_routes_read_stored_stock_and_crypto_data(tmp_path, monkeypatch):
+    from project_invest.api.app import app
+    from project_invest.storage.data_lake import LocalDataLake
+
+    storage = LocalDataLake(tmp_path)
+    settings = SimpleNamespace(remote_auth_required=False)
+    monkeypatch.setattr(app.state, "container", SimpleNamespace(storage=storage, settings=settings), raising=False)
+    client = TestClient(app)
+    for symbol, price in [("BTC/USDT", 105.0), ("ABC.NS", 200.0)]:
+        now = utc_now()
+        storage.store_candles(symbol, "1m", [Candle(symbol=symbol, timestamp=now, open=price, high=price, low=price, close=price)], stage="processed")
+        storage.store_features(symbol, "1m", [FeatureRow(symbol=symbol, timestamp=now, close=price)])
+        storage.save_strategy_registry(symbol, [StrategyRegistryEntry(symbol=symbol, genome=StrategyGenome(strategy_id="route-test"))])
+        for endpoint in ["market", "features", "strategies"]:
+            for segment in {symbol, symbol.replace("/", "%2F")}:
+                response = client.get(f"/api/{endpoint}/{segment}?interval=1m")
+                assert response.status_code == 200
+                assert [item["symbol"] for item in response.json()] == [symbol]
+    assert "algorithms" in client.get("/api/strategies/catalog").json()
