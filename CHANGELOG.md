@@ -4,6 +4,9 @@ All notable changes are documented here. This project follows a Keep a Changelog
 
 ## [Unreleased]
 
+- Preserve distinct paper balances that share an accounting timestamp. Interrupted local balance updates resume from a journal, and invalid accounting archives raise an error before a new update can overwrite them.
+- The portfolio chart API includes a SHA-256 fingerprint of the full equity window so clients can detect changes to observations omitted from a compact chart.
+
 - Portfolio equity and drawdown charts use capture time and retain the worst observed decline under a point budget. Inspect individual snapshots with the slider or request the typed chart API with conditional GET. Market price charts offer shorter time windows for both asset classes.
 
 - Short histories with no independent validation window now yield zero validation trades. A missing validation report blocks paper entries and no longer contributes full-backtest trades to dashboard validation counts.

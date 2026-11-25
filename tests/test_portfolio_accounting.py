@@ -1,11 +1,15 @@
 from __future__ import annotations
 
-from project_invest.domain.models import SignalAction, StrategyGenome, TradeSignal
+import json
+
+import pytest
+
+from project_invest.domain.models import PortfolioSnapshot, SignalAction, StrategyGenome, TradeSignal
 from project_invest.services.paper_trading import PaperBroker
 from project_invest.services.portfolio_summary import PortfolioSummaryService
 from project_invest.services.risk import RiskManager
 from project_invest.domain.models import RiskLimits
-from project_invest.storage.data_lake import LocalDataLake
+from project_invest.storage.data_lake import LocalDataLake, PaperLedgerError
 
 
 def _broker(tmp_path) -> tuple[PaperBroker, LocalDataLake]:
@@ -154,3 +158,61 @@ def test_local_trade_history_is_idempotent_by_trade_id(tmp_path) -> None:
     storage.append_trade(order)
 
     assert [trade.trade_id for trade in storage.load_trades()] == [order.trade_id]
+    portfolio = storage.load_portfolio()
+    with pytest.raises(PaperLedgerError, match="Conflicting"):
+        storage.commit_paper_fill(portfolio, order.model_copy(update={"quantity": order.quantity + 1}))
+    path = storage.root / "trades" / "history.json"
+    damaged = path.read_bytes() + b"broken"
+    path.write_bytes(damaged)
+    with pytest.raises(PaperLedgerError):
+        storage.commit_paper_fill(portfolio, order)
+    assert path.read_bytes() == damaged
+    assert not (storage.root / "state" / "paper-fill.pending.json").exists()
+
+
+@pytest.mark.parametrize("damage", ["truncated", "suffix", "nul", "empty", "null", "duplicate", "missing_id", "missing_time"])
+def test_damaged_history_is_preserved_on_read_and_write(tmp_path, damage):
+    storage = LocalDataLake(tmp_path)
+    portfolio = PortfolioSnapshot.bootstrap(100)
+    storage.save_portfolio(portfolio)
+    path = tmp_path / "state" / "portfolio-history.json"
+    original = path.read_bytes()
+    rows = json.loads(original)
+    if damage.startswith("missing"):
+        del rows[0]["snapshot_id" if damage == "missing_id" else "captured_at"]
+    damaged = {"truncated": original[:-1], "suffix": original + b"[]", "nul": original + b"\0",
+               "empty": b"", "null": b"null", "duplicate": json.dumps(rows * 2).encode()}.get(
+                   damage, json.dumps(rows).encode())
+    path.write_bytes(damaged)
+    with pytest.raises(PaperLedgerError):
+        storage.load_portfolio_history()
+    with pytest.raises(PaperLedgerError):
+        storage.save_portfolio(portfolio.model_copy(update={"total_equity": 70.0}))
+    assert path.read_bytes() == damaged
+    assert storage.load_portfolio() == portfolio
+    assert not (path.parent / "portfolio.pending.json").exists()
+
+
+@pytest.mark.parametrize("interrupted_file", ["portfolio-history.json", "portfolio.json"])
+def test_interrupted_mark_recovers_once_even_with_same_accounting_time(tmp_path, monkeypatch, interrupted_file):
+    storage = LocalDataLake(tmp_path)
+    original = PortfolioSnapshot.bootstrap(100)
+    storage.save_portfolio(original)
+    revised = original.model_copy(update={"cash": 90.0, "total_equity": 90.0})
+    write = storage._write_json
+
+    def interrupt(path, payload):
+        if path.name == interrupted_file:
+            raise OSError("simulated interrupted mark")
+        write(path, payload)
+
+    monkeypatch.setattr(storage, "_write_json", interrupt)
+    with pytest.raises(OSError):
+        storage.save_portfolio(revised)
+    restarted = LocalDataLake(tmp_path)
+    history = restarted.load_portfolio_history()
+    assert restarted.load_portfolio() == revised
+    assert [r.total_equity for r in history] == [100, 90]
+    restarted.save_portfolio(revised)
+    assert restarted.load_portfolio_history() == history
+    assert not (tmp_path / "state" / "portfolio.pending.json").exists()

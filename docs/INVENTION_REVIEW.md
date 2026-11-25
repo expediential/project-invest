@@ -30,6 +30,8 @@ The repository was public under MIT before becoming private on 2026-11-17. Earli
 
 Selecting bucket extrema has established precedents in time-series visualization. The implementation and stress test provide material for a technical claim comparison. Novelty and patentability remain open. [Jugel et al., M4: A Visualization-Oriented Time Series Data Aggregation (VLDB, 2014)](https://www.vldb.org/pvldb/vol7/p797-jugel.pdf).
 
+**Reproducing the chart inputs.** The source fingerprint starts with the ASCII string `project-invest/portfolio-equity/v1` and a newline. In capture-time and snapshot-ID order, append one compact, ASCII-escaped JSON array per line containing the ID, UTC capture time in ISO format with six fractional digits and the `+00:00` offset, and the equity's Python binary64 hexadecimal string. SHA-256 covers these bytes, including the final newline. The regression test varies the point budget, input ordering and timestamp offset, then changes one unplotted mark while the plotted points and worst decline stay identical. Only the final change alters the digest. This comparison assumes a trusted copy of the earlier fingerprint.
+
 1. A human conception/contribution chronology and confirmation of ownership/assignment authority.
 2. A patent professional's prior-art search and claim comparison in the intended jurisdictions, including the project's own earlier public releases.
 3. Controlled comparisons against simpler implementations: capture/replay correctness, duplicate suppression, exclusion accuracy, storage/latency costs, and decision quality on untouched future data.

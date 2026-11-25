@@ -7,8 +7,10 @@ from fastapi.testclient import TestClient
 import pytest
 
 from project_invest.api.app import chart_portfolio
-from project_invest.domain.models import PortfolioHistorySnapshot
+from project_invest.config import Settings
+from project_invest.domain.models import PortfolioHistorySnapshot, PortfolioSnapshot
 from project_invest.services.portfolio_chart import PortfolioChart, portfolio_chart
+from project_invest.storage.data_lake import LocalDataLake
 
 
 def history(values):
@@ -47,6 +49,21 @@ def test_flat_duplicate_time_gaps_and_absent_positive_peak():
     assert portfolio_chart([], "USD", 8, 60).points == []
 
 
+def test_digest_detects_unplotted_changes_and_survives_display_changes():
+    rows = history(range(100, 200))
+    compact = portfolio_chart(rows, "USD", 8, 60)
+    expanded = portfolio_chart(rows[::-1], "USD", 120, 60)
+    assert compact.source_digest == expanded.source_digest
+    for row in rows:
+        row.captured_at = row.captured_at.astimezone(timezone(timedelta(hours=3)))
+    assert portfolio_chart(rows, "USD", 8, 60).source_digest == compact.source_digest
+    rows[10].total_equity += 0.25
+    changed = portfolio_chart(rows, "USD", 8, 60)
+    assert changed.points == compact.points
+    assert changed.max_drawdown_pct == compact.max_drawdown_pct
+    assert changed.source_digest != compact.source_digest
+
+
 def test_chart_http_revalidation_and_openapi():
     rows = history([100, 110, 90])
     app = FastAPI()
@@ -70,3 +87,20 @@ def test_chart_http_revalidation_and_openapi():
         assert client.get(url+"?observations=2").json()["observed_count"] == 2
         rows[0].total_equity = float("nan")
         assert client.get(url).status_code == 503
+
+
+def test_existing_chart_validator_cannot_hide_a_damaged_archive(tmp_path, monkeypatch):
+    from project_invest.api.app import app
+
+    storage = LocalDataLake(tmp_path)
+    storage.save_portfolio(PortfolioSnapshot.bootstrap(100))
+    container = SimpleNamespace(storage=storage, settings=Settings(base_currency="USD", remote_auth_required=False))
+    monkeypatch.setattr(app.state, "container", container, raising=False)
+    client = TestClient(app)
+    url = "/api/portfolio/chart"
+    first = client.get(url)
+    assert first.status_code == 200
+    path = tmp_path / "state" / "portfolio-history.json"
+    path.write_bytes(path.read_bytes() + b"broken")
+    assert client.get(url, headers={"If-None-Match": first.headers["etag"]}).status_code == 503
+    assert client.get("/api/portfolio/history").status_code == 503

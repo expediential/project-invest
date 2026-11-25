@@ -87,11 +87,12 @@ function updateRisk(data){
   riskData=data;slider.max=Math.max(0,data.points.length-1);slider.disabled=data.points.length<2;
   const saved=data.points.findIndex(p=>p.snapshot_id===prior?.snapshot_id);
   slider.value=followLatest||saved<0?slider.max:saved;
+  el('chart-note').textContent=data.observed_count?data.points.length+' plotted from '+data.observed_count+' saved observations. Declines are measured from the highest equity in this window.':'Waiting for the first saved paper portfolio observation.';
   drawRisk();
 }
 function drawRisk(){
   if(!riskData)return;
-  const {points,currency:unit,max_drawdown_pct:worst,observed_count:count}=riskData;
+  const {points,currency:unit,max_drawdown_pct:worst}=riskData;
   const svg=el('chart'), drawdown=el('risk-view').value==='drawdown';
   const add=(name,attrs,text)=>svgMark(svg,name,attrs,text);
   const format=v=>drawdown?num(v)+'%':unit+' '+num(v);
@@ -99,7 +100,9 @@ function drawRisk(){
   svg.replaceChildren();el('risk-readout').textContent='';
   el('risk-equity').textContent=points.length?unit+' '+num(points.at(-1).equity):'—';
   el('risk-loss').textContent=worst===null?'—':num(worst)+'%';
-  el('chart-note').textContent=count?points.length+' plotted from '+count+' saved observations. Declines are measured from the highest equity in this window.':'Waiting for the first saved paper portfolio observation.';
+  if(!points.length)return;
+  const picked=points[Number(el('risk-point').value)], v=val(picked);
+  el('risk-readout').textContent=stamp(picked.captured_at)+' · '+(v===null?'No positive equity peak yet':format(v));
   const values=points.map(val).filter(v=>v!==null);
   if(!values.length)return;
   const first=Date.parse(points[0].captured_at), last=Date.parse(points.at(-1).captured_at);
@@ -125,10 +128,8 @@ function drawRisk(){
   for(const [t,anchor,pos] of [[first,'start',14],[last,'end',522]]){
     const date=new Date(t);add('text',{x:pos,y:168,'text-anchor':anchor},date.toLocaleDateString()+' '+date.toLocaleTimeString());
   }
-  const picked=points[Number(el('risk-point').value)], v=val(picked);
   add('line',{x1:x(picked),x2:x(picked),y1:12,y2:146,stroke:'#ada0c4','stroke-dasharray':'3 4'});
   if(v!==null)add('circle',{cx:x(picked),cy:y(v),r:4,fill:'#b59cff'});
-  el('risk-readout').textContent=stamp(picked.captured_at)+' · '+(v===null?'No positive equity peak yet':format(v));
 }
 el('risk-point').oninput=drawRisk;el('risk-view').onchange=drawRisk;
 let quoteRows=[], gapSeconds=30;

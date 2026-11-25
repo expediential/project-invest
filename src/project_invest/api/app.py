@@ -8,7 +8,7 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 
 from project_invest.api.dashboard import render_dashboard
 from project_invest.api.home import render_home
@@ -27,6 +27,7 @@ from project_invest.services.universe import (
 )
 from project_invest.services.portfolio_summary import PortfolioSummaryService
 from project_invest.services.portfolio_chart import PortfolioChart, portfolio_chart
+from project_invest.storage.data_lake import PaperLedgerError
 from project_invest.services.job_queue import LocalResearchJobExecutor, summarize_jobs
 from project_invest.services.runtime_monitor import RuntimeMonitor
 from project_invest.services.market_atlas import MarketAtlas
@@ -206,6 +207,11 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
+
+
+@app.exception_handler(PaperLedgerError)
+async def paper_ledger_unavailable(request: Request, exc: PaperLedgerError) -> JSONResponse:
+    return JSONResponse(status_code=503, content={"detail": str(exc)})
 
 _LOCAL_AUTH_COOKIE = "project_invest_local_auth"
 

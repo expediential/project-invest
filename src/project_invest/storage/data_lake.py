@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
+from pydantic import TypeAdapter, ValidationError
 from project_invest.storage.operation_lock import file_operation_lock
 
 from project_invest.domain.models import (
@@ -25,6 +26,28 @@ from project_invest.domain.models import (
     StrategyRegistryEntry,
     utc_now,
 )
+
+
+_portfolio_history = TypeAdapter(list[PortfolioHistorySnapshot])
+_trade_history = TypeAdapter(list[ExecutionOrder])
+
+
+class PaperLedgerError(ValueError):
+    """An existing paper accounting file could not be verified."""
+
+
+def _read_portfolio_history(path: Path) -> list[PortfolioHistorySnapshot]:
+    try:
+        content = path.read_bytes()
+    except FileNotFoundError:
+        return []
+    try:
+        rows = _portfolio_history.validate_json(content, strict=True)
+    except ValidationError as exc:
+        raise PaperLedgerError("Saved portfolio history contains invalid records.") from exc
+    if len({row.snapshot_id for row in rows}) != len(rows):
+        raise PaperLedgerError("Saved portfolio history contains repeated snapshot IDs.")
+    return rows
 
 
 class LocalDataLake:
@@ -120,10 +143,15 @@ class LocalDataLake:
         path = self.root / "state" / "paper-fill.pending.json"
         if not path.exists():
             return
-        pending = self._read_json(path)
-        portfolio = PortfolioSnapshot.model_validate(pending["portfolio"])
-        order = ExecutionOrder.model_validate(pending["order"])
-        if not any(trade.trade_id == order.trade_id for trade in self.load_trades()):
+        try:
+            pending = json.loads(path.read_text(encoding="utf-8"))
+            portfolio = PortfolioSnapshot.model_validate(pending["portfolio"])
+            order = ExecutionOrder.model_validate(pending["order"])
+            if not {"trade_id", "timestamp"} <= order.model_fields_set:
+                raise ValueError("Missing persisted order identity or timestamp")
+        except (ValueError, KeyError, TypeError) as exc:
+            raise PaperLedgerError("Pending paper fill contains an invalid record.") from exc
+        if not self._trade_recorded(order):
             self.save_portfolio(portfolio)
             self.append_trade(order)
         path.unlink()
@@ -131,7 +159,7 @@ class LocalDataLake:
     def commit_paper_fill(self, portfolio: PortfolioSnapshot, order: ExecutionOrder) -> None:
         with self.exclusive_operation("paper-ledger"):
             self._recover_paper_fill()
-            if any(trade.trade_id == order.trade_id for trade in self.load_trades()):
+            if self._trade_recorded(order):
                 return
             path = self.root / "state" / "paper-fill.pending.json"
             self._write_json(path, {"portfolio": portfolio.model_dump(mode="json"), "order": order.model_dump(mode="json")})
@@ -162,63 +190,86 @@ class LocalDataLake:
     def save_portfolio(self, portfolio: PortfolioSnapshot) -> None:
         path = self.root / "state" / "portfolio.json"
         with self._acquire_lock(path):
-            self._write_json(path, portfolio.model_dump(mode="json"))
-        self._append_portfolio_snapshot(portfolio)
+            self._recover_portfolio_save(path)
+            history = _read_portfolio_history(path.with_name("portfolio-history.json"))
+            # Validate both sides before accepting a new write intent.
+            self._read_portfolio(path)
+            snapshot = PortfolioHistorySnapshot.from_portfolio(portfolio)
+            self._write_json(path.with_name("portfolio.pending.json"), portfolio.model_dump(mode="json"))
+            self._finish_portfolio_save(path, portfolio, history, snapshot)
+
+    def _finish_portfolio_save(self, path: Path, portfolio: PortfolioSnapshot,
+                               history: list[PortfolioHistorySnapshot], snapshot: PortfolioHistorySnapshot) -> None:
+        # Capture time and ID belong to the observation, not the accounting values being retried.
+        metadata = {"snapshot_id", "captured_at"}
+        if not history or history[-1].model_dump(exclude=metadata) != snapshot.model_dump(exclude=metadata):
+            history.append(snapshot)
+            self._write_json(path.with_name("portfolio-history.json"), _portfolio_history.dump_python(history, mode="json"))
+        self._write_json(path, portfolio.model_dump(mode="json"))
+        path.with_name("portfolio.pending.json").unlink()
+
+    def _recover_portfolio_save(self, path: Path) -> None:
+        pending = self._read_portfolio(path.with_name("portfolio.pending.json"))
+        if pending is not None:
+            history = _read_portfolio_history(path.with_name("portfolio-history.json"))
+            self._finish_portfolio_save(path, pending, history, PortfolioHistorySnapshot.from_portfolio(pending))
+
+    def _recover_pending_mark(self, path: Path) -> None:
+        if path.with_name("portfolio.pending.json").exists():
+            with self._acquire_lock(path):
+                self._recover_portfolio_save(path)
 
     def load_portfolio(self) -> PortfolioSnapshot | None:
         path = self.root / "state" / "portfolio.json"
-        if not path.exists():
-            return None
-        payload = self._read_json(path, default=None)
-        if payload is None:
-            return None
-        return PortfolioSnapshot.model_validate(payload)
+        self._recover_pending_mark(path)
+        return self._read_portfolio(path)
 
-    def _append_portfolio_snapshot(self, portfolio: PortfolioSnapshot) -> None:
-        path = self.root / "state" / "portfolio-history.json"
-        snapshot = PortfolioHistorySnapshot.from_portfolio(portfolio)
-        with self._acquire_lock(path):
-            payload: list[dict[str, Any]] = []
-            if path.exists():
-                payload = self._read_json(path, default=[]) or []
-            if payload and payload[-1].get("as_of") == portfolio.model_dump(mode="json")["as_of"]:
-                return
-            payload.append(snapshot.model_dump(mode="json"))
-            self._write_json(path, payload)
+    def _read_portfolio(self, path: Path) -> PortfolioSnapshot | None:
+        try:
+            return PortfolioSnapshot.model_validate_json(path.read_bytes(), strict=True)
+        except FileNotFoundError:
+            return None
+        except ValidationError as exc:
+            raise PaperLedgerError("Saved portfolio state contains an invalid record.") from exc
 
     def load_portfolio_history(self, limit: int | None = None) -> list[PortfolioHistorySnapshot]:
         path = self.root / "state" / "portfolio-history.json"
-        if not path.exists():
-            return []
-        snapshots = [
-            PortfolioHistorySnapshot.model_validate(item)
-            for item in (self._read_json(path, default=[]) or [])
-        ]
+        self._recover_pending_mark(path.with_name("portfolio.json"))
+        snapshots = _read_portfolio_history(path)
         snapshots.sort(key=lambda item: (item.captured_at, item.snapshot_id))
         return snapshots if limit is None else snapshots[-limit:]
 
     def append_trade(self, trade: ExecutionOrder) -> None:
         path = self.root / "trades" / "history.json"
         with self._acquire_lock(path):
-            payload: list[dict[str, Any]] = []
-            if path.exists():
-                payload = self._read_json(path, default=[]) or []
-            existing = next((item for item in payload if item.get("trade_id") == trade.trade_id), None)
-            if existing is not None:
-                if existing != trade.model_dump(mode="json"):
-                    raise ValueError(f"Conflicting duplicate trade id: {trade.trade_id}")
-                return
-            payload.append(trade.model_dump(mode="json"))
-            self._write_json(path, payload)
+            orders = self.load_trades()
+            if not self._trade_recorded(trade, orders):
+                orders.append(trade)
+                self._write_json(path, _trade_history.dump_python(orders, mode="json"))
+
+    def _trade_recorded(self, trade: ExecutionOrder, orders: list[ExecutionOrder] | None = None) -> bool:
+        if orders is None:
+            orders = self.load_trades()
+        for existing in orders:
+            if existing.trade_id == trade.trade_id:
+                if existing != trade:
+                    raise PaperLedgerError(f"Conflicting duplicate trade id: {trade.trade_id}")
+                return True
+        return False
 
     def load_trades(self, limit: int | None = None) -> list[ExecutionOrder]:
         path = self.root / "trades" / "history.json"
-        if not path.exists():
+        try:
+            orders = _trade_history.validate_json(path.read_bytes(), strict=True)
+        except FileNotFoundError:
             return []
-        payload = [ExecutionOrder.model_validate(item) for item in (self._read_json(path, default=[]) or [])]
-        if limit is None:
-            return payload
-        return payload[-limit:]
+        except ValidationError as exc:
+            raise PaperLedgerError("Saved paper trade history contains invalid records.") from exc
+        if any(not {"trade_id", "timestamp"} <= order.model_fields_set for order in orders):
+            raise PaperLedgerError("Saved paper trade history is missing an order ID or timestamp.")
+        if len({order.trade_id for order in orders}) != len(orders):
+            raise PaperLedgerError("Saved paper trade history contains repeated order IDs.")
+        return orders if limit is None else orders[-limit:]
 
     def save_latest_report(self, report: ResearchCycleReport, stream: str = "research") -> None:
         latest_path = self._report_latest_path(stream)

@@ -1,5 +1,7 @@
 """Window-relative risk statistics and a bounded projection of saved paper marks."""
-from datetime import datetime
+import hashlib
+import json
+from datetime import datetime, timezone
 from itertools import groupby
 from math import isfinite
 
@@ -18,6 +20,7 @@ class ChartPoint(BaseModel):
 
 class PortfolioChart(BaseModel):
     currency: str
+    source_digest: str
     observed_count: int
     gap_seconds: int
     max_drawdown_pct: float | None
@@ -33,6 +36,8 @@ def portfolio_chart(rows: list[PortfolioHistorySnapshot], currency: str,
     if any(not isfinite(r.total_equity) or r.captured_at.utcoffset() is None for r in rows):
         raise ValueError("Invalid accounting observation")
     rows = sorted(rows, key=lambda r: (r.captured_at, r.snapshot_id))
+    # Fingerprint the ordered inputs to the risk calculation, including unplotted marks.
+    source = hashlib.sha256(b"project-invest/portfolio-equity/v1\n")
     selected = set()
     peak = worst_peak = worst_trough = 0
     worst = None
@@ -40,6 +45,9 @@ def portfolio_chart(rows: list[PortfolioHistorySnapshot], currency: str,
     segments = []
     segment = 0
     for i, row in enumerate(rows):
+        capture_utc = row.captured_at.astimezone(timezone.utc).isoformat(timespec="microseconds")
+        record = [row.snapshot_id, capture_utc, float(row.total_equity).hex()]
+        source.update(json.dumps(record, ensure_ascii=True, separators=(",", ":")).encode("ascii") + b"\n")
         if i and (row.captured_at - rows[i-1].captured_at).total_seconds() > gap_seconds:
             segment += 1
         segments.append(segment)
@@ -47,6 +55,8 @@ def portfolio_chart(rows: list[PortfolioHistorySnapshot], currency: str,
             peak = i
         high = rows[peak].total_equity
         loss = (1 - row.total_equity / high) * 100 if high > 0 else None
+        if loss is not None and not isfinite(loss):
+            raise ValueError("Drawdown exceeds the supported numeric range")
         drawdowns.append(loss)
         if loss is not None and (worst is None or loss > worst):
             worst, worst_peak, worst_trough = loss, peak, i
@@ -69,7 +79,8 @@ def portfolio_chart(rows: list[PortfolioHistorySnapshot], currency: str,
             group = list(indices)
             selected.add(min(group, key=lambda i: rows[i].total_equity))
             selected.add(max(group, key=lambda i: rows[i].total_equity))
-    return PortfolioChart(currency=currency, observed_count=len(rows), gap_seconds=gap_seconds,
+    return PortfolioChart(currency=currency, source_digest="sha256:" + source.hexdigest(),
+        observed_count=len(rows), gap_seconds=gap_seconds,
         max_drawdown_pct=worst, peak_id=rows[worst_peak].snapshot_id if worst else None,
         trough_id=rows[worst_trough].snapshot_id if worst else None,
         points=[ChartPoint(snapshot_id=rows[i].snapshot_id, captured_at=rows[i].captured_at,

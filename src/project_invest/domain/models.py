@@ -5,7 +5,7 @@ from enum import Enum
 from typing import Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 
 def utc_now() -> datetime:
@@ -284,11 +284,11 @@ class PortfolioSnapshot(BaseModel):
 class PortfolioHistorySnapshot(BaseModel):
     """Immutable accounting point captured when the persisted portfolio changes."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     schema_version: int = 1
-    snapshot_id: str = Field(default_factory=lambda: f"portfolio-{uuid4().hex}")
-    captured_at: datetime = Field(default_factory=utc_now)
+    snapshot_id: str = Field(min_length=1)
+    captured_at: AwareDatetime
     as_of: datetime
     starting_capital: float
     cash: float
@@ -300,6 +300,8 @@ class PortfolioHistorySnapshot(BaseModel):
     @classmethod
     def from_portfolio(cls, portfolio: PortfolioSnapshot) -> "PortfolioHistorySnapshot":
         return cls(
+            snapshot_id=f"portfolio-{uuid4().hex}",
+            captured_at=utc_now(),
             as_of=portfolio.as_of,
             starting_capital=portfolio.starting_capital,
             cash=portfolio.cash,
