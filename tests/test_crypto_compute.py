@@ -14,6 +14,7 @@ from project_invest.domain.models import (
     TradeSignal,
 )
 from project_invest.profiles import profile_environment
+from project_invest.providers.base import MarketDataProviderError
 from project_invest.services.compute import allocated_cpus, screen_candidates
 from project_invest.services.strategy_catalog import catalog_genomes
 
@@ -87,6 +88,70 @@ def test_fractional_crypto_fill_close_and_cash_reconcile(tmp_path):
     assert portfolio.cash == pytest.approx(10000 + sell.realized_pnl, abs=0.001)
     assert portfolio.positions == {}
     container.close()
+
+
+def test_automatic_crypto_worker_fills_with_one_unavailable_pair(tmp_path, monkeypatch, capsys):
+    from project_invest.domain.models import ResearchCycleReport, StrategyFamily, SymbolResearchResult, ExecutionOrder
+    from project_invest.services.worker import BackgroundTradingWorker
+
+    container = configured(tmp_path, trading_interval="15m", confirmation_intervals=["1h"])
+    lab = container.trading_lab
+    now = datetime.now(timezone.utc)
+    evolution = lab._fallback_evolution("BTC/USDT")
+    candidate = evolution.champion
+    candidate.genome.family = StrategyFamily.DONCHIAN
+    candidate.validation_metrics = candidate.metrics.model_copy(update={
+        "trades": 50, "win_rate": .7, "profit_factor": 2., "total_return": .08, "sharpe_ratio": 1.2})
+    candidate.metrics = candidate.validation_metrics
+    candidate.robustness_score = 1
+    evolution.leaderboard = [candidate]
+    # A saved research fixture and deterministic prices, with production signal, risk and execution gates.
+    research_order = ExecutionOrder(mode="paper", symbol="BTC/USDT", action="HOLD", status="SKIPPED",
+        quantity=0, requested_price=0, fill_price=0, fee_paid=0, note="Research", strategy_id=candidate.genome.strategy_id)
+    research = ResearchCycleReport(started_at=now, finished_at=now, provider="mock", interval="15m",
+        symbols=["BTC/USDT"], portfolio=container.execution_engine.get_portfolio(),
+        results=[SymbolResearchResult(symbol="BTC/USDT", candles_collected=100, feature_rows=100,
+                                      evolution=evolution, latest_order=research_order)])
+    container.storage.save_latest_report(research, stream="research")
+    exit_bar = False
+
+    async def ingest(symbol, interval, lookback):
+        if symbol == "ETH/USDT":
+            raise MarketDataProviderError("Fixture feed unavailable")
+        step = timedelta(minutes=15 if interval == "15m" else 60)
+        rows = []
+        for i in range(101 if exit_bar else 100):
+            price = 90000 + 100*i if i < 100 else 115000
+            rows.append(Candle(symbol=symbol, timestamp=now-(101-i)*step, open=price, low=price-1,
+                high=price+1, close=price, data_source="mock", volume=10))
+        return "mock", rows
+
+    monkeypatch.setattr(lab.ingestion, "ingest_symbol", ingest)
+
+    async def scenario():
+        nonlocal exit_bar
+        worker = BackgroundTradingWorker(lab, 60, ["ETH/USDT", "BTC/USDT"], status_repository=container.storage)
+        worker.interval_seconds = .05
+        await worker.start()
+        try:
+            async with asyncio.timeout(10):
+                while len(container.storage.load_trades()) < 2:
+                    if container.storage.load_trades():
+                        exit_bar = True
+                    await asyncio.sleep(.01)
+        finally:
+            await worker.stop()
+
+    try:
+        asyncio.run(scenario())
+        orders = container.storage.load_trades()
+        assert [o.action.value for o in orders] == ["BUY", "SELL"]
+        assert 0 < orders[0].quantity == orders[1].quantity < 1
+        assert container.storage.load_trade_memory()[0].exit_trade_id == orders[1].trade_id
+        assert "ETH/USDT" in container.storage.load_latest_report(stream="trading").symbol_data_errors
+        assert "PAPER FILL BUY" in capsys.readouterr().out
+    finally:
+        container.close()
 
 
 def candles(count=360):

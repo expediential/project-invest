@@ -7,10 +7,28 @@ from datetime import timedelta
 from time import monotonic
 
 from project_invest.domain.models import (
+    OrderStatus,
+    ResearchCycleReport,
     RuntimeComponentState,
     RuntimeComponentStatus,
     utc_now,
 )
+
+
+def _print_cycle(report: ResearchCycleReport, component: str) -> None:
+    stamp = report.finished_at.strftime("%H:%M:%S UTC")
+    if component == "research_worker":
+        print(f"[{stamp}] Research finished for {', '.join(report.symbols)}. The trading worker checks the new results automatically.", flush=True)
+        return
+    for symbol, reason in report.symbol_data_errors.items():
+        print(f"[{stamp}] DATA UNAVAILABLE {symbol} | {reason}", flush=True)
+    for result in report.results:
+        order = result.latest_order
+        if order.status == OrderStatus.FILLED:
+            message = f"PAPER FILL {order.action.value} {order.quantity:g} {order.symbol} at {order.fill_price:g} | {order.trade_id}"
+        else:
+            message = f"NO FILL {result.symbol} | {order.action.value} / {order.status.value} | {order.note}"
+        print(f"[{stamp}] {message}", flush=True)
 
 
 class _WorkerStatusReporter:
@@ -165,10 +183,10 @@ class _BackgroundWorker:
                         report = self._storage.load_latest_report(stream="research")
                         self._research_seen_at = report.finished_at if report else None
                     if self._run_lock is None:
-                        await self._cycle()
+                        report = await self._cycle()
                     else:
                         async with self._run_lock:
-                            await self._cycle()
+                            report = await self._cycle()
                     failures = 0
                     self.last_error = None
                     self._status.succeeded(monotonic() - started)
@@ -181,6 +199,10 @@ class _BackgroundWorker:
                         self.interval_seconds, 60, 5 * 2 ** min(failures - 1, 4)
                     )
                     print(f"{self.component}: {exc}; retrying in {delay}s", flush=True)
+                else:
+                    if isinstance(report, ResearchCycleReport):
+                        with suppress(OSError):
+                            _print_cycle(report, self.component)
                 due = monotonic() + delay
                 self._status.publish(
                     self._status.status.state,

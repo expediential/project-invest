@@ -5,6 +5,7 @@ import asyncio
 from time import perf_counter
 from datetime import timedelta
 from project_invest.domain.instruments import RESOLUTIONS
+from project_invest.providers.base import MarketDataProviderError
 from project_invest.storage.operation_lock import OperationBusyError
 
 from project_invest.domain.models import (
@@ -120,6 +121,7 @@ class TradingLab:
         cycle_clock = perf_counter()
         confirmation_requests = 0
         evidence_errors: list[str] = []
+        symbol_data_errors: dict[str, str] = {}
         results: list[SymbolResearchResult] = []
         latest_prices: dict[str, float] = {}
         price_observed_at = {}
@@ -133,7 +135,11 @@ class TradingLab:
                 filled_candles[order.symbol] = max(order.candle_at, filled_candles.get(order.symbol, order.candle_at))
 
         for symbol in active_symbols:
-            provider_name, candles = await self.ingestion.ingest_symbol(symbol, self.interval, self.lookback_bars)
+            try:
+                provider_name, candles = await self.ingestion.ingest_symbol(symbol, self.interval, self.lookback_bars)
+            except MarketDataProviderError as exc:
+                symbol_data_errors[symbol] = str(exc)[:200]
+                continue
             candles = self._completed_candles(candles, self.interval)
             self._assert_tradable_market_data(symbol, candles)
             features = self.feature_engine.build_feature_rows(candles)
@@ -342,6 +348,9 @@ class TradingLab:
                 )
             )
 
+        if symbol_data_errors and not results:
+            raise MarketDataProviderError("No instruments could be checked: " + "; ".join(
+                f"{symbol}: {reason}" for symbol, reason in symbol_data_errors.items()))
         portfolio = self.execution_engine.get_portfolio(latest_prices)
         portfolio = portfolio.model_copy(update={"positions": {
             symbol: position.model_copy(update={"last_price_at": price_observed_at[symbol]})
@@ -358,6 +367,7 @@ class TradingLab:
             results=results,
             portfolio=portfolio,
             filled_candles=filled_candles,
+            symbol_data_errors=symbol_data_errors,
             decision_evidence_error="; ".join(evidence_errors) or None,
         )
         self.report_repository.save_latest_report(report, stream="trading")

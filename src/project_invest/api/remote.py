@@ -11,6 +11,11 @@ LOGIN = """<!doctype html><html><meta name="viewport" content="width=device-widt
 def install_remote_auth(app, get_container, authorize, cookie_name):
     @app.middleware("http")
     async def protect_remote(request: Request, call_next):
+        viewer_request = request.headers.get("X-Invest-Viewer") == "crypto-v1"
+        if viewer_request:
+            config = get_container(request).settings
+            if config.market_data_provider != "binance" or config.execution_mode != "paper":
+                return JSONResponse({"detail": "Start the crypto paper host on this port."}, status_code=409)
         if get_container(
             request
         ).settings.remote_auth_required and request.url.path not in {
@@ -26,6 +31,8 @@ def install_remote_auth(app, get_container, authorize, cookie_name):
                     else RedirectResponse("/login", status_code=303)
                 )
         response = await call_next(request)
+        if viewer_request:
+            response.headers["X-Invest-Viewer"] = "crypto-v1"
         if get_container(request).settings.remote_auth_required:
             response.headers["Cache-Control"] = "no-store"
         return response

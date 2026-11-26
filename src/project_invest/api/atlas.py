@@ -80,13 +80,13 @@ input,select,button{padding:10px;background:#15253a;color:inherit;border:1px sol
 label{display:grid;gap:6px;font-size:13px}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:13px}td,th{text-align:right;padding:9px;border-bottom:1px solid #29374b}td:first-child,th:first-child{text-align:left}
 .scroll{overflow:auto;max-height:420px}svg{width:100%;height:220px}#message{white-space:pre-wrap}code{overflow-wrap:anywhere}
 </style>
-<header><div><small>ALPHA GRID / HISTORICAL MARKET DATA</small><h1>Market Atlas</h1></div><a href="/">Back to workstation</a></header>
+<header><div><small>ALPHA GRID / HISTORICAL MARKET DATA</small><h1>Market Atlas</h1></div><a href="/">Back to overview</a></header>
 <p>Inspect cached Indian equities and public cryptocurrency spot history. All timestamps below are UTC. Prices retain their quote currency.</p>
 <section><div class="controls"><label>Asset class<select id="class"><option value="crypto_spot">Crypto spot</option><option value="equity">Indian equities</option></select></label>
 <label>Instrument<select id="instrument"></select></label><label>Resolution<select id="interval"><option>1h</option><option>1d</option><option>4h</option><option>15m</option><option>5m</option><option>1m</option></select></label><button id="refresh">Read stored history</button></div>
 <p id="metadata">Loading instrument registry…</p><svg id="chart" viewBox="0 0 1000 220" role="img" aria-label="Historical closing prices"></svg>
 <div class="scroll"><table><thead><tr><th>Opened (UTC)</th><th>Available (UTC)</th><th>Open</th><th>High</th><th>Low</th><th>Close</th><th>Volume</th></tr></thead><tbody id="bars"></tbody></table></div></section>
-<section><h2>Load public spot history</h2><p>Explicitly queues a bounded data request. Maximum 10,000 intervals. End is exclusive; only completed candles are stored. Refreshing this page does not download data.</p>
+<section><h2>Load public spot history</h2><p>Choose a pair and date range to download finished price bars. The end date is the first day left out. Each request can include up to 10,000 bars.</p>
 <form id="ingest"><label>Spot pair<input id="pair" value="BTC/USDT" required></label><label>Start (UTC)<input id="start" type="date" required></label><label>End (UTC)<input id="end" type="date" required></label>
 <label>Operational token (API-only launch)<input id="token" type="password" autocomplete="off" placeholder="Local launcher signs in automatically"></label><button id="submit">Queue history</button></form>
 <p id="message" role="status"></p><button id="jobs-refresh">Refresh job status</button><div id="jobs"></div></section>

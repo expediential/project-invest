@@ -330,6 +330,7 @@ def trading_insights(request: Request):
         "last_cycle_at": report.finished_at if report else None,
         "last_cycle_seconds": (report.finished_at-report.started_at).total_seconds() if report else None,
         "symbols_checked": len(report.results) if report else 0,
+        "symbol_data_errors": report.symbol_data_errors if report else {},
         "interval_seconds": container.settings.trading_loop_seconds,
         "local_diagnostics": getattr(container.trading_lab, "last_cycle_diagnostics", {})}
 
@@ -395,7 +396,7 @@ def strategy_readiness(request: Request):
                 'reason':'Validated candidates available; waiting for an entry signal and risk approval.' if eligible else assessments[0].reason,
                 'validation_trades': max((item.validation_metrics.trades for item in candidates.values() if item.validation_metrics), default=0)})
     return {'symbols':rows,'required_validation_trades':container.settings.min_validation_trades,
-        'next_step':'Queue a research cycle to evaluate the algorithm catalog.' if not rows else 'Eligibility is evidence-based. More compute searches candidates; it cannot manufacture a valid entry.'}
+        'next_step':'The research worker evaluates strategies when the host starts. Its first results appear here.' if not rows else 'Eligible strategies passed historical checks. A buy also needs a current entry signal and available risk capacity.'}
 
 
 @app.get("/health")

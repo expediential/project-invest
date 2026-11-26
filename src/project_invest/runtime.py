@@ -75,6 +75,9 @@ def main(argv: Sequence[str] | None = None) -> None:
         help="Also expose the local dashboard through cloudflared.",
     )
 
+    viewer_parser = subparsers.add_parser("share-crypto", help="Share a read-only overview of the running crypto PC host.")
+    viewer_parser.add_argument("--host-port", type=int, default=8000, help="Port used by run-crypto.cmd")
+
     worker_parser = subparsers.add_parser(
         "worker", help="Run one continuous research-only or paper-trading loop."
     )
@@ -85,6 +88,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
 
     args = parser.parse_args(list(argv) if argv is not None else None)
+
+    if args.command == "share-crypto":
+        from project_invest.api.viewer import run_viewer
+        asyncio.run(run_viewer(args.host_port))
+        return
 
     if args.command == "api":
         run_api(host=args.host, port=args.port, reload=args.reload, public=args.public)
@@ -131,7 +139,8 @@ def run_api(host: str, port: int, reload: bool = False, public: bool = False) ->
                 )
             tunnel_process = _spawn_cloudflared_tunnel(port)
 
-        uvicorn.run("project_invest.api.app:app", host=host, port=port, reload=reload)
+        uvicorn.run("project_invest.api.app:app", host=host, port=port, reload=reload,
+                    access_log=os.getenv("PROJECT_INVEST_HOST_CONSOLE") != "activity")
     finally:
         _stop_process(tunnel_process)
         settings.remote_auth_required = previous_remote_auth

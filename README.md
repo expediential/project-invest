@@ -10,7 +10,18 @@ Project Invest is an experimental, paper-only quantitative research workspace. I
 
 ## What works today
 
-**Portfolio history** shows paper equity or its percentage decline from the highest observed equity in the displayed window. The slider inspects a saved observation. A ring marks the trough of the largest decline, and a break in the line indicates a reporting gap. Stock and crypto price charts also offer one-minute and five-minute views ending at the latest provider sample.
+### Start automatic crypto paper trading
+
+| On the hosting PC | What happens |
+| --- | --- |
+| Run `run-crypto.cmd` and leave its terminal open | The host starts research and automatic paper checks for BTC/USDT, ETH/USDT and SOL/USDT. Open `http://127.0.0.1:8000` for the full dashboard. The console prints filled buys and sells, reasons for waiting and provider failures. |
+| Run `share-crypto.cmd` in a second terminal on the same PC | A separate, read-only viewer connects to the running host. Open the HTTPS link printed by Cloudflare on your phone or laptop. Sign in as `viewer` with the temporary password in that terminal. Closing the sharing terminal leaves trading running. |
+
+On Windows the viewer requires `cloudflared` on the hosting PC. Install it once with `winget install --id Cloudflare.cloudflared --exact`. If the host uses a different port, pass `--host-port PORT` to the sharing command. The public URL and viewer password change with each sharing session. For a persistent hostname, see the [named-tunnel setup](docs/CRYPTO_COMPUTE.md). [Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/).
+
+**Private patent document** · [Read the invention disclosure draft](docs/PATENT_DRAFT.md). Repository collaborators can open the draft from the GitHub About link. Filing status is unfiled.
+
+**Portfolio history** shows paper equity or its percentage decline from the highest observed equity in the displayed window. The slider inspects a saved observation. A ring marks the trough of the largest decline, and a break in the line indicates a reporting gap. Stock and crypto price charts also offer one-minute and five-minute views ending at the current server time.
 
 API clients can request `GET /api/portfolio/chart?observations=2000&max_points=120`. The first parameter selects the latest 1–10,000 saved observations and the second limits the response to 8–600 plotted points. Each point carries its snapshot ID and capture time. The API computes risk over the full selected window before reducing the chart, and returns peak and trough IDs for a positive decline. An empty account returns an empty point list and a null drawdown. A private ETag supports conditional GETs. The full history remains available at `/api/portfolio/history`.
 

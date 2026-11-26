@@ -897,7 +897,7 @@ def render_dashboard(app_name: str, auto_local_auth: bool = False) -> str:
           <div class="controls">
             {auth_control}
             <button class="primary" id="run-cycle">Queue Research Cycle</button>
-            <button class="secondary" id="run-trade">Run Trading Cycle</button>
+            <button class="secondary" id="run-trade">Check paper trades now</button>
             <button id="refresh">Refresh</button>
           </div>
         </div>
@@ -918,7 +918,7 @@ def render_dashboard(app_name: str, auto_local_auth: bool = False) -> str:
       </section>
 
       <section class="panel soft" id="runtime-jobs-panel" style="margin-top: 16px;">
-        <h2>LOCAL-LITE Research Jobs</h2>
+        <h2>Research jobs on this PC</h2>
         <div class="muted" id="jobs-meta">Waiting for durable job queue status.</div>
         <div class="table-wrap" id="jobs-table"></div>
       </section>
@@ -957,7 +957,7 @@ def render_dashboard(app_name: str, auto_local_auth: bool = False) -> str:
         </section>
 
         <aside class="panel soft">
-          <h2>Strategy Brain</h2>
+          <h2>Why this strategy was selected</h2>
           <ul class="list" id="brain"></ul>
           <div class="panel-note" id="brain-note">Waiting for strategy context.</div>
         </aside>
@@ -979,7 +979,7 @@ def render_dashboard(app_name: str, auto_local_auth: bool = False) -> str:
           <div class="kpi-grid" id="risk-kpis"></div>
         </article>
         <article class="panel soft" id="learning-panel">
-          <h2>Learning Engine</h2>
+          <h2>What closed trades taught us</h2>
           <div class="kpi-grid" id="learning-kpis"></div>
           <div class="panel-note" id="learning-note">Trade memory is warming up.</div>
           <ul class="list scroller" id="learning"></ul>
@@ -1265,7 +1265,7 @@ def render_dashboard(app_name: str, auto_local_auth: bool = False) -> str:
         const counts = jobs.counts || {{}};
         jobsMetaNode.textContent = `Queued ${{counts.queued || 0}} | Running ${{counts.running || 0}} | Succeeded ${{counts.succeeded || 0}} | Failed ${{counts.failed || 0}} | Cancelled ${{counts.cancelled || 0}}`;
         if (!records.length) {{
-          jobsTableNode.innerHTML = `<div class="empty-state">No jobs running or queued. Submit a research job explicitly when you want one.</div>`;
+          jobsTableNode.innerHTML = `<div class="empty-state">No extra research jobs are queued. Scheduled research runs in its own worker.</div>`;
           return;
         }}
         jobsTableNode.innerHTML = `<table class="data-table"><thead><tr><th>Status</th><th>Purpose</th><th>Backend</th><th>Created</th><th>Heartbeat</th><th>Result / error</th></tr></thead><tbody>${{records.slice().reverse().map((job) => `<tr><td>${{escapeHtml(job.status)}}</td><td>${{escapeHtml(job.purpose)}}</td><td>${{escapeHtml(job.execution_backend)}}</td><td>${{job.created_at ? new Date(job.created_at).toLocaleString() : "n/a"}}</td><td>${{job.heartbeat_at ? new Date(job.heartbeat_at).toLocaleTimeString() : "n/a"}}</td><td>${{escapeHtml(job.failure_reason || job.result_reference || "n/a")}}</td></tr>`).join("")}}</tbody></table>`;

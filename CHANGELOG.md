@@ -4,6 +4,10 @@ All notable changes are documented here. This project follows a Keep a Changelog
 
 ## [Unreleased]
 
+- The crypto host reports paper fills, skipped signals and data failures in its terminal. A provider failure for one pair allows the other pairs to be checked. The separate Cloudflare viewer shows the PC overview with read-only access and a session-specific password.
+- Research forms now explain the required datasets and tailor the hypothesis to the chosen method. Experiment results summarize final-period performance and rejection reasons before the detailed record.
+- Added a private invention disclosure draft with implementation references and outstanding inventorship and prior-art questions.
+
 - Fixed advanced dashboard requests for slash-separated crypto pairs and stale responses after switching instruments. Recent-price windows now expire against server time and display single observations. Binance REST and stream quotes use the exchange aggregate trade ID to resolve same-millisecond arrivals.
 
 - Preserve distinct paper balances that share an accounting timestamp. Interrupted local balance updates resume from a journal, and invalid accounting archives raise an error before a new update can overwrite them.
