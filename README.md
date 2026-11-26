@@ -19,6 +19,8 @@ Project Invest is an experimental, paper-only quantitative research workspace. I
 
 On Windows the viewer requires `cloudflared` on the hosting PC. Install it once with `winget install --id Cloudflare.cloudflared --exact`. If the host uses a different port, pass `--host-port PORT` to the sharing command. The public URL and viewer password change with each sharing session. For a persistent hostname, see the [named-tunnel setup](docs/CRYPTO_COMPUTE.md). [Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/).
 
+Wait for `Registered tunnel connection` in the sharing terminal before opening the printed URL. If registration repeatedly times out, the hosting network needs outbound access to Cloudflare on port 7844. The PC dashboard and trading workers run independently of the tunnel. [Cloudflare network requirements](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/tunnel-with-firewall/).
+
 **Private patent document** · [Read the invention disclosure draft](docs/PATENT_DRAFT.md). Repository collaborators can open the draft from the GitHub About link. Filing status is unfiled.
 
 **Portfolio history** shows paper equity or its percentage decline from the highest observed equity in the displayed window. The slider inspects a saved observation. A ring marks the trough of the largest decline, and a break in the line indicates a reporting gap. Stock and crypto price charts also offer one-minute and five-minute views ending at the current server time.

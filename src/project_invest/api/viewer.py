@@ -89,7 +89,8 @@ async def run_viewer(host_port: int):
                     await asyncio.sleep(0.05)
                 if server.started:
                     tunnel = _spawn_cloudflared_tunnel(listener.getsockname()[1])
-                    print("Open the HTTPS trycloudflare.com link printed by cloudflared on your phone or laptop.", flush=True)
+                    print("Wait for 'Registered tunnel connection', then open the HTTPS trycloudflare.com link on your phone or laptop.", flush=True)
+                    print("If the connector repeatedly times out, check outbound access to Cloudflare on port 7844.", flush=True)
                     print(f"Username: viewer\nSession password: {password}\nCtrl+C closes sharing. Your PC trader keeps running.", flush=True)
                     while not serving.done() and tunnel.poll() is None:
                         await asyncio.sleep(0.5)
