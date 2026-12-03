@@ -4,6 +4,9 @@ All notable changes are documented here. This project follows a Keep a Changelog
 
 ## [Unreleased]
 
+- Added a private-network HTTPS phone viewer, source-labeled crypto spot quote failover, paper fill receipts and a watch-only Bitcoin and Ethereum balance tracker.
+- Revised the private invention disclosure with a reproducible restart and settlement example and pointers to the corresponding regression tests.
+
 - The crypto host reports paper fills, skipped signals and data failures in its terminal. A provider failure for one pair allows the other pairs to be checked. The separate Cloudflare viewer shows the PC overview with read-only access and a session-specific password.
 - Research forms now explain the required datasets and tailor the hypothesis to the chosen method. Experiment results summarize final-period performance and rejection reasons before the detailed record.
 - Added a private invention disclosure draft with implementation references and outstanding inventorship and prior-art questions.

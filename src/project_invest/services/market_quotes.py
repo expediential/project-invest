@@ -87,7 +87,7 @@ class MarketQuoteFeed:
         previous = self.quotes.get(symbol)
         if previous:
             older = quote.observed_at < previous.observed_at
-            if previous.aggregate_trade_id is not None and quote.aggregate_trade_id is not None:
+            if previous.source == quote.source and previous.aggregate_trade_id is not None and quote.aggregate_trade_id is not None:
                 if previous.aggregate_trade_id == quote.aggregate_trade_id and (
                     previous.price != quote.price or previous.observed_at != quote.observed_at
                 ):
@@ -105,6 +105,8 @@ class MarketQuoteFeed:
         self.quotes[symbol] = quote
         self.errors.pop(symbol, None)
         points = self.history[symbol]
+        if previous and previous.source != quote.source:
+            points.clear()
         point = (int(quote.observed_at.timestamp() * 1000), quote.price)
         if points and points[-1][0] // 1000 == point[0] // 1000:
             points[-1] = point

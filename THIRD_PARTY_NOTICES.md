@@ -13,6 +13,7 @@ These are licenses reported by the installed distributions reviewed on 2026-11-1
 | Dependency | Reviewed version | Reported license |
 | --- | --- | --- |
 | FastAPI | 0.159.1 | MIT |
+| cryptography (reviewed 2026-12-03) | 49.0.0 | Apache-2.0 OR BSD-3-Clause |
 | HTTPX | 0.28.1 | BSD-3-Clause |
 | Pydantic | 2.14.1 | MIT |
 | pydantic-settings | 2.16.1 | MIT |

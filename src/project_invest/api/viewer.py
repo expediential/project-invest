@@ -3,6 +3,8 @@ import asyncio
 import secrets
 import shutil
 import socket
+from tempfile import TemporaryDirectory
+from pathlib import Path
 from typing import Annotated
 
 import httpx
@@ -26,12 +28,15 @@ READS = {
     "/api/research/decision-evidence": {},
     "/api/jobs": {"limit": 4},
     "/api/quotes": {},
+    "/api/wallets": {},
+    "/api/trades": {"limit": 10},
 }
 
 
 async def _host_data(client, path):
     try:
-        response = await client.get(path, params=READS[path], headers={"X-Invest-Viewer": "crypto-v1"})
+        response = await client.get(path, params=READS[path], headers={"X-Invest-Viewer": "crypto-v1"},
+                                    timeout=25 if path == "/api/wallets" else 10)
         response.raise_for_status()
         if response.headers.get("X-Invest-Viewer") != "crypto-v1":
             raise ValueError("Unrecognized host")
@@ -67,8 +72,8 @@ def create_viewer(client: httpx.AsyncClient, password: str) -> FastAPI:
     return app
 
 
-async def run_viewer(host_port: int):
-    if not shutil.which("cloudflared"):
+async def run_viewer(host_port: int, lan=False, address=None):
+    if not lan and not shutil.which("cloudflared"):
         raise SystemExit("Install cloudflared first: winget install --id Cloudflare.cloudflared --exact. Then reopen your terminal.")
     from project_invest.runtime import _spawn_cloudflared_tunnel, _stop_process
 
@@ -79,6 +84,19 @@ async def run_viewer(host_port: int):
             raise SystemExit(exc.detail) from exc
         password = secrets.token_urlsafe(24)
         app = create_viewer(client, password)
+        if lan:
+            from project_invest.api.viewer_tls import private_address, create_certificate
+            ip = private_address(address)
+            with TemporaryDirectory(prefix="invest-viewer-") as directory, socket.socket() as listener:
+                listener.bind((str(ip), 0))
+                cert, key, fingerprint = create_certificate(Path(directory), ip)
+                server = uvicorn.Server(uvicorn.Config(app, access_log=False, proxy_headers=False,
+                                                       ssl_certfile=str(cert), ssl_keyfile=str(key)))
+                print(f"Phone viewer: https://{ip}:{listener.getsockname()[1]}/\n"
+                      f"Certificate SHA-256: {fingerprint}\nUsername: viewer\nSession password: {password}\n"
+                      "On the same private network, verify the certificate fingerprint before signing in. Ctrl+C stops sharing.", flush=True)
+                await server.serve(sockets=[listener])
+            return
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             server = uvicorn.Server(uvicorn.Config(app, access_log=False, proxy_headers=False))
@@ -90,7 +108,7 @@ async def run_viewer(host_port: int):
                 if server.started:
                     tunnel = _spawn_cloudflared_tunnel(listener.getsockname()[1])
                     print("Wait for 'Registered tunnel connection', then open the HTTPS trycloudflare.com link on your phone or laptop.", flush=True)
-                    print("If the connector repeatedly times out, check outbound access to Cloudflare on port 7844.", flush=True)
+                    print("If port 7844 is unavailable, use phone-crypto.cmd on the same Wi-Fi.", flush=True)
                     print(f"Username: viewer\nSession password: {password}\nCtrl+C closes sharing. Your PC trader keeps running.", flush=True)
                     while not serving.done() and tunnel.poll() is None:
                         await asyncio.sleep(0.5)

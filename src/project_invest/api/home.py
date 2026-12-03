@@ -36,6 +36,14 @@ html[data-view="viewer"] .host-only{display:none!important}:root{color-scheme:da
 <section class="card"><details><summary>Algorithm library &amp; learning</summary><p>Established ideas become testable candidates. Completed paper outcomes adjust eligible rankings; validation and risk checks still apply.</p><div id="algorithms">Loading algorithm rules…</div></details></section>
 <section class="card"><h2>Research queue</h2><div id="jobs">Reading jobs…</div><a href="__RESEARCH__">Inspect results & comparisons →</a></section></aside></div>
 <section class="card bottom"><div class="card-head"><h2>Open paper positions</h2><a href="__MARKETS__">Explore markets ↗</a></div><div class="scroll"><table><thead><tr><th>Instrument</th><th>Quantity</th><th>Last stored price</th><th>Unrealized P&L</th></tr></thead><tbody id="positions"></tbody></table></div><p id="positions-note"></p></section>
+<section class="card bottom"><h2>Paper trade receipts</h2><p id="receipts-note">Reading the paper ledger…</p><div class="scroll"><table><thead><tr><th>Filled at</th><th>Pair</th><th>Side</th><th>Quantity</th><th>Fill price</th><th>Fee</th></tr></thead><tbody id="receipts"></tbody></table></div></section>
+<section class="card bottom"><div class="card-head"><h2>Watch-only wallets</h2><button id="wallet-refresh">Refresh balances</button></div>
+<p>Bitcoin mainnet confirmed balances and Ethereum finalized native ETH. Balances stay separate from your paper account.</p>
+<form id="wallet-form" class="actions host-only"><label>Network<select id="wallet-net"><option>BTC</option><option>ETH</option></select></label>
+<label>Public receiving address<input id="wallet-address" required maxlength="90" autocomplete="off" spellcheck="false"></label>
+<label>Label (optional)<input id="wallet-label" maxlength="40"></label><button>Watch address</button></form>
+<p class="host-only">Adding an address lets the host query public blockchain services and display the balance to signed-in viewers. Enter only a public receiving address.</p>
+<p id="wallet-note" role="status"></p><div id="wallet-list"></div></section>
 </main><footer><span id="updated">Waiting for first refresh</span><span>Historical data and simulated trading · compute runs on the server</span></footer></div>
 <script>
 const el=id=>document.getElementById(id);let loading=false;let currency='INR';let actionBusy=false;
@@ -61,6 +69,7 @@ function workerStatus(data){
 }
 async function panel(path,render,errorNode){try{render(await api(path));el(errorNode).classList.remove('error');return true;}catch(e){el(errorNode).textContent='Unavailable: '+e.message+' (previous values may be stale)';el(errorNode).classList.add('error');return false;}}
 async function refresh(){if(loading)return;loading=true;el('refresh').disabled=true;try{const results=await Promise.allSettled([
+panel('/api/trades?limit=10',orders=>{const fills=orders.filter(o=>o.status==='FILLED').reverse();el('receipts').replaceChildren(...fills.map(o=>cells([stamp(o.timestamp),o.symbol,o.action,quantity(o.quantity),quantity(o.fill_price),quantity(o.fee_paid)])));el('receipts-note').textContent=fills.length?'Latest simulated fills from the account ledger. Prices and fees use the account currency.':'No fills in the latest ledger entries.';},'receipts-note'),
 panel('/api/portfolio/summary',p=>{currency=p.base_currency||'INR';el('equity').textContent=money(p.equity);el('pnl').textContent=money(p.total_pnl);el('cash').textContent=money(p.cash);el('portfolio-note').textContent=p.state==='empty'?'No simulated trades recorded yet.':'Marked '+stamp(p.as_of);el('exposure').textContent='Invested: '+num(p.gross_exposure_pct)+'%';el('positions').replaceChildren(...(p.positions||[]).map(x=>cells([x.symbol,quantity(x.quantity),money(x.last_price),money(x.unrealized_pnl)])));el('positions-note').textContent=(p.positions||[]).length?'Values use the last stored market observations.':'No open paper positions.';},'portfolio-note'),
 panel('/api/portfolio/chart',updateRisk,'chart-note'),
 panel('/api/events?limit=12',events=>{el('decisions').replaceChildren(...events.slice().reverse().map(e=>cells([stamp(e.timestamp),e.symbol,tag(e.signal_action),tag(e.order_status),e.order_note||e.signal_reason||'No explanation recorded'])));el('decision-note').textContent=events.length?'Most recent recorded decisions, including blocked and skipped orders.':'No decisions recorded yet. Waiting for the first paper check.';},'decision-note'),
@@ -198,7 +207,7 @@ function renderQuoteTable(){
   el('quotes').replaceChildren(...quoteRows.map(q=>{
     const fresh=q.transport==='stream'?'Exchange trade stream':'Recent provider quote';
     const status=feedDisconnected?'Feed disconnected':q.error||(q.state==='fresh'?fresh:labels[q.state]||q.state);
-    return cells([q.symbol,q.price===null?'Unavailable':q.currency+' '+quantity(q.price),stamp(q.observed_at),status]);
+    return cells([q.symbol,q.price===null?'Unavailable':q.currency+' '+quantity(q.price),stamp(q.observed_at),[q.source,status].filter(Boolean).join(' · ')]);
   }));
 }
 async function refreshQuotes(){
@@ -225,6 +234,34 @@ async function refreshQuotes(){
   }finally{quotesBusy=false;}
 }
 async function loadAlgorithms(){try{const data=await api('/api/strategies/catalog');el('algorithms').replaceChildren(...data.algorithms.map(a=>{const block=document.createElement('div'),title=document.createElement('strong'),note=document.createElement('p'),link=document.createElement('a');title.textContent=a.name;note.textContent=a.rules;link.textContent='Method source ↗';link.href=a.source;link.target='_blank';link.rel='noopener';block.append(title,note,link);return block;}));}catch(e){el('algorithms').textContent='Catalog unavailable: '+e.message;}}
+let walletRequest=0;
+async function readWallets(){
+  const version=++walletRequest;
+  try{
+    const {wallets}=await api('/api/wallets',undefined,30000);
+    if(version!==walletRequest)return;
+    el('wallet-note').textContent=wallets.length?'Last successful check shown for each address.':'No public addresses are being watched.';
+    el('wallet-list').replaceChildren(...wallets.map(w=>{
+      const card=document.createElement('div'),address=document.createElement('p');
+      address.textContent=w.address;address.style.overflowWrap='anywhere';
+      card.append(row(w.label||w.network,w.balance===undefined?'Balance unavailable':w.balance+' '+w.network),address);
+      const info=document.createElement('p');
+      info.textContent=[w.state==='ready'?'Updated':w.state==='stale'?'Stale balance':'Providers unavailable',w.checked_at?stamp(w.checked_at):'',w.source?new URL(w.source).hostname:'',w.pending_change!==undefined?'Pending change '+w.pending_change+' BTC':''].filter(Boolean).join(' · ');
+      card.append(info);
+      if(document.documentElement.dataset.view!=='viewer'){
+        const button=document.createElement('button');button.textContent='Remove';button.onclick=()=>editWallet('/api/wallets/remove',{network:w.network,address:w.address},button);card.append(button);
+      }return card;
+    }));
+  }catch(e){if(version===walletRequest)el('wallet-note').textContent='Unable to refresh balances · '+e.message;}
+}
+async function editWallet(path,item,button){
+  button.disabled=true;
+  try{await api(path,item);if(path==='/api/wallets')el('wallet-form').reset();await readWallets();}
+  catch(e){el('wallet-note').textContent='Watchlist change failed · '+e.message;}
+  finally{button.disabled=false;}
+}
+el('wallet-form').onsubmit=e=>{e.preventDefault();editWallet('/api/wallets',{network:el('wallet-net').value,address:el('wallet-address').value.trim(),label:el('wallet-label').value.trim()},e.target.querySelector('button'));};
+el('wallet-refresh').onclick=readWallets;readWallets();setInterval(()=>{if(!document.hidden)readWallets();},60000);
 refreshQuotes();loadAlgorithms();setInterval(()=>{if(!document.hidden)refreshQuotes();},5000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshQuotes();});
 el('refresh').onclick=()=>{refresh();refreshQuotes();};el('trade').onclick=()=>action('trade');el('research').onclick=()=>action('research');refresh();setInterval(()=>{if(!document.hidden&&!actionBusy)refresh();},30000);

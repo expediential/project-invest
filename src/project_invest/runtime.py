@@ -77,6 +77,8 @@ def main(argv: Sequence[str] | None = None) -> None:
 
     viewer_parser = subparsers.add_parser("share-crypto", help="Share a read-only overview of the running crypto PC host.")
     viewer_parser.add_argument("--host-port", type=int, default=8000, help="Port used by run-crypto.cmd")
+    viewer_parser.add_argument("--lan", action="store_true", help="Serve HTTPS on a private Wi-Fi or VPN interface")
+    viewer_parser.add_argument("--address", help="Assigned private IPv4 address to use with --lan")
 
     worker_parser = subparsers.add_parser(
         "worker", help="Run one continuous research-only or paper-trading loop."
@@ -91,7 +93,9 @@ def main(argv: Sequence[str] | None = None) -> None:
 
     if args.command == "share-crypto":
         from project_invest.api.viewer import run_viewer
-        asyncio.run(run_viewer(args.host_port))
+        if args.address and not args.lan:
+            parser.error("--address requires --lan")
+        asyncio.run(run_viewer(args.host_port, args.lan, args.address))
         return
 
     if args.command == "api":

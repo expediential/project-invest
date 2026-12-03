@@ -49,7 +49,18 @@ class BinanceSpotProvider:
             note="Latest public Binance spot trade; polling can miss intermediate ticks.")
 
     async def stream_quotes(self, symbols):
-        # REST bootstrap verifies base asset, quote asset and spot status.
+        # A faster display venue may cancel the initial Binance poll before it
+        # verifies the instrument. Bootstrap the stream independently.
+        slots = asyncio.Semaphore(4)
+
+        async def verify(symbol):
+            async with slots:
+                try:
+                    await asyncio.wait_for(self._verified_instrument(symbol), timeout=8)
+                except (MarketDataProviderError, httpx.HTTPError, TimeoutError):
+                    return
+
+        await asyncio.gather(*(verify(symbol) for symbol in symbols if symbol not in self._instruments))
         pairs = {self._instruments[s].native_symbol: s for s in symbols
                  if s in self._instruments and self._instruments[s].status == "TRADING"}
         if not pairs:
@@ -74,10 +85,11 @@ class BinanceSpotProvider:
                     transport="stream", note="Binance public spot aggregate trade")
 
     async def _get(self, client, path, params):
+        endpoint = path
         for attempt in range(3):
             delay = 2 ** attempt
             try:
-                response = await client.get(path, params=params)
+                response = await client.get(endpoint, params=params)
                 if response.status_code not in {429, 500, 502, 503, 504}:
                     response.raise_for_status()
                     return response.json()
@@ -87,10 +99,12 @@ class BinanceSpotProvider:
                     pass
                 if delay > 30:
                     raise MarketDataProviderError("Provider rate limit requires a later manual retry")
+                if response.status_code >= 500:
+                    endpoint = "https://api.binance.com" + path
             except httpx.HTTPStatusError as exc:
                 raise MarketDataProviderError(f"Permanent public-provider error: HTTP {exc.response.status_code}") from exc
             except (httpx.TimeoutException, httpx.NetworkError):
-                pass
+                endpoint = "https://api.binance.com" + path
             if attempt < 2:
                 await self.sleep(delay)
         raise MarketDataProviderError("Public provider unavailable after three attempts")

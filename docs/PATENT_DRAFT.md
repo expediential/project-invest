@@ -2,7 +2,7 @@
 
 **Working title** · Capturing and settling alternative decisions against later observations in an asynchronous research system
 
-**Draft dated 25 November 2026.** Project owner identified as Expediential. Filing status is unfiled. Human inventor names, individual contributions and conception dates await confirmation.
+**Revised 3 December 2026.** Project owner identified as Expediential. Filing status is unfiled. Human inventor names, individual contributions and conception dates await confirmation.
 
 ## Abstract
 
@@ -25,6 +25,27 @@ Suppose a worker decides to hold BTC and restarts before the next market bar clo
 For example, with a decision captured at 10:02 UTC on a 15-minute grid starting on the hour, the first eligible hypothetical entry is 10:15. With a six-bar horizon, the final required bar closes at 11:45. If one required bar is missing when the window is evaluated, the system records the exclusion and supplies no ranking sample from that window. These times illustrate the rule. They are not a reported trade.
 
 ## Scope for a claim discussion
+
+### Reproducible embodiment
+
+Consider the two-bar test fixture on a five-minute grid. It uses fixed input candles and a temporary SQLite database. The observable behavior at each step is as follows.
+
+| Worker action in the fixture | Observation an independent reviewer can check |
+| --- | --- |
+| Capture a HOLD at 12:00 UTC. Submit the same capture again, then submit a new decision while the observation window is open. | The ledger contains one pending record. Its stored input digest can be recomputed. The hypothetical entry is at the 12:05 open. |
+| Reopen the database and replay from the stored inputs. Request settlement at 12:14. | Candidate replay agrees. Settlement is still pending because the bar opening at 12:10 closes at 12:15. The learning query has no settled sample. |
+| Supply the required fixture bars at 12:15. Later submit revised data with a different exit price. | The record resolves once and retains the first exit price of 110. The revision creates no extra learning sample. |
+| In separate runs, remove a required bar, change its source, or change the implementation fingerprint. | Each window is excluded. Its candidate returns contribute no ranking adjustment. |
+
+The fixture covers restart behavior, timing and source consistency. A second fixture submits four simultaneous captures and checks that exactly one succeeds. A third exercises the paper worker and its replay API and checks that a replayed HOLD leaves the fill ledger empty. [Executable fixtures](../tests/test_decision_evidence.py)
+
+### Data lineage and measurement
+
+The display feed may switch exchanges when a public quote becomes unavailable. Its observation belongs to the named venue. Settlement reads the completed candle series recorded for the decision. A live price from another venue cannot supply a missing bar. This distinction lets the operator keep observing the market during an outage while preserving the meaning of a later strategy comparison. [Quote feed](../src/project_invest/services/market_quotes.py) · [Settlement implementation](../src/project_invest/services/decision_evidence.py)
+
+For an evaluation beyond these fixtures, record capture attempts, admitted identities, eligible windows, exclusion reasons and replay agreements. Report replay agreement among compatible records, and disclose excluded and pending counts beside it. Separately measure capture-to-settlement delay from the last required bar close. No measured field reliability or trading advantage is asserted in this draft.
+
+### Candidate combination
 
 The candidate technical subject is the coordination between transactional window admission, prospective time alignment, stored replay inputs and context-restricted consumption across asynchronous workers. Counsel could examine which combination, if any, distinguishes the implementation from earlier event processing, replay systems and off-policy evaluation. The named trading indicators, standard database transactions and SHA-256 are established building blocks. The current digests permit comparison against a trusted record. An actor able to replace both data and digest is outside that guarantee.
 

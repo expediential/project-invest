@@ -8,6 +8,7 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
+import httpx
 from fastapi import FastAPI, HTTPException, Path, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 
@@ -33,6 +34,9 @@ from project_invest.services.job_queue import LocalResearchJobExecutor, summariz
 from project_invest.services.runtime_monitor import RuntimeMonitor
 from project_invest.services.market_atlas import MarketAtlas
 from project_invest.services.market_quotes import MarketQuoteFeed
+from project_invest.providers.binance import BinanceSpotProvider
+from project_invest.providers.spot_quotes import PublicSpotQuotes
+from project_invest.services.wallet_watch import WalletWatch, WatchAddress
 from project_invest.api.atlas import install_atlas_routes
 from project_invest.services.experiments import ExperimentEngine
 from project_invest.api.experiments import install_experiment_routes
@@ -196,8 +200,13 @@ async def lifespan(app: FastAPI):
         app.state.resolved_groups = resolve_symbol_groups(
             app.state.resolved_symbols, container.settings.symbol_groups, container.settings.symbol_group_size,
         )
+        public_client = await cleanup.enter_async_context(httpx.AsyncClient(timeout=5))
+        app.state.wallet_watch = WalletWatch(container.settings.data_root, public_client)
+        provider = getattr(getattr(container, "ingestion", None), "primary_provider", None)
+        if isinstance(provider, BinanceSpotProvider):
+            provider = PublicSpotQuotes(provider, public_client)
         app.state.quote_feed = MarketQuoteFeed(
-            getattr(getattr(container, "ingestion", None), "primary_provider", None),
+            provider,
             app.state.resolved_symbols,
             refresh_seconds=container.settings.market_quote_refresh_seconds,
             max_symbols=container.settings.market_quote_max_symbols,
@@ -828,6 +837,28 @@ async def trade_memory_summary(request: Request, limit: int = Query(default=500,
 @app.get("/api/quotes")
 async def market_quotes(request: Request):
     return request.app.state.quote_feed.snapshot()
+
+
+@app.get("/api/wallets")
+async def wallet_balances(request: Request):
+    return await request.app.state.wallet_watch.snapshot()
+
+
+@app.post("/api/wallets")
+def track_wallet(item: WatchAddress, request: Request):
+    require_operational_access(request)
+    try:
+        request.app.state.wallet_watch.edit(item)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {"saved": True}
+
+
+@app.post("/api/wallets/remove")
+def remove_wallet(item: WatchAddress, request: Request):
+    require_operational_access(request)
+    request.app.state.wallet_watch.edit(item, remove=True)
+    return {"removed": True}
 
 
 MarketSymbol = Annotated[str, Path(pattern=r"^[^/]+(/[^/]+)?$", description="Instrument symbol or BASE/QUOTE spot pair")]
