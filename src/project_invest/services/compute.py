@@ -7,6 +7,12 @@ def allocated_cpus():
     count = getattr(os, "process_cpu_count", os.cpu_count)() or 1
     if hasattr(os, "sched_getaffinity"):
         count = min(count, len(os.sched_getaffinity(0)))
+    elif os.name == "nt":
+        import psutil
+
+        affinity = psutil.Process().cpu_affinity()
+        if affinity:
+            count = min(count, len(affinity))
     for key in ("SLURM_CPUS_PER_TASK", "PBS_NP", "NSLOTS"):
         if os.getenv(key):
             count = min(count, max(1, int(os.environ[key])))

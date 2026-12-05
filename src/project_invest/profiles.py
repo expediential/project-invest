@@ -3,15 +3,24 @@ from project_invest.services.compute import allocated_cpus, cuda_info
 
 
 def profile_environment(profile: str, compute: str, root: Path):
+    if compute in {"auto", "cuda"}:
+        try:
+            gpu = cuda_info()
+        except (RuntimeError, OSError, AssertionError) as exc:
+            if compute == "cuda":
+                raise
+            print(f"Research compute | Using CPU workers. CUDA unavailable: {exc}", flush=True)
+            compute = "full-cpu"
+        else:
+            print(f"Research compute | CUDA screening on {gpu['device']}", flush=True)
+            compute = "cuda"
     overrides = {
         "PROJECT_INVEST_TRADING_LOOP_SECONDS": "60",
         "PROJECT_INVEST_COMPUTE_MODE": compute,
         "PROJECT_INVEST_RESEARCH_PROCESSES": str(
-            allocated_cpus() if compute in {"full-cpu", "cuda"} else 1
+            min(256, allocated_cpus()) if compute in {"full-cpu", "cuda"} else 1
         ),
     }
-    if compute == "cuda":
-        cuda_info()  # Do not silently claim GPU operation when the device is absent.
     if profile == "crypto":
         overrides.update(
             {

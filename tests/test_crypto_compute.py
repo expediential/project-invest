@@ -203,6 +203,23 @@ def test_full_cpu_respects_scheduler(monkeypatch):
     assert 1 <= allocated_cpus() <= 2
 
 
+@pytest.mark.parametrize("gpu_ok", [True, False])
+def test_auto_uses_available_research_hardware(monkeypatch, tmp_path, gpu_ok):
+    def probe():
+        if gpu_ok:
+            return {"device": "test CUDA device"}
+        raise RuntimeError("unsupported CUDA driver")
+
+    monkeypatch.setattr("project_invest.profiles.cuda_info", probe)
+    monkeypatch.setattr("project_invest.profiles.allocated_cpus", lambda: 4)
+    env = profile_environment("crypto", "auto", tmp_path)
+    assert env["PROJECT_INVEST_COMPUTE_MODE"] == ("cuda" if gpu_ok else "full-cpu")
+    assert env["PROJECT_INVEST_RESEARCH_PROCESSES"] == "4"
+    if not gpu_ok:
+        with pytest.raises(RuntimeError, match="unsupported CUDA driver"):
+            profile_environment("crypto", "cuda", tmp_path)
+
+
 def test_process_parallel_evolution_matches_serial_metrics(tmp_path):
     container = configured(tmp_path)
     rows = candles(160)

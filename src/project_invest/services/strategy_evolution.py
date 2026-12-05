@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import random
 import multiprocessing
+import sys
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import nullcontext
 from uuid import uuid4
@@ -20,8 +21,17 @@ from project_invest.services.strategy_signals import StrategySignalEngine
 from project_invest.services.strategy_catalog import catalog_genomes
 
 
-def _evaluate_candidate(args):
-    engine, symbol, candles, genome = args
+_worker_context = None
+
+
+def _prepare_worker(engine, symbol, candles):
+    # Each spawned process receives the immutable candle history once per search.
+    global _worker_context
+    _worker_context = engine, symbol, candles
+
+
+def _evaluate_candidate(genome):
+    engine, symbol, candles = _worker_context
     return engine._evaluate(symbol, candles, genome)
 
 
@@ -74,7 +84,14 @@ class StrategyEvolutionEngine:
                 learned_slots = (self.population_size - catalog_size) // 2
                 seeds = [*seeds[:catalog_size + learned_slots], *ranked]
         population = self._build_initial_population(seeds, market_regime)
-        with ProcessPoolExecutor(max_workers=self.processes, mp_context=multiprocessing.get_context("spawn")) if self.processes>1 else nullcontext(None) as executor:
+        workers = min(self.processes, len(population))
+        if sys.platform == "win32":
+            workers = min(61, workers)  # Windows ProcessPoolExecutor handle limit.
+        pool_context = ProcessPoolExecutor(
+            max_workers=workers, mp_context=multiprocessing.get_context("spawn"),
+            initializer=_prepare_worker, initargs=(self, symbol, candles),
+        ) if workers > 1 else nullcontext(None)
+        with pool_context as executor:
             return self._evolve_population(symbol, candles, population, has_position, executor)
 
     def _evolve_population(self, symbol, candles, population, has_position, executor):
@@ -86,8 +103,7 @@ class StrategyEvolutionEngine:
 
         for generation in range(self.generations):
             if executor:
-                jobs = ((self, symbol, candles, genome) for genome in population)
-                new_results = executor.map(_evaluate_candidate, jobs)
+                new_results = executor.map(_evaluate_candidate, population)
             else:
                 new_results = (self._evaluate(symbol, candles, genome) for genome in population)
             evaluations = [*retained, *new_results]
