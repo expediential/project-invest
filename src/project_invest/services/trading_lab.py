@@ -9,7 +9,6 @@ from project_invest.providers.base import MarketDataProviderError
 from project_invest.storage.operation_lock import OperationBusyError
 
 from project_invest.domain.models import (
-    BacktestMetrics,
     Candle,
     EvolutionReport,
     OrderStatus,
@@ -157,9 +156,11 @@ class TradingLab:
             market_regime = self.market_regime_detector.detect(candles)
             evidence_error = None
             shadow_bias = {}
+            fetch_error = self.ingestion.last_fetch_errors.get((symbol, self.interval))
             if self.decision_evidence is not None:
                 try:
-                    self.decision_evidence.settle(symbol, self.interval, candles)
+                    if not fetch_error:
+                        self.decision_evidence.settle(symbol, self.interval, candles)
                     if self.evidence_learning_enabled:
                         shadow_bias = self.decision_evidence.learning(symbol, self.interval,
                             candles[-1].data_source, market_regime.value, as_of=started_at)["bias"]
@@ -206,12 +207,12 @@ class TradingLab:
                     latest_signal = evolution.latest_signal
 
             alignments = []
-            if filled_candles.get(symbol) == candles[-1].timestamp and latest_signal.action != SignalAction.HOLD:
+            last_fill = filled_candles.get(symbol)
+            if last_fill is not None and candles[-1].timestamp <= last_fill and latest_signal.action != SignalAction.HOLD:
                 latest_signal = latest_signal.model_copy(update={"action":SignalAction.HOLD,"confidence":0,
                     "reason":"A paper fill already used this completed candle; waiting for new market evidence."})
             latest_signal = self._apply_execution_market_gate(latest_signal, existing_position is not None)
             step = RESOLUTIONS.get(self.interval, 86400)
-            fetch_error = getattr(self.ingestion, "last_fetch_errors", {}).get((symbol, self.interval))
             data_is_stale = bool(fetch_error) or (utc_now() - candles[-1].timestamp).total_seconds() > step * 3
             if data_is_stale:
                 state = getattr(self.ingestion.primary_provider, "market_states", {}).get(symbol)
@@ -235,6 +236,8 @@ class TradingLab:
                     async with semaphore:
                         _, rows = await asyncio.wait_for(self.ingestion.ingest_symbol(
                             symbol, interval, self.confirmation_lookback_bars), timeout=20)
+                        if (symbol, interval) in self.ingestion.last_fetch_errors:
+                            raise MarketDataProviderError(f"{interval} confirmation refresh failed")
                         rows = self._completed_candles(rows, interval)
                         self._assert_tradable_market_data(symbol, rows)
                         if (utc_now()-rows[-1].timestamp).total_seconds() > RESOLUTIONS.get(interval,86400)*3:
@@ -251,7 +254,7 @@ class TradingLab:
                     confirmation_candles = dict(fetched)
                 except Exception as exc:
                     latest_signal = latest_signal.model_copy(update={"action": SignalAction.HOLD, "confidence": 0.0,
-                        "reason": f"Confirmation data unavailable; buy deferred: {type(exc).__name__}"})
+                        "reason": f"Confirmation data unavailable; buy deferred: {str(exc)[:160] or type(exc).__name__}"})
             if self.multi_timeframe_gate and confirmation_candles:
                 latest_signal, alignments = self.multi_timeframe_gate.apply(latest_signal, confirmation_candles)
             if self.sentiment_adjuster is not None:
@@ -264,17 +267,20 @@ class TradingLab:
                         news_intensity=latest_feature.news_intensity if latest_feature else None,
                         lookback=self.sentiment_memory_lookback,
                         min_records=self.sentiment_memory_min_records,
+                        as_of=started_at,
                     )
                 latest_signal = self.sentiment_adjuster.apply(latest_signal, latest_feature, memory_edge)
 
             latest_signal = self._apply_execution_market_gate(latest_signal, existing_position is not None)
 
-            evolution = evolution.model_copy(update={"latest_signal": latest_signal, "market_regime": market_regime})
             latest_price = candles[-1].close
             if not data_is_stale:
                 latest_prices[symbol] = latest_price
                 price_observed_at[symbol] = candles[-1].timestamp + timedelta(seconds=step)
-            latest_signal = latest_signal.model_copy(update={"candle_at": candles[-1].timestamp})
+            candle_reference = {"candle_at": candles[-1].timestamp, "candle_source": candles[-1].data_source,
+                                "candle_interval": self.interval}
+            latest_signal = latest_signal.model_copy(update=candle_reference)
+            evolution = evolution.model_copy(update={"latest_signal": latest_signal, "market_regime": market_regime})
             if self.decision_evidence is not None and not data_is_stale and evidence_error is None:
                 try:
                     self.decision_evidence.capture(symbol, self.interval, candles, market_regime.value,
@@ -286,6 +292,8 @@ class TradingLab:
             if evidence_error:
                 evidence_errors.append(f"{symbol}: {evidence_error}")
             order = self.execution_engine.execute(latest_signal, latest_price, executed_genome)
+            if order.status != OrderStatus.FILLED:
+                order = order.model_copy(update=candle_reference)
             post_order_portfolio = self.execution_engine.get_portfolio(latest_prices)
             position_active = symbol in post_order_portfolio.positions
 
@@ -299,16 +307,17 @@ class TradingLab:
                 elif order.action == SignalAction.SELL:
                     self.active_strategy_repository.delete_active_strategy(symbol)
 
-            updated_registry = self.strategy_registry_service.update_registry(
-                symbol=symbol,
-                previous_entries=strategy_registry,
-                evolution=evolution,
-                executed_genome=executed_genome,
-                latest_order=order,
-                position_active=position_active,
-                finished_at=utc_now(),
-            )
-            self.strategy_registry_repository.save_strategy_registry(symbol, updated_registry)
+            if base_evolution is not None or existing_position is not None:
+                updated_registry = self.strategy_registry_service.update_registry(
+                    symbol=symbol,
+                    previous_entries=strategy_registry,
+                    evolution=evolution,
+                    executed_genome=executed_genome,
+                    latest_order=order,
+                    position_active=position_active,
+                    finished_at=utc_now(),
+                )
+                self.strategy_registry_repository.save_strategy_registry(symbol, updated_registry)
 
             event = ResearchEvent(
                 symbol=symbol,
@@ -381,20 +390,9 @@ class TradingLab:
 
     def _fallback_evolution(self, symbol: str) -> EvolutionReport:
         genome = self._fallback_genome(symbol)
-        metrics = BacktestMetrics(
-            total_return=0.0,
-            sharpe_ratio=0.0,
-            max_drawdown=0.0,
-            win_rate=0.0,
-            profit_factor=0.0,
-            trades=0,
-            final_equity=0.0,
-        )
         evaluation = StrategyEvaluation(
             genome=genome,
-            metrics=metrics,
-            validation_metrics=metrics,
-            robustness_score=0.0,
+            metrics=None,
             score=0.0,
         )
         signal = TradeSignal(

@@ -91,7 +91,7 @@ def test_fractional_crypto_fill_close_and_cash_reconcile(tmp_path):
 
 
 def test_automatic_crypto_worker_fills_with_one_unavailable_pair(tmp_path, monkeypatch, capsys):
-    from project_invest.domain.models import ResearchCycleReport, StrategyFamily, SymbolResearchResult, ExecutionOrder
+    from project_invest.domain.models import BacktestMetrics, ResearchCycleReport, StrategyFamily, SymbolResearchResult, ExecutionOrder
     from project_invest.services.worker import BackgroundTradingWorker
 
     container = configured(tmp_path, trading_interval="15m", confirmation_intervals=["1h"])
@@ -100,8 +100,8 @@ def test_automatic_crypto_worker_fills_with_one_unavailable_pair(tmp_path, monke
     evolution = lab._fallback_evolution("BTC/USDT")
     candidate = evolution.champion
     candidate.genome.family = StrategyFamily.DONCHIAN
-    candidate.validation_metrics = candidate.metrics.model_copy(update={
-        "trades": 50, "win_rate": .7, "profit_factor": 2., "total_return": .08, "sharpe_ratio": 1.2})
+    candidate.validation_metrics = BacktestMetrics(trades=50, win_rate=.7, profit_factor=2, total_return=.08,
+        sharpe_ratio=1.2, max_drawdown=.03, final_equity=10800)
     candidate.metrics = candidate.validation_metrics
     candidate.robustness_score = 1
     evolution.leaderboard = [candidate]
@@ -147,6 +147,14 @@ def test_automatic_crypto_worker_fills_with_one_unavailable_pair(tmp_path, monke
         orders = container.storage.load_trades()
         assert [o.action.value for o in orders] == ["BUY", "SELL"]
         assert 0 < orders[0].quantity == orders[1].quantity < 1
+        assert [o.requested_price for o in orders] == [99900,115000]
+        assert all(o.candle_source == "mock" and o.candle_interval == "15m" and o.candle_at for o in orders)
+        assert orders[0].fill_price > orders[0].requested_price
+        assert orders[1].fill_price < orders[1].requested_price
+        historical = orders[0].model_dump(exclude={"candle_source","candle_interval"})
+        assert ExecutionOrder.model_validate(historical).candle_source is None
+        historical.update(status="SKIPPED",quantity=0,fill_price=historical["requested_price"])
+        assert ExecutionOrder.model_validate(historical).fill_price is None
         assert container.storage.load_trade_memory()[0].exit_trade_id == orders[1].trade_id
         assert "ETH/USDT" in container.storage.load_latest_report(stream="trading").symbol_data_errors
         assert "PAPER FILL BUY" in capsys.readouterr().out

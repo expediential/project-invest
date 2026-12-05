@@ -1,4 +1,5 @@
 from __future__ import annotations
+from math import isfinite
 
 from project_invest.domain.models import (
     ExecutionOrder,
@@ -36,7 +37,7 @@ class AnalyticsService:
             }
 
         ranked_results = sorted(
-            report.results,
+            (result for result in report.results if (result.evolution.meta_selected or result.evolution.champion).metrics is not None),
             key=lambda item: (item.evolution.meta_selected or item.evolution.champion).score,
             reverse=True,
         )
@@ -79,7 +80,7 @@ class AnalyticsService:
             "top_strategies": top_strategies,
             "allocation_plan": allocation_plan,
             "recent_orders": [order.model_dump(mode="json") for order in recent_orders[-10:]],
-            "mode": ranked_results[0].latest_order.mode.value if ranked_results else None,
+            "mode": report.results[0].latest_order.mode.value if report.results else None,
             "last_run": report.finished_at,
         }
 
@@ -164,22 +165,22 @@ class AnalyticsService:
     def build_trade_memory_summary(self, records: list[TradeMemoryRecord]) -> dict[str, object]:
         open_records = [record for record in records if record.status == TradeMemoryStatus.OPEN]
         closed_records = [record for record in records if record.status == TradeMemoryStatus.CLOSED]
-        wins = [record for record in closed_records if record.outcome == TradeMemoryOutcome.WIN]
+        classified = [record for record in closed_records if record.outcome is not None]
+        wins = [record for record in classified if record.outcome == TradeMemoryOutcome.WIN]
+        measured = [r for r in closed_records if r.return_pct is not None and isfinite(r.return_pct)]
 
         total_realized = sum(record.realized_pnl for record in closed_records)
-        avg_pnl = total_realized / len(closed_records) if closed_records else 0.0
-        avg_return = (
-            sum(record.return_pct for record in closed_records if record.return_pct is not None) / len(closed_records)
-            if closed_records
-            else 0.0
-        )
-        win_rate = (len(wins) / len(closed_records)) if closed_records else None
+        avg_pnl = total_realized / len(closed_records) if closed_records else None
+        avg_return = sum(record.return_pct for record in measured) / len(measured) if measured else None
+        win_rate = len(wins) / len(classified) if classified else None
 
         pattern_rows: list[dict[str, object]] = []
         sentiment_pattern_rows: list[dict[str, object]] = []
         grouped: dict[tuple[str, str], list[TradeMemoryRecord]] = {}
         sentiment_grouped: dict[tuple[str, str], list[TradeMemoryRecord]] = {}
-        for record in closed_records:
+        for record in measured:
+            if record.outcome is None:
+                continue
             family = record.strategy_family.value if record.strategy_family is not None else "unknown"
             regime = record.entry_regime.value if record.entry_regime is not None else "unknown"
             grouped.setdefault((family, regime), []).append(record)
@@ -189,7 +190,7 @@ class AnalyticsService:
 
         for (family, regime), bucket in grouped.items():
             bucket_wins = sum(1 for record in bucket if record.outcome == TradeMemoryOutcome.WIN)
-            bucket_avg_return = sum(record.return_pct or 0.0 for record in bucket) / len(bucket)
+            bucket_avg_return = sum(record.return_pct for record in bucket) / len(bucket)
             bucket_avg_pnl = sum(record.realized_pnl for record in bucket) / len(bucket)
             pattern_rows.append(
                 {
@@ -205,7 +206,7 @@ class AnalyticsService:
 
         for (family, sentiment_bucket), bucket in sentiment_grouped.items():
             bucket_wins = sum(1 for record in bucket if record.outcome == TradeMemoryOutcome.WIN)
-            bucket_avg_return = sum(record.return_pct or 0.0 for record in bucket) / len(bucket)
+            bucket_avg_return = sum(record.return_pct for record in bucket) / len(bucket)
             bucket_avg_pnl = sum(record.realized_pnl for record in bucket) / len(bucket)
             sentiment_pattern_rows.append(
                 {
@@ -247,6 +248,8 @@ class AnalyticsService:
             "records": len(records),
             "open_records": len(open_records),
             "closed_records": len(closed_records),
+            "return_samples": len(measured),
+            "classified_outcomes": len(classified),
             "win_rate": win_rate,
             "avg_pnl": avg_pnl,
             "avg_return_pct": avg_return,

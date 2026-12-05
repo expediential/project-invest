@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import pytest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -56,7 +57,7 @@ def test_ingestion_uses_fresh_cache_before_calling_provider(tmp_path: Path) -> N
 
 def test_ingestion_falls_back_to_cache_when_provider_fails(tmp_path: Path) -> None:
     storage = LocalDataLake(tmp_path / "lake")
-    stale_cached = [_candle("TCS.NS", minutes_ago=55)]
+    stale_cached = [_candle("TCS.NS", minutes_ago=55).model_copy(update={"data_source":"spy"})]
     storage.store_candles("TCS.NS", "5m", stale_cached, stage="processed")
     provider = _ProviderSpy(error=MarketDataProviderError("Yahoo request failed with status 429"))
     service = MarketDataIngestionService(provider, storage)
@@ -83,9 +84,32 @@ def test_forming_bar_is_not_saved_as_completed_and_restart_revalidates(tmp_path)
     assert provider.calls == 2
 
 
+def test_outage_reads_only_completed_same_source_cache(tmp_path):
+    storage = LocalDataLake(tmp_path)
+    provider = _ProviderSpy(error=MarketDataProviderError("offline"))
+    service = MarketDataIngestionService(provider,storage)
+    forming = _candle("ABC",1).model_copy(update={"data_source":"spy"})
+    foreign = _candle("ABC",6).model_copy(update={"data_source":"mock"})
+    unknown = _candle("ABC",7)
+    storage.store_candles("ABC","5m",[forming,foreign,unknown],"processed")
+    with pytest.raises(MarketDataProviderError,match="offline"):
+        asyncio.run(service.ingest_symbol("ABC","5m",10))
+    observed = _candle("ABC",12).model_copy(update={"data_source":"spy"})
+    storage.store_candles("ABC","5m",[observed],"raw")
+    assert asyncio.run(service.ingest_symbol("ABC","5m",10)) == ("cache",[observed])
+    provider.error = None
+    provider.candles = [_candle("ABC",16)]
+    assert asyncio.run(service.ingest_symbol("ABC","5m",10)) == ("cache",[observed])
+    assert "older" in service.last_fetch_errors[("ABC","5m")]
+    fresh = _candle("ABC",6).model_copy(update={"data_source":"spy"})
+    provider.candles = [fresh,foreign]
+    assert asyncio.run(service.ingest_symbol("ABC","5m",10)) == ("spy",[observed,fresh])
+    assert not service.last_fetch_errors
+
+
 def test_fetch_error_is_cleared_after_successful_refresh(tmp_path):
     storage = LocalDataLake(tmp_path / "lake")
-    storage.store_candles("TCS.NS", "5m", [_candle("TCS.NS", 50)], stage="processed")
+    storage.store_candles("TCS.NS", "5m", [_candle("TCS.NS", 50).model_copy(update={"data_source":"spy"})], stage="processed")
     provider = _ProviderSpy(error=MarketDataProviderError("rate limited"))
     service = MarketDataIngestionService(provider, storage)
     asyncio.run(service.ingest_symbol("TCS.NS", "5m", 1))

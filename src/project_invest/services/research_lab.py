@@ -127,8 +127,6 @@ class ResearchLab:
             existing_position = current_portfolio.positions.get(symbol)
             active_genome = self.active_strategy_repository.load_active_strategy(symbol)
             strategy_registry = self.strategy_registry_repository.load_strategy_registry(symbol)
-            if existing_position is None and active_genome is not None:
-                active_genome = None
 
             market_regime = self.market_regime_detector.detect(candles)
             seed_genomes = self.strategy_registry_service.seed_genomes(
@@ -180,13 +178,13 @@ class ResearchLab:
                         news_intensity=latest_feature.news_intensity if latest_feature else None,
                         lookback=self.sentiment_memory_lookback,
                         min_records=self.sentiment_memory_min_records,
+                        as_of=started_at,
                     )
                 latest_signal = self.sentiment_adjuster.apply(latest_signal, latest_feature, memory_edge)
             evolution = evolution.model_copy(update={"latest_signal": latest_signal, "market_regime": market_regime})
             latest_price = candles[-1].close
             latest_prices[symbol] = latest_price
-            execution_genome = executed_genome or evolution.champion.genome
-            order = self._shadow_order(evolution.latest_signal, latest_price, execution_genome)
+            order = self._shadow_order(evolution.latest_signal, latest_price, executed_genome)
             position_active = symbol in current_portfolio.positions
 
             updated_registry = self.strategy_registry_service.update_registry(
@@ -202,9 +200,9 @@ class ResearchLab:
 
             event = ResearchEvent(
                 symbol=symbol,
-                strategy_id=execution_genome.strategy_id,
+                strategy_id=executed_genome.strategy_id,
                 regime=market_regime,
-                strategy_family=execution_genome.family,
+                strategy_family=executed_genome.family,
                 meta_reason=evolution.meta_reason,
                 timeframe_alignment=[asdict(item) for item in alignments] if alignments else None,
                 signal_action=latest_signal.action,
@@ -224,15 +222,13 @@ class ResearchLab:
                 news_intensity=latest_feature.news_intensity if latest_feature else None,
             )
             self.event_log_repository.append_event(event)
-            if self.trade_memory_service is not None:
-                self.trade_memory_service.capture(event, order)
 
             results.append(
                 SymbolResearchResult(
                     symbol=symbol,
                     candles_collected=len(candles),
                     feature_rows=len(features),
-                    executed_strategy_id=executed_genome.strategy_id if executed_genome is not None else None,
+                    executed_strategy_id=executed_genome.strategy_id,
                     evolution=evolution,
                     latest_order=order,
                 )
@@ -264,7 +260,6 @@ class ResearchLab:
             status=OrderStatus.SKIPPED,
             quantity=0,
             requested_price=market_price,
-            fill_price=market_price,
             fee_paid=0.0,
             realized_pnl=0.0,
             note="Research-only cycle (no execution).",

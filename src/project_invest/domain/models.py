@@ -5,7 +5,7 @@ from enum import Enum
 from typing import Literal
 from uuid import uuid4
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 
 def utc_now() -> datetime:
@@ -184,6 +184,8 @@ class TradeSignal(BaseModel):
     strategy_id: str
     timestamp: datetime = Field(default_factory=utc_now)
     candle_at: datetime | None = None
+    candle_source: str | None = None
+    candle_interval: str | None = None
 
 
 class BacktestTrade(BaseModel):
@@ -224,7 +226,7 @@ class StrategyEvaluation(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     genome: StrategyGenome
-    metrics: BacktestMetrics
+    metrics: BacktestMetrics | None
     validation_metrics: BacktestMetrics | None = None
     robustness_score: float = 0.0
     score: float
@@ -243,6 +245,15 @@ class EvolutionReport(BaseModel):
     market_regime: MarketRegime | None = None
     meta_selected: StrategyEvaluation | None = None
     meta_reason: str | None = None
+
+    @model_validator(mode="after")
+    def read_legacy_bootstrap(self):
+        # Before research existed, paper reports stored an all-zero backtest.
+        if (self.population_size == 0 and self.generations == 0 and not self.leaderboard
+                and self.champion.genome.strategy_id == f"strat-bootstrap-{self.symbol}"):
+            self.champion.metrics = None
+            self.champion.validation_metrics = None
+        return self
 
 
 class Position(BaseModel):
@@ -341,14 +352,25 @@ class ExecutionOrder(BaseModel):
     status: OrderStatus
     quantity: float
     requested_price: float
-    fill_price: float
+    fill_price: float | None = None
     fee_paid: float
     realized_pnl: float = 0.0
     note: str
     strategy_id: str
     timestamp: datetime = Field(default_factory=utc_now)
     candle_at: datetime | None = None
+    candle_source: str | None = None
+    candle_interval: str | None = None
     strategy_family: StrategyFamily | None = None
+
+    @model_validator(mode="after")
+    def check_fill_price(self):
+        # Older skipped and rejected records copied the requested market price.
+        if self.status != OrderStatus.FILLED:
+            self.fill_price = None
+        elif self.fill_price is None:
+            raise ValueError("Filled orders require a fill price")
+        return self
 
 
 class ResearchEvent(BaseModel):

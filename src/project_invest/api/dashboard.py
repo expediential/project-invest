@@ -1055,18 +1055,24 @@ def render_dashboard(app_name: str, auto_local_auth: bool = False) -> str:
       let availableIntervals = [];
       let executionMarkets = [];
       let symbolMarketMap = {{}};
-      let latestPortfolio = {{ positions: {{}} }};
+      let latestPortfolio = null;
+      let accountCurrency = null;
       let latestActiveReport = null;
       let dashboardLoading = false;
       let autoRefreshEnabled = true;
       let autoRefreshTimer = null;
       let lastDashboardRefreshAt = null;
 
-      const currency = new Intl.NumberFormat("en-IN", {{
+      const rupees = new Intl.NumberFormat("en-IN", {{
         style: "currency",
         currency: "INR",
         maximumFractionDigits: 2
       }});
+
+      function accountMoney(value) {{
+        if (!accountCurrency || !Number.isFinite(value)) return "n/a";
+        return accountCurrency === "INR" ? rupees.format(value) : escapeHtml(accountCurrency) + " " + formatNumber(value);
+      }}
 
       function formatNumber(value, decimals = 2) {{
         if (value == null || Number.isNaN(value)) {{
@@ -1094,7 +1100,7 @@ def render_dashboard(app_name: str, auto_local_auth: bool = False) -> str:
           return "n/a";
         }}
         if ((symbol || "").endsWith(".NS")) {{
-          return currency.format(value);
+          return rupees.format(value);
         }}
         return `${{Number(value).toFixed(2)}}`;
       }}
@@ -1213,9 +1219,9 @@ def render_dashboard(app_name: str, auto_local_auth: bool = False) -> str:
           ? health.runtime.trading_worker.state
           : "not reported";
         overviewKpisNode.innerHTML = [
-          `<article class="hero-kpi"><div class="label">Portfolio Equity</div><div class="value">${{ready ? currency.format(portfolio.equity) : "n/a"}}</div><div class="sub">${{ready ? `Cash ${{currency.format(portfolio.cash)}}` : escapeHtml(portfolio.message || "No paper portfolio yet.")}}</div></article>`,
-          `<article class="hero-kpi"><div class="label">Total PnL</div><div class="value ${{toneClass(portfolio.total_pnl)}}">${{ready ? currency.format(portfolio.total_pnl) : "n/a"}}</div><div class="sub">Realized ${{ready ? currency.format(portfolio.realized_pnl) : "n/a"}}</div></article>`,
-          `<article class="hero-kpi"><div class="label">Open Positions</div><div class="value">${{openPositions}}</div><div class="sub">Exposure ${{ready ? currency.format(portfolio.gross_exposure) : "n/a"}}</div></article>`,
+          `<article class="hero-kpi"><div class="label">Portfolio Equity</div><div class="value">${{ready ? accountMoney(portfolio.equity) : "n/a"}}</div><div class="sub">${{ready ? `Cash ${{accountMoney(portfolio.cash)}}` : escapeHtml(portfolio.message || "No paper portfolio yet.")}}</div></article>`,
+          `<article class="hero-kpi"><div class="label">Total PnL</div><div class="value ${{toneClass(portfolio.total_pnl)}}">${{ready ? accountMoney(portfolio.total_pnl) : "n/a"}}</div><div class="sub">Realized ${{ready ? accountMoney(portfolio.realized_pnl) : "n/a"}}</div></article>`,
+          `<article class="hero-kpi"><div class="label">Open Positions</div><div class="value">${{openPositions}}</div><div class="sub">Exposure ${{ready ? accountMoney(portfolio.gross_exposure) : "n/a"}}</div></article>`,
           `<article class="hero-kpi"><div class="label">Engine State</div><div class="value">${{engineState}}</div><div class="sub">Last cycle ${{lastRun}}</div></article>`
         ].join("");
       }}
@@ -1281,12 +1287,12 @@ def render_dashboard(app_name: str, auto_local_auth: bool = False) -> str:
           positionsTableNode.innerHTML = `<div class="empty-state">Run a paper trading cycle after configuration to populate positions.</div>`;
           return;
         }}
-        positionsMetaNode.textContent = `${{positions.length}} open positions | as of ${{portfolio.as_of ? new Date(portfolio.as_of).toLocaleString() : "n/a"}} | reconciliation delta ${{currency.format(portfolio.pnl_reconciliation_delta)}}`;
+        positionsMetaNode.textContent = `${{positions.length}} open positions | as of ${{portfolio.as_of ? new Date(portfolio.as_of).toLocaleString() : "n/a"}} | reconciliation delta ${{accountMoney(portfolio.pnl_reconciliation_delta)}}`;
         if (!positions.length) {{
           positionsTableNode.innerHTML = `<div class="empty-state">No open positions. This is a flat paper portfolio, not a zero-filled placeholder.</div>`;
           return;
         }}
-        positionsTableNode.innerHTML = `<table class="data-table"><thead><tr><th>Symbol</th><th>Qty</th><th>Entry</th><th>Last</th><th>Market Value</th><th>Unrealized</th><th>Return</th><th>Weight</th></tr></thead><tbody>${{positions.map((position) => `<tr><td>${{escapeHtml(position.symbol)}}</td><td>${{position.quantity}}</td><td>${{formatPrice(position.average_entry_price, position.symbol)}}</td><td>${{formatPrice(position.last_price, position.symbol)}}</td><td>${{currency.format(position.market_value)}}</td><td class="${{toneClass(position.unrealized_pnl)}}">${{currency.format(position.unrealized_pnl)}}</td><td class="${{toneClass(position.return_pct)}}">${{formatPercent(position.return_pct, 2)}}</td><td>${{formatPercent(position.weight_pct, 2)}}</td></tr>`).join("")}}</tbody></table>`;
+        positionsTableNode.innerHTML = `<table class="data-table"><thead><tr><th>Symbol</th><th>Qty</th><th>Entry</th><th>Last</th><th>Market Value</th><th>Unrealized</th><th>Return</th><th>Weight</th></tr></thead><tbody>${{positions.map((position) => `<tr><td>${{escapeHtml(position.symbol)}}</td><td>${{position.quantity}}</td><td>${{formatPrice(position.average_entry_price, position.symbol)}}</td><td>${{formatPrice(position.last_price, position.symbol)}}</td><td>${{accountMoney(position.market_value)}}</td><td class="${{toneClass(position.unrealized_pnl)}}">${{accountMoney(position.unrealized_pnl)}}</td><td class="${{toneClass(position.return_pct)}}">${{formatPercent(position.return_pct, 2)}}</td><td>${{formatPercent(position.weight_pct, 2)}}</td></tr>`).join("")}}</tbody></table>`;
       }}
 
       function ensureSymbols(symbols) {{
@@ -1442,7 +1448,7 @@ def render_dashboard(app_name: str, auto_local_auth: bool = False) -> str:
         }}
         dashboardLoading = true;
         try {{
-          const [health, analytics, learning, tradeMemory, portfolio, portfolioSummary, dataQuality, compute, config, monitor, jobs, researchReport, tradingReport, events, universe] = await Promise.all([
+          const [health, analytics, learning, tradeMemory, portfolioSummary, dataQuality, compute, config, monitor, jobs, researchReport, tradingReport, events, universe] = await Promise.all([
             fetchJsonSafe("/health", null, true),
             fetchJsonSafe("/api/analytics/summary", {{
               status: "no-data",
@@ -1450,30 +1456,8 @@ def render_dashboard(app_name: str, auto_local_auth: bool = False) -> str:
               recent_orders: [],
               allocation_plan: {{}},
             }}),
-            fetchJsonSafe("/api/analytics/learning", {{
-              symbols_tracked: 0,
-              scoreboard: [],
-            }}),
-            fetchJsonSafe("/api/analytics/trade-memory", {{
-              records: 0,
-              open_records: 0,
-              closed_records: 0,
-              win_rate: null,
-              avg_pnl: 0,
-              avg_return_pct: 0,
-              best_pattern: null,
-              worst_pattern: null,
-              best_sentiment_pattern: null,
-              worst_sentiment_pattern: null,
-            }}),
-            fetchJsonSafe("/api/portfolio", {{
-              starting_capital: 0,
-              total_equity: 0,
-              open_exposure: 0,
-              daily_pnl: 0,
-              realized_pnl: 0,
-              positions: {{}},
-            }}),
+            fetchJsonSafe("/api/analytics/learning", {{}}),
+            fetchJsonSafe("/api/analytics/trade-memory", {{}}),
             fetchJsonSafe("/api/portfolio/summary", {{
               state: "unavailable",
               message: "Portfolio summary is unavailable.",
@@ -1491,7 +1475,8 @@ def render_dashboard(app_name: str, auto_local_auth: bool = False) -> str:
           ]); 
           const activeReport = tradingReport || researchReport;
           latestActiveReport = activeReport;
-          latestPortfolio = portfolio;
+          latestPortfolio = portfolioSummary;
+          accountCurrency = portfolioSummary.base_currency;
           symbolMarketMap = universe.symbol_markets || {{}};
           executionMarkets = health.execution_markets || [];
           ensureIntervals(buildIntervalOptions(health, activeReport));
@@ -1740,12 +1725,12 @@ def render_dashboard(app_name: str, auto_local_auth: bool = False) -> str:
           return;
         }}
         riskKpisNode.innerHTML = [
-          `<div class="kpi"><div class="label">Capital</div><div class="value">${{currency.format(portfolio.starting_capital || 0)}}</div></div>`,
-          `<div class="kpi"><div class="label">Equity</div><div class="value">${{currency.format(portfolio.equity)}}</div></div>`,
-          `<div class="kpi"><div class="label">Exposure</div><div class="value">${{currency.format(portfolio.gross_exposure)}}</div></div>`,
-          `<div class="kpi"><div class="label">Daily PnL</div><div class="value ${{toneClass(portfolio.daily_pnl)}}">${{portfolio.daily_pnl_available ? currency.format(portfolio.daily_pnl) : "n/a"}}</div></div>`,
+          `<div class="kpi"><div class="label">Capital</div><div class="value">${{accountMoney(portfolio.starting_capital)}}</div></div>`,
+          `<div class="kpi"><div class="label">Equity</div><div class="value">${{accountMoney(portfolio.equity)}}</div></div>`,
+          `<div class="kpi"><div class="label">Exposure</div><div class="value">${{accountMoney(portfolio.gross_exposure)}}</div></div>`,
+          `<div class="kpi"><div class="label">Daily PnL</div><div class="value ${{toneClass(portfolio.daily_pnl)}}">${{portfolio.daily_pnl_available ? accountMoney(portfolio.daily_pnl) : "n/a"}}</div></div>`,
           `<div class="kpi"><div class="label">Open Positions</div><div class="value">${{portfolio.open_positions}}</div></div>`,
-          `<div class="kpi"><div class="label">Realized PnL</div><div class="value ${{toneClass(portfolio.realized_pnl)}}">${{currency.format(portfolio.realized_pnl || 0)}}</div></div>`
+          `<div class="kpi"><div class="label">Realized PnL</div><div class="value ${{toneClass(portfolio.realized_pnl)}}">${{accountMoney(portfolio.realized_pnl)}}</div></div>`
         ].join("");
       }}
 
@@ -1774,10 +1759,10 @@ def render_dashboard(app_name: str, auto_local_auth: bool = False) -> str:
         const weakFamily = families.length > 1 ? families[families.length - 1] : null;
 
         learningKpisNode.innerHTML = [
-          `<div class="kpi"><div class="label">Symbols</div><div class="value">${{learning.symbols_tracked ?? 0}}</div></div>`,
-          `<div class="kpi"><div class="label">Trades Learned</div><div class="value">${{tradesLearned}}</div></div>`,
-          `<div class="kpi"><div class="label">Closed Memory</div><div class="value">${{tradeMemory.closed_records ?? 0}}</div></div>`,
-          `<div class="kpi"><div class="label">Win Rate</div><div class="value">${{formatPercent((tradeMemory.win_rate ?? 0) * 100, 1)}}</div></div>`,
+          `<div class="kpi"><div class="label">Symbols</div><div class="value">${{learning.symbols_tracked ?? "n/a"}}</div></div>`,
+          `<div class="kpi"><div class="label">Leader entries + exits</div><div class="value">${{learning.scoreboard ? tradesLearned : "n/a"}}</div></div>`,
+          `<div class="kpi"><div class="label">Closed Memory</div><div class="value">${{tradeMemory.closed_records ?? "n/a"}}</div></div>`,
+          `<div class="kpi"><div class="label">Win Rate</div><div class="value">${{formatPercent(tradeMemory.win_rate == null ? null : tradeMemory.win_rate * 100, 1)}}</div></div>`,
           `<div class="kpi"><div class="label">Top Family</div><div class="value">${{topFamily ? topFamily.family : "n/a"}}</div></div>`,
           `<div class="kpi"><div class="label">Weak Family</div><div class="value">${{weakFamily ? weakFamily.family : "n/a"}}</div></div>`
         ].join("");
@@ -1795,10 +1780,10 @@ def render_dashboard(app_name: str, auto_local_auth: bool = False) -> str:
           ? `${{bestSentimentPattern.family}} + ${{bestSentimentPattern.sentiment_bucket}} sentiment (${{bestSentimentPattern.trades}} trades, ${{formatPercent(bestSentimentPattern.win_rate * 100, 1)}})`
           : "n/a";
         learningNoteNode.textContent =
-          `Memory records: ${{tradeMemory.records ?? 0}} | Closed trades: ${{tradeMemory.closed_records ?? 0}} | Avg return: ${{formatPercent(tradeMemory.avg_return_pct, 2)}} | Best pattern: ${{bestText}} | Best sentiment: ${{bestSentimentText}} | Weak pattern: ${{worstText}}`;
+          `Memory records: ${{tradeMemory.records ?? "n/a"}} | Closed trades: ${{tradeMemory.closed_records ?? "n/a"}} | Avg return: ${{formatPercent(tradeMemory.avg_return_pct, 2)}} | Best pattern: ${{bestText}} | Best sentiment: ${{bestSentimentText}} | Weak pattern: ${{worstText}}`;
 
         if (!scoreboard.length) {{
-          learningNode.innerHTML = `<li class="item">No strategy registry data yet.</li>`;
+          learningNode.textContent = learning.scoreboard ? "No strategy registry data yet." : "Strategy registry unavailable.";
           return;
         }}
         learningNode.innerHTML = scoreboard.map((item) => {{
@@ -1826,13 +1811,14 @@ def render_dashboard(app_name: str, auto_local_auth: bool = False) -> str:
         const result = report && report.results ? report.results.find((item) => item.symbol === symbol) : null;
         const latestSignal = result && result.evolution ? result.evolution.latest_signal : null;
         const regime = result && result.evolution ? (result.evolution.market_regime || "n/a") : "n/a";
-        const position = latestPortfolio.positions ? latestPortfolio.positions[symbol] : null;
+        const knownPositions = ["ready","empty"].includes(latestPortfolio?.state);
+        const position = latestPortfolio?.positions?.find(p => p.symbol === symbol);
         const firstClose = slice.length ? slice[0].close : null;
         const lastClose = slice.length ? slice[slice.length - 1].close : null;
         const visibleMove = firstClose && lastClose ? ((lastClose - firstClose) / firstClose) * 100 : null;
         const market = getMarketForSymbol(symbol);
         const confidence = latestSignal ? latestSignal.confidence : null;
-        const positionSub = position ? `Avg ${{formatPrice(position.average_price, symbol)}}` : "Flat";
+        const positionSub = position ? `Avg ${{formatPrice(position.average_entry_price, symbol)}}` : knownPositions ? "Flat" : "Account unavailable";
 
         chartSnapshotNode.innerHTML = [
           `<div class="snapshot-card"><div class="label">Market</div><div class="value">${{market}}</div><div class="sub">${{isExecutionEligible(market) ? "paper tradable" : "research only"}}</div></div>`,
@@ -1841,7 +1827,7 @@ def render_dashboard(app_name: str, auto_local_auth: bool = False) -> str:
           `<div class="snapshot-card"><div class="label">Regime</div><div class="value">${{regime}}</div><div class="sub">RSI ${{formatNumber(latestFeature.rsi_14, 2)}}</div></div>`,
           `<div class="snapshot-card"><div class="label">Momentum</div><div class="value">${{formatNumber(latestFeature.momentum_5, 4)}}</div><div class="sub">Vol ${{formatNumber(latestFeature.volatility_10, 4)}}</div></div>`,
           `<div class="snapshot-card"><div class="label">Sentiment</div><div class="value">${{formatNumber(latestFeature.sentiment_score, 2)}}</div><div class="sub">News ${{formatNumber(latestFeature.news_intensity, 2)}}</div></div>`,
-          `<div class="snapshot-card"><div class="label">Position</div><div class="value">${{position ? position.quantity : 0}}</div><div class="sub">${{positionSub}}</div></div>`,
+          `<div class="snapshot-card"><div class="label">Position</div><div class="value">${{position ? position.quantity : knownPositions ? 0 : "n/a"}}</div><div class="sub">${{positionSub}}</div></div>`,
           `<div class="snapshot-card"><div class="label">Bars In View</div><div class="value">${{slice.length ? slice.length : 0}}</div><div class="sub">Visible chart depth</div></div>`
         ].join("");
       }}
@@ -2192,12 +2178,13 @@ def render_dashboard(app_name: str, auto_local_auth: bool = False) -> str:
         const entry = trade.action === "BUY" ? trade : (pairedTrade && pairedTrade.action === "BUY" ? pairedTrade : null);
         const exit = trade.action === "SELL" ? trade : (pairedTrade && pairedTrade.action === "SELL" ? pairedTrade : null);
         if (entry && exit) {{
-          const pnl = (exit.fill_price - entry.fill_price) * entry.quantity;
-          const pct = entry.fill_price ? (pnl / (entry.fill_price * entry.quantity)) * 100 : 0;
+          const pnl = exit.realized_pnl;
+          const basis = entry.fill_price * entry.quantity + entry.fee_paid;
+          const pct = basis > 0 && Number.isFinite(pnl) ? pnl / basis * 100 : null;
           replayDetailsNode.textContent =
-            `Entry ${{formatPrice(entry.fill_price, symbol)}} -> Exit ${{formatPrice(exit.fill_price, symbol)}} | PnL ${{formatPrice(pnl, symbol)}} (${{pct.toFixed(2)}}%)`;
+            `Entry ${{formatPrice(entry.fill_price, symbol)}} -> Exit ${{formatPrice(exit.fill_price, symbol)}} | Realized PnL after fees ${{formatPrice(pnl, symbol)}} (${{formatPercent(pct, 2)}})`;
         }} else {{
-          replayDetailsNode.textContent = `Open trade | Avg ${{formatPrice(trade.fill_price, symbol)}} | Qty ${{trade.quantity}}`;
+          replayDetailsNode.textContent = `Paired fill unavailable | Fill price ${{formatPrice(trade.fill_price, symbol)}} | Qty ${{trade.quantity}}`;
         }}
       }}
     </script>

@@ -114,3 +114,17 @@ def test_trade_memory_summary_surfaces_patterns_and_win_rate() -> None:
     assert summary["worst_pattern"]["family"] == "breakout"
     assert summary["best_sentiment_pattern"]["sentiment_bucket"] == "positive"
     assert summary["worst_sentiment_pattern"]["sentiment_bucket"] == "negative"
+
+
+def test_unmeasured_returns_do_not_dilute_measured_results():
+    analytics = AnalyticsService(PortfolioOptimizer())
+    empty = analytics.build_trade_memory_summary([])
+    assert empty["avg_pnl"] is empty["avg_return_pct"] is empty["win_rate"] is None
+    incomplete = TradeMemoryRecord(symbol="ABC", market="NSE", strategy_id="s", entry_trade_id="one",
+        opened_at=datetime(2025,1,1,tzinfo=timezone.utc), quantity=1, entry_price=10,
+        status=TradeMemoryStatus.CLOSED)
+    measured = incomplete.model_copy(update={"entry_trade_id":"two","return_pct":2.0,"outcome":TradeMemoryOutcome.WIN})
+    summary = analytics.build_trade_memory_summary([incomplete,measured])
+    assert summary["closed_records"] == 2 and summary["return_samples"] == summary["classified_outcomes"] == 1
+    assert summary["avg_return_pct"] == summary["best_pattern"]["avg_return_pct"] == 2.0
+    assert summary["win_rate"] == 1

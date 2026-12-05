@@ -36,7 +36,7 @@ html[data-view="viewer"] .host-only{display:none!important}:root{color-scheme:da
 <section class="card"><details><summary>Algorithm library &amp; learning</summary><p>Established ideas become testable candidates. Completed paper outcomes adjust eligible rankings; validation and risk checks still apply.</p><div id="algorithms">Loading algorithm rules…</div></details></section>
 <section class="card"><h2>Research queue</h2><div id="jobs">Reading jobs…</div><a href="__RESEARCH__">Inspect results & comparisons →</a></section></aside></div>
 <section class="card bottom"><div class="card-head"><h2>Open paper positions</h2><a href="__MARKETS__">Explore markets ↗</a></div><div class="scroll"><table><thead><tr><th>Instrument</th><th>Quantity</th><th>Last stored price</th><th>Unrealized P&L</th></tr></thead><tbody id="positions"></tbody></table></div><p id="positions-note"></p></section>
-<section class="card bottom"><h2>Paper trade receipts</h2><p id="receipts-note">Reading the paper ledger…</p><div class="scroll"><table><thead><tr><th>Filled at</th><th>Pair</th><th>Side</th><th>Quantity</th><th>Fill price</th><th>Fee</th></tr></thead><tbody id="receipts"></tbody></table></div></section>
+<section class="card bottom"><h2>Paper trade receipts</h2><p id="receipts-note">Reading the paper ledger…</p><div class="scroll"><table><thead><tr><th>Filled at</th><th>Instrument</th><th>Side</th><th>Quantity</th><th>Reference price</th><th>Simulated fill</th><th>Fee</th><th>Price source</th><th>Candle opened</th></tr></thead><tbody id="receipts"></tbody></table></div></section>
 <section class="card bottom"><div class="card-head"><h2>Watch-only wallets</h2><button id="wallet-refresh">Refresh balances</button></div>
 <p>Bitcoin mainnet confirmed balances and Ethereum finalized native ETH. Balances stay separate from your paper account.</p>
 <form id="wallet-form" class="actions host-only"><label>Network<select id="wallet-net"><option>BTC</option><option>ETH</option></select></label>
@@ -69,7 +69,13 @@ function workerStatus(data){
 }
 async function panel(path,render,errorNode){try{render(await api(path));el(errorNode).classList.remove('error');return true;}catch(e){el(errorNode).textContent='Unavailable: '+e.message+' (previous values may be stale)';el(errorNode).classList.add('error');return false;}}
 async function refresh(){if(loading)return;loading=true;el('refresh').disabled=true;try{const results=await Promise.allSettled([
-panel('/api/trades?limit=10',orders=>{const fills=orders.filter(o=>o.status==='FILLED').reverse();el('receipts').replaceChildren(...fills.map(o=>cells([stamp(o.timestamp),o.symbol,o.action,quantity(o.quantity),quantity(o.fill_price),quantity(o.fee_paid)])));el('receipts-note').textContent=fills.length?'Latest simulated fills from the account ledger. Prices and fees use the account currency.':'No fills in the latest ledger entries.';},'receipts-note'),
+panel('/api/trades?limit=10',orders=>{
+  const fills=orders.filter(o=>o.status==='FILLED').reverse();
+  el('receipts').replaceChildren(...fills.map(o=>cells([stamp(o.timestamp),o.symbol,o.action,quantity(o.quantity),
+    quantity(o.requested_price),quantity(o.fill_price),quantity(o.fee_paid),
+    [o.candle_source,o.candle_interval].filter(Boolean).join(' · ')||'Not recorded',stamp(o.candle_at)])));
+  el('receipts-note').textContent=fills.length?'Automatic paper fills use the completed candle close as their reference price. The simulated fill includes modeled slippage.':'No fills in the latest ledger entries.';
+},'receipts-note'),
 panel('/api/portfolio/summary',p=>{currency=p.base_currency||'INR';el('equity').textContent=money(p.equity);el('pnl').textContent=money(p.total_pnl);el('cash').textContent=money(p.cash);el('portfolio-note').textContent=p.state==='empty'?'No simulated trades recorded yet.':'Marked '+stamp(p.as_of);el('exposure').textContent='Invested: '+num(p.gross_exposure_pct)+'%';el('positions').replaceChildren(...(p.positions||[]).map(x=>cells([x.symbol,quantity(x.quantity),money(x.last_price),money(x.unrealized_pnl)])));el('positions-note').textContent=(p.positions||[]).length?'Values use the last stored market observations.':'No open paper positions.';},'portfolio-note'),
 panel('/api/portfolio/chart',updateRisk,'chart-note'),
 panel('/api/events?limit=12',events=>{el('decisions').replaceChildren(...events.slice().reverse().map(e=>cells([stamp(e.timestamp),e.symbol,tag(e.signal_action),tag(e.order_status),e.order_note||e.signal_reason||'No explanation recorded'])));el('decision-note').textContent=events.length?'Most recent recorded decisions, including blocked and skipped orders.':'No decisions recorded yet. Waiting for the first paper check.';},'decision-note'),

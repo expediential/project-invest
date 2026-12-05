@@ -4,6 +4,11 @@ All notable changes are documented here. This project follows a Keep a Changelog
 
 ## [Unreleased]
 
+- Paper trading checks the provider and completion time of cached bars. A failed confirmation refresh defers a buy. A failed primary refresh leaves pending decision evidence open for recovery.
+- Automatic paper fills include candle provenance. Skipped and rejected orders expose a null fill price. Paper receipts show the observed reference and simulated execution price side by side.
+- The advanced terminal uses the account currency, reports missing learning metrics as unavailable, and uses ledger realized P&L for paired fills. Yahoo history distinguishes missing volume from reported zero volume.
+- Before the first research run, the paper worker reports an unevaluated HOLD with empty performance metrics and no suggested allocation. Sentiment-based adjustments use distinct measured outcomes closed by the start of the current cycle.
+
 - Added a private-network HTTPS phone viewer, source-labeled crypto spot quote failover, paper fill receipts and a watch-only Bitcoin and Ethereum balance tracker.
 - Revised the private invention disclosure with a reproducible restart and settlement example and pointers to the corresponding regression tests.
 

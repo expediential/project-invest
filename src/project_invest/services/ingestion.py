@@ -22,13 +22,14 @@ class MarketDataIngestionService:
     async def ingest_symbol(self, symbol: str, interval: str, lookback_bars: int) -> tuple[str, list[Candle]]:
         if lookback_bars <= 0:
             raise ValueError("lookback_bars must be positive")
-        cached_candles = self._load_cached_candles(symbol, interval)
+        provider_name = self.primary_provider.name
+        step = self._interval_to_timedelta(interval)
+        cached_candles = self._load_cached_candles(symbol, interval, provider_name, datetime.now(timezone.utc) - step)
         key = (symbol, interval)
         if (key in self._verified_intervals and key not in self.last_fetch_errors
                 and len(cached_candles) >= lookback_bars and self._cache_is_fresh(cached_candles, interval)):
             return "cache", cached_candles[-lookback_bars:]
 
-        provider_name = getattr(self.primary_provider, "name", "unknown")
         try:
             candles = await self.primary_provider.fetch_candles(symbol, interval, lookback_bars)
         except MarketDataProviderError as primary_error:
@@ -38,26 +39,29 @@ class MarketDataIngestionService:
 
             raise MarketDataProviderError(f"{symbol} {interval}: {primary_error}") from primary_error
 
-        normalized = self._normalize([bar for bar in candles if bar.symbol == symbol], provider_name)
-        cutoff = datetime.now(timezone.utc) - self._interval_to_timedelta(interval)
+        normalized = self._normalize([bar for bar in candles if bar.symbol == symbol
+                                      and bar.data_source in (provider_name, "unknown")], provider_name)
+        cutoff = datetime.now(timezone.utc) - step
         normalized = [bar for bar in normalized if bar.timestamp <= cutoff]
         if not normalized:
             self.last_fetch_errors[key] = "Provider returned no valid completed candles."
             raise MarketDataProviderError(f"{symbol} {interval}: provider returned no valid completed candles.")
+        if cached_candles and normalized[-1].timestamp < cached_candles[-1].timestamp:
+            self.last_fetch_errors[key] = "Provider returned an older completed candle than the cached observation."
+            return "cache", cached_candles[-lookback_bars:]
         self.last_fetch_errors.pop(key, None)
         self._verified_intervals.add(key)
-        cached_candles = [bar for bar in cached_candles if bar.timestamp <= cutoff]
         merged = self._normalize([*cached_candles, *normalized])
         self.candle_repository.store_candles(symbol, interval, merged, stage="raw")
         self.candle_repository.store_candles(symbol, interval, merged, stage="processed")
         return provider_name, merged[-lookback_bars:]
 
     def _normalize(self, candles: list[Candle], provider_name: str | None = None) -> list[Candle]:
-        deduped: dict[str, Candle] = {}
+        deduped: dict[datetime, Candle] = {}
         now = datetime.now(timezone.utc)
         for candle in candles:
             values = (candle.open, candle.high, candle.low, candle.close, candle.volume)
-            if (not all(isfinite(value) for value in values)
+            if ("volume" not in candle.model_fields_set or not all(isfinite(value) for value in values)
                     or min(values[:4]) <= 0 or candle.volume < 0
                     or candle.high < max(candle.open, candle.close)
                     or candle.low > min(candle.open, candle.close)
@@ -68,17 +72,16 @@ class MarketDataIngestionService:
                     "data_source": provider_name if candle.data_source == "unknown" and provider_name else candle.data_source,
                 }
             )
-            deduped[normalized.timestamp.isoformat()] = normalized
+            deduped[normalized.timestamp] = normalized
         return sorted(deduped.values(), key=lambda item: item.timestamp)
 
-    def _load_cached_candles(self, symbol: str, interval: str) -> list[Candle]:
-        processed = self.candle_repository.load_candles(symbol, interval, stage="processed")
-        if processed:
-            return self._normalize([bar for bar in processed if bar.symbol == symbol])
-
-        raw = self.candle_repository.load_candles(symbol, interval, stage="raw")
-        if raw:
-            return self._normalize([bar for bar in raw if bar.symbol == symbol])
+    def _load_cached_candles(self, symbol: str, interval: str, source: str, cutoff: datetime) -> list[Candle]:
+        for stage in ("processed", "raw"):
+            stored = self.candle_repository.load_candles(symbol, interval, stage=stage)
+            matching = self._normalize([bar for bar in stored if bar.symbol == symbol and bar.data_source == source])
+            completed = [bar for bar in matching if bar.timestamp <= cutoff]
+            if completed:
+                return completed
         return []
 
     def _cache_is_fresh(self, candles: list[Candle], interval: str) -> bool:

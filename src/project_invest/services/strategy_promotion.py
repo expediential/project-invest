@@ -31,7 +31,7 @@ class StrategyPromotionGate:
 
     def assess(self, evaluation: StrategyEvaluation) -> PromotionAssessment:
         metrics = evaluation.validation_metrics
-        if metrics is None:
+        if metrics is None or evaluation.metrics is None:
             return PromotionAssessment(False, True, "Walk-forward validation is missing. Run a new research cycle.")
         full_metrics = evaluation.metrics
         soft_reason: str | None = None

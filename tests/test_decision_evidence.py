@@ -132,6 +132,31 @@ def test_future_and_duplicate_inputs_are_rejected(tmp_path):
     assert ledger.overview()["counts"] == {}
 
 
+def test_failed_refresh_keeps_due_window_pending_until_verified_recovery(tmp_path, monkeypatch):
+    container = build_container(Settings(_env_file=None,environment="test",market_data_provider="mock",
+        allow_mock_data=True,use_market_universes=False,research_symbols=["ABC"],data_root=tmp_path,
+        trading_interval="5m",decision_evidence_horizon=2,job_executor_enabled=False,runtime_monitor_enabled=False))
+    try:
+        ledger = container.decision_evidence
+        capture(ledger)
+        outage = True
+        async def ingest(symbol, interval, lookback):
+            if outage:
+                container.ingestion.last_fetch_errors[(symbol,interval)] = "offline"
+                return "cache", bars(START) + future()[1:]
+            container.ingestion.last_fetch_errors.clear()
+            return "mock", bars(START) + future()
+        monkeypatch.setattr(container.ingestion, "ingest_symbol", ingest)
+        asyncio.run(container.trading_lab.run_cycle(["ABC"]))
+        assert ledger.overview()["counts"] == {"pending":1}
+        outage = False
+        asyncio.run(container.trading_lab.run_cycle(["ABC"]))
+        assert ledger.overview()["counts"] == {"resolved":1}
+        assert ledger.overview()["episodes"][0]["outcome"]["exit_price"] == 110
+    finally:
+        container.close()
+
+
 def test_real_paper_check_captures_hold_and_api_replays_without_orders(tmp_path,monkeypatch):
     import project_invest.api.app as api_module
     container = build_container(Settings(_env_file=None,environment="test",market_data_provider="mock",allow_mock_data=True,

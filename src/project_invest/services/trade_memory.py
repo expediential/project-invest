@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from collections import defaultdict
+from datetime import datetime
 from math import isfinite
 
 from project_invest.domain.models import (
@@ -13,6 +14,7 @@ from project_invest.domain.models import (
     TradeMemoryOutcome,
     TradeMemoryRecord,
     TradeMemoryStatus,
+    utc_now,
 )
 from project_invest.services.universe import market_for_symbol
 from project_invest.storage.repositories import TradeMemoryRepository
@@ -88,19 +90,26 @@ class TradeMemoryService:
         news_intensity: float | None,
         lookback: int = 500,
         min_records: int = 4,
+        as_of: datetime | None = None,
     ) -> SentimentMemoryEdge | None:
         bucket = self._sentiment_bucket(sentiment_score, news_intensity)
         if bucket == "neutral" or strategy_family is None:
             return None
 
-        closed_records = [
-            record
-            for record in self.repository.load_trade_memory(limit=lookback)
-            if record.status == TradeMemoryStatus.CLOSED
-            and record.strategy_family == strategy_family
-            and self._sentiment_bucket(record.sentiment_score, record.news_intensity) == bucket
-            and record.return_pct is not None
-        ]
+        cutoff = as_of or utc_now()
+        closed_records = []
+        seen_entries = set()
+        seen_exits = set()
+        for record in self.repository.load_trade_memory(limit=lookback):
+            if (record.status != TradeMemoryStatus.CLOSED or record.strategy_family != strategy_family
+                    or not record.closed_at or record.closed_at.utcoffset() is None or record.closed_at > cutoff
+                    or not record.exit_trade_id or record.exit_trade_id in seen_exits or record.entry_trade_id in seen_entries
+                    or record.outcome is None or record.return_pct is None or not isfinite(record.return_pct)
+                    or self._sentiment_bucket(record.sentiment_score, record.news_intensity) != bucket):
+                continue
+            seen_entries.add(record.entry_trade_id)
+            seen_exits.add(record.exit_trade_id)
+            closed_records.append(record)
         if not closed_records:
             return None
 
@@ -192,7 +201,7 @@ class TradeMemoryService:
         records: list[TradeMemoryRecord],
     ) -> SentimentMemoryEdge:
         wins = sum(1 for record in records if record.outcome == TradeMemoryOutcome.WIN)
-        avg_return_pct = sum(record.return_pct or 0.0 for record in records) / len(records)
+        avg_return_pct = sum(record.return_pct for record in records) / len(records)
         avg_pnl = sum(record.realized_pnl for record in records) / len(records)
         return SentimentMemoryEdge(
             scope=scope,

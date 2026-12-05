@@ -32,6 +32,23 @@ def test_yahoo_intraday_history_window_is_bounded() -> None:
     assert history_5m <= timedelta(days=60)
 
 
+def test_history_checks_identity_and_preserves_reported_zero_volume(monkeypatch):
+    provider = YahooFinanceProvider()
+    result = {"meta": {"symbol": "TCS.NS"}, "timestamp": [100, 200],
+              "indicators": {"quote": [{"open":[1,1], "high":[2,2], "low":[1,1],
+                                        "close":[2,2], "volume":[None,0]}]}}
+
+    async def payload(*args):
+        return {"chart":{"result":[result]}}
+
+    monkeypatch.setattr(provider, "_fetch_payload", payload)
+    rows = asyncio.run(provider.fetch_candles("TCS.NS", "5m", 2))
+    assert [(bar.timestamp.timestamp(),bar.volume) for bar in rows] == [(200,0)]
+    result["meta"]["symbol"] = "OTHER"
+    with pytest.raises(MarketDataProviderError, match="symbol mismatch"):
+        asyncio.run(provider.fetch_candles("TCS.NS", "5m", 2))
+
+
 @pytest.mark.parametrize("codes", [(429, 200), (429, 429, 429), (404,)])
 def test_quote_retries_only_rate_limits_and_reports_terminal_status(monkeypatch, codes):
     responses = iter(codes)

@@ -125,6 +125,9 @@ def test_trade_memory_builds_sentiment_edge_from_closed_records(tmp_path: Path) 
             )
         )
 
+    # A replay of a past decision cannot learn from the fourth day's later close.
+    assert service.evaluate_sentiment_edge("RELIANCE.NS",StrategyFamily.MEAN_REVERSION,0.7,0.7,
+        as_of=datetime(2025,1,4,tzinfo=timezone.utc)) is None
     edge = service.evaluate_sentiment_edge(
         symbol="RELIANCE.NS",
         strategy_family=StrategyFamily.MEAN_REVERSION,

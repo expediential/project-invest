@@ -2,7 +2,7 @@
 
 **Working title** · Capturing and settling alternative decisions against later observations in an asynchronous research system
 
-**Revised 3 December 2026.** Project owner identified as Expediential. Filing status is unfiled. Human inventor names, individual contributions and conception dates await confirmation.
+**Revised 5 December 2026.** Project owner identified as Expediential. Filing status is unfiled. Human inventor names, individual contributions and conception dates await confirmation.
 
 ## Abstract
 
@@ -46,6 +46,10 @@ The display feed may switch exchanges when a public quote becomes unavailable. I
 For an evaluation beyond these fixtures, record capture attempts, admitted identities, eligible windows, exclusion reasons and replay agreements. Report replay agreement among compatible records, and disclose excluded and pending counts beside it. Separately measure capture-to-settlement delay from the last required bar close. No measured field reliability or trading advantage is asserted in this draft.
 
 ### Candidate combination
+
+**Recovery when an observation service fails.** Suppose the first of two required five-minute bars is absent from the local copy, the second is present, and a refresh fails. The newest local timestamp alone suggests the observation window has elapsed. Treating that cache as a successful refresh could permanently exclude the decision before the missing bar arrives. The paper worker checks refresh status before calling settlement and leaves the window pending during that failure. After a successful refresh it evaluates the original window. Both required compatible bars produce a resolved result; a persistent gap in an otherwise eligible series produces an exclusion. The fixture exercises the failure and recovery through the paper worker and inspects the same database record before and after recovery. [Worker integration test](../tests/test_decision_evidence.py)
+
+**Execution record.** An automatic paper fill records the candle source, instrument, interval, opening time and reference close alongside the simulated fill price and fee. The reference identifies what the worker used at decision time. Re-fetching a corrected cache later can produce a different close. Older receipts can lack source information. This execution record complements the frozen alternative-decision inputs and records a different event from the hypothetical horizon outcome. [Paper order model](../src/project_invest/domain/models.py) · [Automatic buy and sell fixture](../tests/test_crypto_compute.py)
 
 The candidate technical subject is the coordination between transactional window admission, prospective time alignment, stored replay inputs and context-restricted consumption across asynchronous workers. Counsel could examine which combination, if any, distinguishes the implementation from earlier event processing, replay systems and off-policy evaluation. The named trading indicators, standard database transactions and SHA-256 are established building blocks. The current digests permit comparison against a trusted record. An actor able to replace both data and digest is outside that guarantee.
 

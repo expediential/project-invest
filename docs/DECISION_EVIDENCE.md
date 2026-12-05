@@ -10,6 +10,8 @@ A transaction permits one pending episode per symbol/interval and deduplicates t
 
 ## What is measured
 
+When the primary refresh fails or returns an older latest bar than the cache, the paper worker defers settlement until a successful refresh or verified cache read. An outage alone cannot turn a pending window into a permanent exclusion. A recovered series still has to satisfy the original completion, source and implementation checks.
+
 Every frozen action is mapped to a long-or-cash exposure. BUY is long; SELL is cash; HOLD preserves whether a position existed. Each long exposure is modeled as a new equal-notional position at the next bar's open and liquidated at the horizon close, with entry/exit fees and slippage. A second result doubles both costs. The selected posture and cash are comparison baselines.
 
 This diagnostic does not simulate the full candidate trading policy, stops, portfolio sizing, market impact, partial fills, or actual position cost basis. It is not realized profit and does not modify portfolio balances or the order ledger. Hypothetical alternatives are not treated as additional completed trades. The method assumes price-taking exposure; it does not estimate how placing a different order would have changed the market.

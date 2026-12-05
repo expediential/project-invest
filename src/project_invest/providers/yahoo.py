@@ -83,7 +83,10 @@ class YahooFinanceProvider:
             raise MarketDataProviderError(f"No Yahoo data returned for {symbol}.")
 
         result = results[0]
-        self._market_state(symbol, result.get("meta", {}))
+        meta = result.get("meta") or {}
+        if meta.get("symbol", "").upper() != symbol.upper():
+            raise MarketDataProviderError("Yahoo candle symbol mismatch")
+        self._market_state(symbol, meta)
         timestamps = result.get("timestamp") or []
         quote = ((result.get("indicators") or {}).get("quote") or [{}])[0]
         opens = quote.get("open") or []
@@ -99,14 +102,15 @@ class YahooFinanceProvider:
                 high_price = float(highs[index])
                 low_price = float(lows[index])
                 close_price = float(closes[index])
-                volume = float(volumes[index] or 0.0)
-            except (IndexError, TypeError, ValueError):
+                volume = float(volumes[index])
+                timestamp = datetime.fromtimestamp(ts, tz=timezone.utc)
+            except (IndexError, TypeError, ValueError, OSError, OverflowError):
                 continue
 
             candles.append(
                 Candle(
                     symbol=symbol,
-                    timestamp=datetime.fromtimestamp(ts, tz=timezone.utc),
+                    timestamp=timestamp,
                     open=open_price,
                     high=high_price,
                     low=low_price,

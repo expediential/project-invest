@@ -32,6 +32,15 @@ def test_hold_does_not_download_confirmation_intervals(tmp_path):
     report = asyncio.run(container.trading_lab.run_cycle(["TCS.NS"]))
     assert calls == ["5m"]  # Previously fetched 5m + 30m + 1h even when no strategy could buy.
     assert report.results[0].latest_order.status != OrderStatus.FILLED
+    evolution = report.results[0].evolution
+    assert evolution.champion.metrics is None and evolution.champion.validation_metrics is None
+    legacy = evolution.model_dump()
+    zeros = dict(total_return=0,sharpe_ratio=0,max_drawdown=0,win_rate=0,profit_factor=0,trades=0,final_equity=0)
+    legacy["champion"].update(metrics=zeros, validation_metrics=zeros)
+    assert type(evolution).model_validate(legacy).champion.metrics is None
+    assert container.storage.load_strategy_registry("TCS.NS") == []
+    summary = container.analytics.build_summary(report,[])
+    assert summary["top_strategies"] == [] and summary["allocation_plan"] == {}
     assert container.trading_lab.last_cycle_diagnostics["confirmation_requests"] == 0
     container.close()
 
@@ -101,7 +110,7 @@ def test_home_connects_real_views_and_failure_boundaries():
     assert "No decisions recorded" in html and "simulated" in html
 
 
-@pytest.mark.parametrize("failure", [False, True])
+@pytest.mark.parametrize("failure", [None, "exception", "cached_after_failure"])
 def test_buy_confirmation_is_concurrent_and_fails_closed(tmp_path, monkeypatch, failure):
     from types import SimpleNamespace
     container = configured(tmp_path)
@@ -120,7 +129,9 @@ def test_buy_confirmation_is_concurrent_and_fails_closed(tmp_path, monkeypatch, 
             peak = max(peak, active)
             await asyncio.sleep(0)
             active -= 1
-            if failure and interval == "30m":
+            if failure == "cached_after_failure" and interval == "30m":
+                lab.ingestion.last_fetch_errors[(symbol,interval)] = "provider timeout"
+            if failure == "exception" and interval == "30m":
                 raise ValueError("Provider unavailable")
         now = datetime.now(timezone.utc)
         return "mock", [Candle(symbol=symbol, timestamp=now-timedelta(seconds=RESOLUTIONS[interval]*(60-i)),
@@ -135,10 +146,13 @@ def test_buy_confirmation_is_concurrent_and_fails_closed(tmp_path, monkeypatch, 
     assert sorted(calls) == ["1h", "30m", "5m"]
     assert peak == 2
     signal = report.results[0].evolution.latest_signal
+    assert signal.candle_at == report.results[0].latest_order.candle_at
+    assert signal.candle_source == "mock" and signal.candle_interval == "5m"
     if failure:
         assert signal.action == SignalAction.HOLD
         assert "Confirmation data unavailable" in signal.reason
         assert report.results[0].latest_order.status != OrderStatus.FILLED
+        assert report.results[0].latest_order.fill_price is None
     else:
         assert signal.action == SignalAction.BUY
     container.close()
