@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from threading import Event
 import asyncio
 import json
 
@@ -134,7 +135,7 @@ def test_positive_edge_that_disappears_under_cost_stress_gets_no_boost(tmp_path)
     assert all(f["mean_net_return"]>0 and f["stress_mean_return"]<0 and f["adjustment"]==0 for f in learned["families"])
 
 
-@pytest.mark.parametrize("column,value", [("payload",'{}'),("outcome",'{}'),("regime",'trending'),("resolved_at",START.isoformat())])
+@pytest.mark.parametrize("column,value", [("id","changed"), ("outcome",None), ("payload",'{}'),("outcome",'{}'),("regime",'trending'),("resolved_at",START.isoformat())])
 def test_tampered_records_are_rejected(tmp_path,column,value):
     ledger = DecisionEvidence(tmp_path,horizon=2)
     capture(ledger)
@@ -151,6 +152,44 @@ def test_future_and_duplicate_inputs_are_rejected(tmp_path):
         with pytest.raises(ValueError):
             ledger.capture("ABC","5m",data,"sideways",chosen(),False,StrategySignalEngine(),now=START)
     assert ledger.overview()["counts"] == {}
+
+
+@pytest.mark.parametrize("delay,expected_entry", [(5, 10), (11, None), (-1, None)])
+def test_capture_uses_admission_clock_after_calculation(tmp_path, monkeypatch, delay, expected_entry):
+    ledger = DecisionEvidence(tmp_path, horizon=2)
+    admitted = START + timedelta(minutes=delay)
+    clock = iter((START, admitted))
+    monkeypatch.setattr("project_invest.services.decision_evidence.utc_now", lambda: next(clock))
+    episode = ledger.capture("ABC", "5m", bars(START), "sideways", chosen(), False, BuyEngine())
+    if expected_entry is None:
+        assert episode is None and ledger.overview()["counts"] == {}
+    else:
+        decision = ledger.overview()["episodes"][0]["decision"]
+        assert decision["created_at"] == admitted.isoformat()
+        assert decision["entry_at"] == (START + timedelta(minutes=expected_entry)).isoformat()
+
+
+def test_slow_capture_cannot_block_or_overlap_a_newer_settled_window(tmp_path):
+    ledger = DecisionEvidence(tmp_path, horizon=2)
+    calculating, resume = Event(), Event()
+
+    class SlowEngine(BuyEngine):
+        def generate_signal(self, *args, **kwargs):
+            calculating.set()
+            assert resume.wait(10)
+            return super().generate_signal(*args, **kwargs)
+
+    newer = START + timedelta(minutes=5)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        delayed = pool.submit(capture, ledger, START, SlowEngine())
+        try:
+            assert calculating.wait(5)
+            assert capture(ledger, newer, BuyEngine())
+            assert ledger.settle("ABC", "5m", future(newer), now=newer + timedelta(minutes=15)) == "resolved"
+        finally:
+            resume.set()
+        assert delayed.result(timeout=5) is None
+    assert ledger.overview()["counts"] == {"resolved": 1}
 
 
 def test_failed_refresh_keeps_due_window_pending_until_verified_recovery(tmp_path, monkeypatch):

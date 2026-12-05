@@ -23,6 +23,11 @@ def fingerprint(value):
     return hashlib.sha256(canonical(value).encode()).hexdigest()
 
 
+def serialized_record(value):
+    encoded = canonical(value)
+    return encoded, hashlib.sha256(encoded.encode()).hexdigest()
+
+
 class DecisionEvidence:
     def __init__(self, root: Path, *, horizon=6, fee_bps=3, slippage_bps=8, min_samples=8):
         if not 1 <= horizon <= 48 or min_samples < 4:
@@ -46,6 +51,7 @@ class DecisionEvidence:
                 CREATE UNIQUE INDEX IF NOT EXISTS one_pending ON episodes(symbol, interval)
                     WHERE state = 'pending';
                 CREATE INDEX IF NOT EXISTS learning_scope ON episodes(symbol,scope,regime,state,resolved_at);
+                CREATE INDEX IF NOT EXISTS admission_history ON episodes(symbol,interval,resolved_at);
             """)
 
     @contextmanager
@@ -91,11 +97,21 @@ class DecisionEvidence:
             raise ValueError("Decision evidence checksum mismatch")
         if any(row[key] != payload[key] for key in ("symbol","interval","regime","created_at")):
             raise ValueError("Decision evidence index mismatch")
+        decision_time = DecisionEvidence.time(datetime.fromisoformat(payload["decision_candle"]))
+        identity = fingerprint({"method": payload["method"], "symbol": payload["symbol"],
+                                "interval": payload["interval"], "candle": decision_time.isoformat()})
+        if identity != row["id"]:
+            raise ValueError("Decision evidence identity mismatch")
         expected_scope = fingerprint({key:payload[key] for key in
             ("method","interval","source","horizon","fee_bps","slippage_bps","implementation")})
         if expected_scope != row["scope"]:
             raise ValueError("Decision evidence scope mismatch")
         outcome = json.loads(row["outcome"]) if row["outcome"] else None
+        if row["state"] == "pending":
+            if any(row[key] is not None for key in ("outcome", "outcome_digest", "resolved_at")):
+                raise ValueError("Pending evidence state mismatch")
+        elif row["state"] not in {"resolved", "excluded"} or outcome is None:
+            raise ValueError("Terminal evidence state mismatch")
         if outcome is not None and fingerprint(outcome) != row["outcome_digest"]:
             raise ValueError("Outcome evidence checksum mismatch")
         if outcome is not None and (outcome["resolved_at"] != row["resolved_at"] or outcome["state"] != row["state"]):
@@ -104,54 +120,68 @@ class DecisionEvidence:
 
     def capture(self, symbol, interval, candles, regime, selected, has_position, engine,
                 evaluations=(), promotion_gate=None, now=None):
-        now = self.time(now or utc_now())
+        observed_at = self.time(now or utc_now())
         step = RESOLUTIONS[interval]
         self.validate_bars(symbol, candles)
-        if selected.symbol != symbol or self.time(selected.timestamp) > now:
+        if selected.symbol != symbol or self.time(selected.timestamp) > observed_at:
             raise ValueError("Selected decision must exist at capture time for this instrument")
-        if candles[-1].timestamp + timedelta(seconds=step) > now:
+        if candles[-1].timestamp + timedelta(seconds=step) > observed_at:
             raise ValueError("Unfinished candles cannot create decision evidence")
-        if now - candles[-1].timestamp > timedelta(seconds=step*3):
+        if observed_at - candles[-1].timestamp > timedelta(seconds=step*3):
             return None
         source = candles[-1].data_source
         identity = fingerprint({"method": METHOD, "symbol": symbol, "interval": interval,
                                 "candle": self.time(candles[-1].timestamp).isoformat()})
+        blocked = """SELECT 1 FROM episodes WHERE id=?
+                     UNION ALL SELECT 1 FROM episodes WHERE symbol=? AND interval=? AND state='pending'
+                     UNION ALL SELECT 1 FROM episodes WHERE symbol=? AND interval=? AND resolved_at>?
+                     LIMIT 1"""
+        keys = (identity, symbol, interval, symbol, interval, observed_at.isoformat())
+        with self.connect() as db:
+            if db.execute(blocked, keys).fetchone():
+                return None
+
+        # One candidate per family. Prefer the highest-ranked current research
+        # candidate, retaining its approval status; catalog seeds fill gaps.
+        candidates = {g.family.value: (g, False) for g in catalog_genomes()}
+        seen = set()
+        for evaluation in sorted(evaluations, key=lambda e: e.score, reverse=True):
+            family = evaluation.genome.family.value
+            if family not in seen:
+                candidates[family] = (evaluation.genome, bool(promotion_gate and promotion_gate.assess(evaluation).approved))
+                seen.add(family)
+        frozen = []
+        input_window = candles[-max(engine.required_bars(g) for g, _ in candidates.values()):]
+        for family, (genome, approved) in sorted(candidates.items()):
+            signal = engine.generate_signal(genome, input_window, has_position=has_position)
+            exposure = int(signal.action == SignalAction.BUY or (has_position and signal.action == SignalAction.HOLD))
+            frozen.append({"family": family, "genome": genome.model_dump(mode="json"),
+                "action": signal.action.value, "reason": signal.reason, "exposure": exposure,
+                "confidence": signal.confidence,
+                "research_approved_at_capture": approved})
+        inputs = [bar.model_dump(mode="json") for bar in input_window]
+        input_hash = fingerprint(inputs)
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            if db.execute("SELECT 1 FROM episodes WHERE id=? OR (symbol=? AND interval=? AND state='pending')",
-                          (identity, symbol, interval)).fetchone():
+            if db.execute(blocked, keys).fetchone():
                 return None
-            # One candidate per family. Prefer the highest-ranked current research
-            # candidate, retaining its approval status; catalog seeds fill gaps.
-            candidates = {g.family.value: (g, False) for g in catalog_genomes()}
-            seen = set()
-            for evaluation in sorted(evaluations, key=lambda e: e.score, reverse=True):
-                family = evaluation.genome.family.value
-                if family not in seen:
-                    candidates[family] = (evaluation.genome, bool(promotion_gate and promotion_gate.assess(evaluation).approved))
-                    seen.add(family)
-            frozen = []
-            input_window = candles[-max(engine.required_bars(g) for g, _ in candidates.values()):]
-            for family, (genome, approved) in sorted(candidates.items()):
-                signal = engine.generate_signal(genome, input_window, has_position=has_position)
-                exposure = int(signal.action == SignalAction.BUY or (has_position and signal.action == SignalAction.HOLD))
-                frozen.append({"family": family, "genome": genome.model_dump(mode="json"),
-                    "action": signal.action.value, "reason": signal.reason, "exposure": exposure,
-                    "confidence": signal.confidence,
-                    "research_approved_at_capture": approved})
-            # First bar strictly AFTER recording, on this instrument's existing grid.
-            periods = floor((now-candles[-1].timestamp).total_seconds()/step)+1
+            # Re-read the live clock after calculation and any wait for the writer.
+            admitted_at = self.time(now or utc_now())
+            elapsed = admitted_at - candles[-1].timestamp
+            if admitted_at < observed_at or elapsed > timedelta(seconds=step*3):
+                return None
+            # First grid boundary strictly after the admission clock sample.
+            periods = floor(elapsed.total_seconds()/step)+1
             entry_at = candles[-1].timestamp + timedelta(seconds=periods*step)
             payload = {"method": METHOD, "symbol": symbol, "interval": interval,
-                "source": source, "regime": regime, "created_at": now.isoformat(),
+                "source": source, "regime": regime, "created_at": admitted_at.isoformat(),
                 "decision_candle": candles[-1].timestamp.isoformat(), "entry_at": entry_at.isoformat(),
                 "horizon": self.horizon, "fee_bps": self.fee_bps, "slippage_bps": self.slippage_bps,
                 "selected": selected.model_dump(mode="json"), "has_position": has_position,
                 "candidates": frozen, "implementation": self.implementation,
-                "input_hash": fingerprint([b.model_dump(mode="json") for b in input_window]),
-                "inputs": [b.model_dump(mode="json") for b in input_window], "input_bars": len(input_window)}
+                "input_hash": input_hash, "inputs": inputs, "input_bars": len(inputs)}
             db.execute("INSERT INTO episodes(id,symbol,interval,scope,regime,created_at,payload,digest) VALUES(?,?,?,?,?,?,?,?)",
-                (identity, symbol, interval, self.scope(interval,source), regime, now.isoformat(), canonical(payload), fingerprint(payload)))
+                (identity, symbol, interval, self.scope(interval,source), regime, admitted_at.isoformat(), *serialized_record(payload)))
         return identity
 
     def settle(self, symbol, interval, candles, now=None):
@@ -193,7 +223,7 @@ class DecisionEvidence:
                     "observations": [b.model_dump(mode="json") for b in window]}
             outcome.update({"resolved_at":now.isoformat(),"state":state})
             db.execute("UPDATE episodes SET state=?,resolved_at=?,outcome=?,outcome_digest=? WHERE id=? AND state='pending'",
-                (state, now.isoformat(), canonical(outcome), fingerprint(outcome), row["id"]))
+                (state, now.isoformat(), *serialized_record(outcome), row["id"]))
             return state
 
     def learning(self, symbol, interval, source, regime, as_of=None):

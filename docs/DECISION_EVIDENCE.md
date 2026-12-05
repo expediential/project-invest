@@ -8,6 +8,8 @@ Each fresh paper check can record an alternative-decision episode. The ledger fr
 
 A transaction permits one pending episode per symbol/interval and deduplicates the decision candle. The next expected bar opening strictly after recording is the hypothetical entry. The horizon defaults to six bars. Later checks resolve the episode only when every expected bar has completed. Missing bars, a changed provider or changed evidence implementation exclude the window from learning. Overnight/session gaps can therefore exclude equity windows; no prices are filled forward to manufacture an outcome. The first valid resolution is retained; a later provider revision cannot silently rewrite it.
 
+Signal calculation and input hashing occur before the capture worker obtains the database writer. The admission transaction repeats the identity and pending-window checks and rejects an attempt if another window for the same instrument and interval settled after the attempt began. The live admission clock determines the next eligible open. A backward clock or stale inputs end the attempt. The stored creation time is this admission sample.
+
 ## What is measured
 
 The catalog now includes Aroon and Chaikin Money Flow. Research tunes their lookback windows, and each paper check can freeze the current best candidate for each family. The paper selector considers the overall leaderboard and the retained family finalists. The overview shows the active sample count needed before a family can receive a forward-evidence adjustment. The current default is eight active samples per matching context.
@@ -16,7 +18,7 @@ Each instrument has a 30-round research rotation. One round evaluates eight cata
 
 For ranking, four distinct closed paper positions sharing the strategy ID and instrument permit an ID-specific adjustment. Until then the worker uses completed-trade evidence pooled by family. It adds the prospective family adjustment once and caps the total adjustment at ±0.15 score points. A newer variant cannot inherit the individual track record of a different ID.
 
-Changing the signal implementation changes its fingerprint. Comparisons captured by an older implementation remain in the ledger. Its forward ranking adjustments are isolated from the current implementation, and replay of those earlier records requires the matching code revision.
+The 6 December admission and signal changes update the implementation fingerprint. Settled records from earlier builds remain available for inspection. Replay requires their matching build, and the current ranking starts a separate evidence sample. A pending record from the previous build is excluded when settlement reaches its window and detects the version change. These rules apply to prospective evidence. Paper fills and their receipts are stored separately.
 
 When the primary refresh fails or returns an older latest bar than the cache, the paper worker defers settlement until a successful refresh or verified cache read. An outage alone cannot turn a pending window into a permanent exclusion. A recovered series still has to satisfy the original completion, source and implementation checks.
 
