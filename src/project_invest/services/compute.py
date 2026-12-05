@@ -65,6 +65,19 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda"):
     ranges = highs - lows
     money_flow = torch.where(ranges > 0, ((close - lows) - (highs - close)) / ranges, 0.0) * volume
     entry_windows = {}
+    confirmations = {}
+    if any(g.entry_filter != "none" for g in genomes):
+        confirms_up = torch.zeros_like(close, dtype=torch.bool)
+        confirms_up[1:] = close[1:] > close[:-1]
+        confirmations = {"positive_close":confirms_up, "upper_close":close > (highs+lows)/2}
+        for key in ("above_volume", "expanding_range", "contracting_range"):
+            mask = torch.zeros_like(close, dtype=torch.bool)
+            if len(close) > 20:
+                values = volume if key == "above_volume" else ranges
+                prior = values[:-1].unfold(0,20,1).mean(1)
+                current = values[20:]
+                mask[20:] = (current > 0) & (current < prior) if key == "contracting_range" else current > prior
+            confirmations[key] = mask
 
     def indicator_entries(family, period):
         key = (family, period)
@@ -116,12 +129,14 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda"):
                     prior[window:] = values[:-1].unfold(0, window, 1).amax(1)
                 active = close > prior * (1 + (0 if family == "donchian" else genome.breakout_buffer))
             elif family in {"aroon", "chaikin_money_flow"}:
-                exposures.append(indicator_entries(family, genome.long_window).to(close.dtype))
-                continue
+                active = indicator_entries(family, genome.long_window)
             else:
                 # MA spread is deliberately only a proxy for MACD in this screen.
                 active = short > long * (1 + genome.momentum_threshold / 28)
-            active[: max(genome.long_window, genome.breakout_lookback)] = False
+            if family not in {"aroon", "chaikin_money_flow"}:
+                active[: max(genome.long_window, genome.breakout_lookback)] = False
+            if genome.entry_filter != "none":
+                active = active & confirmations[genome.entry_filter]
             exposures.append(active.to(close.dtype))
         positions = torch.stack(exposures)[:, :-1]
         previous = torch.cat(

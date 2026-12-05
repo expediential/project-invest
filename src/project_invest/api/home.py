@@ -33,7 +33,12 @@ html[data-view="viewer"] .host-only{display:none!important}:root{color-scheme:da
 <section class="card"><div class="card-head"><h2>Learning from alternatives</h2><span class="pill">Forward evidence</span></div><p>We record other strategies before future prices arrive, then compare their hypothetical outcomes. This can teach us from a HOLD, too.</p><div id="evidence-counts">Reading evidence…</div><p id="evidence-note"></p><div id="evidence-learning"></div><details><summary>Latest recorded comparison</summary><div id="evidence-latest"></div></details></section>
 <section class="card"><h2>Learning from completed trades</h2><div id="learning">Reading trade outcomes…</div><p id="learning-note">Open positions do not count as completed training examples.</p></section>
 <section class="card" id="research-results"><h2>Which strategies can trade?</h2><div id="readiness">Reading validation evidence…</div><p id="readiness-note"></p><a href="/api/strategies/catalog" target="_blank" rel="noopener">View algorithm catalog & sources ↗</a></section>
-<section class="card"><details><summary>Algorithm library &amp; learning</summary><p>Established ideas become testable candidates. Completed paper outcomes adjust eligible rankings; validation and risk checks still apply.</p><div id="algorithms">Loading algorithm rules…</div></details></section>
+<section class="card"><details id="catalog-panel"><summary>Strategy library &amp; research results</summary>
+<p id="catalog-status" role="status"></p>
+<label>Method<select id="catalog-family"></select></label>
+<label>Strategy<select id="catalog-strategy"></select></label>
+<label>Research instrument<select id="catalog-symbol"></select></label>
+<div id="algorithms"></div></details></section>
 <section class="card"><h2>Research queue</h2><div id="jobs">Reading jobs…</div><a href="__RESEARCH__">Inspect results & comparisons →</a></section></aside></div>
 <section class="card bottom"><div class="card-head"><h2>Open paper positions</h2><a href="__MARKETS__">Explore markets ↗</a></div><div class="scroll"><table><thead><tr><th>Instrument</th><th>Quantity</th><th>Last stored price</th><th>Unrealized P&L</th></tr></thead><tbody id="positions"></tbody></table></div><p id="positions-note"></p></section>
 <section class="card bottom"><h2>Paper trade receipts</h2><p id="receipts-note">Reading the paper ledger…</p><div class="scroll"><table><thead><tr><th>Filled at</th><th>Instrument</th><th>Side</th><th>Quantity</th><th>Reference price</th><th>Simulated fill</th><th>Fee</th><th>Price source</th><th>Candle opened</th></tr></thead><tbody id="receipts"></tbody></table></div></section>
@@ -243,7 +248,48 @@ async function refreshQuotes(){
     el('quote-note').textContent='Waiting to reconnect to the market feed.';
   }finally{quotesBusy=false;}
 }
-async function loadAlgorithms(){try{const data=await api('/api/strategies/catalog');el('algorithms').replaceChildren(...data.algorithms.map(a=>{const block=document.createElement('div'),title=document.createElement('strong'),note=document.createElement('p'),link=document.createElement('a');title.textContent=a.name;note.textContent=a.rules;link.textContent='Method source ↗';link.href=a.source;link.target='_blank';link.rel='noopener';block.append(title,note,link);return block;}));}catch(e){el('algorithms').textContent='Catalog unavailable: '+e.message;}}
+let catalog=null, catalogBusy=false;
+function catalogOptions(node,items){
+  const selected=node.value;
+  node.replaceChildren(...items.map(([value,label])=>new Option(label,value)));
+  if(items.some(([value])=>value===selected))node.value=selected;
+}
+function renderCatalog(){
+  if(!catalog)return;
+  const family=catalog.algorithms.find(a=>a.family===el('catalog-family').value);
+  const variants=catalog.strategies.filter(s=>s.family===family.family);
+  catalogOptions(el('catalog-strategy'),variants.map(s=>[s.id,s.profile+' / '+s.confirmation]));
+  const variant=variants.find(s=>s.id===el('catalog-strategy').value);
+  const symbol=el('catalog-symbol').value, results=catalog.observations[symbol]||{};
+  const observed=results[variant.id], params=variant.parameters;
+  el('catalog-status').textContent=catalog.strategies.length+' strategies across '+catalog.algorithms.length+' methods. '+
+    (symbol?Object.keys(results).length+' checked for '+symbol+'.':'Research has not recorded a catalog check yet.');
+  const rules=document.createElement('p'), link=document.createElement('a');
+  rules.textContent='Standard method: '+family.rules;
+  link.href=family.source;link.textContent='Method reference';link.target='_blank';link.rel='noopener';
+  const windows=({aroon:[params.long_window],chaikin_money_flow:[params.long_window],bollinger:[params.long_window],
+    breakout:[params.breakout_lookback,params.short_window]})[variant.family]||[params.short_window,params.long_window];
+  el('algorithms').replaceChildren(rules,link,row('Variant windows (bars)',windows.join(' / ')),
+    row('Additional entry rule',variant.confirmation),row('Strategy ID',variant.id));
+  if(observed){
+    el('algorithms').append(row('Last research check',stamp(observed.checked_at)),
+      row('Input data',observed.source+' / '+observed.interval),
+      row('Walk-forward result',observed.validation_return==null?'Insufficient validation history':
+        (observed.validation_return*100).toFixed(2)+'% / '+observed.validation_trades+' trades'));
+  }else el('algorithms').append(row('Walk-forward result','Awaiting a catalog check'));
+}
+async function loadAlgorithms(){
+  if(catalogBusy)return;catalogBusy=true;
+  try{
+    catalog=await api('/api/strategies/catalog');
+    catalogOptions(el('catalog-family'),catalog.algorithms.map(a=>[a.family,a.name]));
+    catalogOptions(el('catalog-symbol'),Object.keys(catalog.observations).sort().map(s=>[s,s]));
+    renderCatalog();
+  }catch(e){el('catalog-status').textContent='Catalog refresh failed: '+e.message;}
+  finally{catalogBusy=false;}
+}
+for(const id of ['catalog-family','catalog-strategy','catalog-symbol'])el(id).onchange=renderCatalog;
+el('catalog-panel').ontoggle=()=>{if(el('catalog-panel').open)loadAlgorithms();};
 let walletRequest=0;
 async function readWallets(){
   const version=++walletRequest;
@@ -272,7 +318,7 @@ async function editWallet(path,item,button){
 }
 el('wallet-form').onsubmit=e=>{e.preventDefault();editWallet('/api/wallets',{network:el('wallet-net').value,address:el('wallet-address').value.trim(),label:el('wallet-label').value.trim()},e.target.querySelector('button'));};
 el('wallet-refresh').onclick=readWallets;readWallets();setInterval(()=>{if(!document.hidden)readWallets();},60000);
-refreshQuotes();loadAlgorithms();setInterval(()=>{if(!document.hidden)refreshQuotes();},5000);
+refreshQuotes();setInterval(()=>{if(!document.hidden)refreshQuotes();},5000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshQuotes();});
-el('refresh').onclick=()=>{refresh();refreshQuotes();};el('trade').onclick=()=>action('trade');el('research').onclick=()=>action('research');refresh();setInterval(()=>{if(!document.hidden&&!actionBusy)refresh();},30000);
+el('refresh').onclick=()=>{refresh();refreshQuotes();if(el('catalog-panel').open)loadAlgorithms();};el('trade').onclick=()=>action('trade');el('research').onclick=()=>action('research');refresh();setInterval(()=>{if(!document.hidden&&!actionBusy)refresh();},30000);
 </script></html>'''

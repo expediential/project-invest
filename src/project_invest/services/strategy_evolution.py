@@ -53,9 +53,10 @@ class StrategyEvolutionEngine:
         has_position: bool = False,
         seed_genomes: list[StrategyGenome] | None = None,
         market_regime: MarketRegime | None = None,
+        catalog_round: int = 0,
     ) -> EvolutionReport:
         # Keep catalog seeds available even as learned registry candidates accumulate.
-        seeds = catalog_genomes()
+        seeds = catalog_genomes(catalog_round)
         catalog_size = len(seeds)
         seed_ids = {genome.strategy_id for genome in seeds}
         for genome in seed_genomes or ():
@@ -79,6 +80,7 @@ class StrategyEvolutionEngine:
     def _evolve_population(self, symbol, candles, population, has_position, executor):
         retained = []
         family_best = {}
+        catalog_trials = []
         family_order = list(dict.fromkeys(genome.family for genome in population))
         self.random.shuffle(family_order)
 
@@ -89,6 +91,8 @@ class StrategyEvolutionEngine:
             else:
                 new_results = (self._evaluate(symbol, candles, genome) for genome in population)
             evaluations = [*retained, *new_results]
+            if generation == 0:
+                catalog_trials = evaluations[:len(catalog_genomes())]
             evaluations.sort(key=lambda item: item.score, reverse=True)
             for candidate in evaluations:
                 family = candidate.genome.family
@@ -127,6 +131,7 @@ class StrategyEvolutionEngine:
             champion=champion,
             leaderboard=evaluations[:5],
             family_finalists=sorted(family_best.values(), key=lambda item: item.score, reverse=True),
+            catalog_trials=catalog_trials,
             latest_signal=latest_signal,
         )
 
@@ -174,7 +179,7 @@ class StrategyEvolutionEngine:
         return StrategyEvaluation(
             genome=full_backtest.genome,
             metrics=full_backtest.metrics,
-            validation_metrics=validation_metrics,
+            validation_metrics=validation_metrics if self.backtester.initial_training_slice(candles, genome) else None,
             robustness_score=round(robustness_score, 6),
             score=round(score, 6),
         )
@@ -256,6 +261,7 @@ class StrategyEvolutionEngine:
         family = self.random.choice([left.family, right.family])
         child = StrategyGenome(
             family=family,
+            entry_filter=self.random.choice([left.entry_filter, right.entry_filter]),
             short_window=self.random.choice([left.short_window, right.short_window]),
             long_window=self.random.choice([left.long_window, right.long_window]),
             momentum_threshold=round((left.momentum_threshold + right.momentum_threshold) / 2, 4),

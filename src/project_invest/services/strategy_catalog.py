@@ -1,6 +1,6 @@
 """Documented algorithm seeds; parameters are hypotheses, never approval labels."""
 
-from project_invest.domain.models import StrategyFamily, StrategyGenome
+from project_invest.domain.models import EntryFilter, StrategyFamily, StrategyGenome
 
 CATALOG = [
     {
@@ -62,13 +62,44 @@ CATALOG = [
 ]
 
 
-def catalog_genomes():
-    return [
-        StrategyGenome(
-            strategy_id=f"catalog-{item['id']}",
-            family=StrategyFamily(item["family"]),
-            short_window=12 if item["family"] == "macd" else 10,
-            long_window={"macd":26, "aroon":25}.get(item["family"], 20),
-        )
-        for item in CATALOG
-    ]
+FILTERS = {
+    EntryFilter.NONE: "Family entry rule only",
+    EntryFilter.ABOVE_VOLUME: "Volume above the previous 20-bar average",
+    EntryFilter.EXPANDING_RANGE: "Range above the previous 20-bar average",
+    EntryFilter.CONTRACTING_RANGE: "Positive range below the previous 20-bar average",
+    EntryFilter.UPPER_CLOSE: "Close above the candle midpoint",
+    EntryFilter.POSITIVE_CLOSE: "Close above the previous close",
+}
+# The first profile preserves existing seed IDs and their original parameters.
+PROFILES = (("standard", None), ("fast", (4, 10)), ("short", (6, 15)),
+            ("medium", (14, 34)), ("slow", (21, 55)))
+CATALOG_ROUNDS = len(PROFILES) * len(FILTERS)
+
+
+def catalog_genomes(round_index: int = 0) -> list[StrategyGenome]:
+    """One fixed, family-balanced page of the strategy catalog."""
+    profile_index, filter_index = divmod(round_index % CATALOG_ROUNDS, len(FILTERS))
+    profile, windows = PROFILES[profile_index]
+    entry_filter = list(FILTERS)[filter_index]
+    seeds = []
+    for item in CATALOG:
+        family = StrategyFamily(item["family"])
+        short, long = windows or (12 if family == StrategyFamily.MACD else 10,
+                                  {"macd":26, "aroon":25}.get(family.value,20))
+        strategy_id = f"catalog-{item['id']}"
+        if windows or entry_filter != EntryFilter.NONE:
+            strategy_id += f"-{profile}-{entry_filter.value}"
+        seeds.append(StrategyGenome(strategy_id=strategy_id, family=family, short_window=short,
+            long_window=long, breakout_lookback=long if windows and family == StrategyFamily.BREAKOUT else 20,
+            entry_filter=entry_filter))
+    return seeds
+
+
+def catalog_entries():
+    entries = []
+    for index in range(CATALOG_ROUNDS):
+        for genome in catalog_genomes(index):
+            entries.append({"id":genome.strategy_id, "family":genome.family.value,
+                "profile":PROFILES[index // len(FILTERS)][0], "entry_filter":genome.entry_filter.value,
+                "confirmation":FILTERS[genome.entry_filter], "parameters":genome.model_dump(mode="json")})
+    return entries

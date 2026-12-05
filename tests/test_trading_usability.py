@@ -77,6 +77,20 @@ def test_closed_outcome_learning_is_bounded_and_excludes_future(tmp_path, family
     assert TradeMemoryService(store).outcome_bias("OTHER.NS", now) == {}
     assert TradeMemoryService(store).outcome_bias("TCS.NS", now, min_records=6) == {}
 
+    for i in range(4):
+        store.save_trade_memory(TradeMemoryRecord(symbol="TCS.NS",strategy_id="other-variant",strategy_family=family,
+            entry_trade_id=f"other-entry{i}",exit_trade_id=f"other-exit{i}",status=TradeMemoryStatus.CLOSED,
+            opened_at=now-timedelta(days=2),closed_at=now-timedelta(days=1),quantity=1,entry_price=100,
+            realized_pnl=-10,return_pct=-10))
+    families, exact = TradeMemoryService(store).outcome_bias_groups("TCS.NS",now)
+    assert families[family.value] == 0 and exact["strategy"] > 0 > exact["other-variant"]
+    metrics = BacktestMetrics(total_return=.01,sharpe_ratio=1,max_drawdown=.02,win_rate=.5,
+        profit_factor=1.2,trades=10,final_equity=101)
+    candidates = [StrategyEvaluation(genome=StrategyGenome(strategy_id=key,family=family),metrics=metrics,score=.1)
+                  for key in ("other-variant","strategy")]
+    winner,_ = MetaStrategySelector().select(candidates,[],None,strategy_bias=exact)
+    assert winner.genome.strategy_id == "strategy"
+
 
 def test_replayed_fill_does_not_duplicate_learning(tmp_path):
     store = LocalDataLake(tmp_path)

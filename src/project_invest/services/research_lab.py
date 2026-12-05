@@ -5,6 +5,7 @@ import asyncio
 
 from project_invest.domain.models import (
     Candle,
+    CatalogObservation,
     ExecutionOrder,
     OrderStatus,
     ResearchCycleReport,
@@ -103,6 +104,9 @@ class ResearchLab:
         active_symbols = symbols or self.default_symbols
         started_at = utc_now()
         results: list[SymbolResearchResult] = []
+        previous = self.report_repository.load_latest_report(stream="research")
+        catalog_rounds = dict(previous.catalog_rounds) if previous else {}
+        observations = dict(previous.catalog_observations) if previous else {}
         latest_prices: dict[str, float] = {}
         provider_name = getattr(self.ingestion.primary_provider, "name", "unknown")
 
@@ -129,10 +133,11 @@ class ResearchLab:
             strategy_registry = self.strategy_registry_repository.load_strategy_registry(symbol)
 
             market_regime = self.market_regime_detector.detect(candles)
+            catalog_round = catalog_rounds.get(symbol, 0)
             seed_genomes = self.strategy_registry_service.seed_genomes(
                 strategy_registry,
                 limit=max(2, self.evolution_engine.population_size // 3),
-                exclude_ids={genome.strategy_id for genome in catalog_genomes()},
+                exclude_ids={genome.strategy_id for genome in catalog_genomes(catalog_round)},
             )
             evolution = await asyncio.to_thread(self.evolution_engine.evolve,
                 symbol,
@@ -140,7 +145,19 @@ class ResearchLab:
                 has_position=False,
                 seed_genomes=seed_genomes,
                 market_regime=market_regime,
+                catalog_round=catalog_round,
             )
+            catalog_rounds[symbol] = catalog_round + 1
+            observed = observations.setdefault(symbol, {}).copy()
+            checked_at = utc_now()
+            for trial in evolution.catalog_trials:
+                metrics = trial.validation_metrics
+                observed[trial.genome.strategy_id] = CatalogObservation(
+                    checked_at=checked_at, last_input_candle=candles[-1].timestamp,
+                    source=candles[-1].data_source, interval=self.interval,
+                    validation_return=metrics.total_return if metrics else None,
+                    validation_trades=metrics.trades if metrics else None)
+            observations[symbol] = observed
 
             executed_genome = active_genome
             if existing_position is not None:
@@ -243,6 +260,8 @@ class ResearchLab:
             symbols=active_symbols,
             results=results,
             portfolio=portfolio,
+            catalog_rounds=catalog_rounds,
+            catalog_observations=observations,
         )
         self.report_repository.save_latest_report(report, stream="research")
         return report

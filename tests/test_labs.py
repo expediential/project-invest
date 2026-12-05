@@ -51,3 +51,33 @@ def test_trading_lab_cycle_runs_with_sentiment_memory_enabled(tmp_path: Path) ->
     assert report.symbols == ["RELIANCE.NS"]
     assert len(report.results) == 1
     assert report.results[0].symbol == "RELIANCE.NS"
+
+
+def test_research_resumes_each_instrument_and_skips_failed_round(tmp_path, monkeypatch):
+    import pytest
+    config = _settings(tmp_path)
+    symbol = "RELIANCE.NS"
+    first = build_container(config)
+    try:
+        report = asyncio.run(first.research_lab.run_cycle([symbol]))
+        initial = set(report.catalog_observations[symbol])
+        assert len(initial) == 8
+    finally:
+        first.close()
+    restored = build_container(config)
+    try:
+        asyncio.run(restored.research_lab.run_cycle(["OTHER.NS"]))
+        with monkeypatch.context() as m:
+            def fail(*args,**kwargs):
+                raise RuntimeError("interrupted")
+            m.setattr(restored.evolution_engine,"evolve",fail)
+            with pytest.raises(RuntimeError,match="interrupted"):
+                asyncio.run(restored.research_lab.run_cycle([symbol]))
+        report = asyncio.run(restored.research_lab.run_cycle([symbol]))
+        assert report.catalog_rounds == {symbol:2,"OTHER.NS":1}
+        assert len(report.catalog_observations[symbol]) == 16
+        batch = {e.genome.strategy_id for e in report.results[0].evolution.catalog_trials}
+        assert len(batch)==8 and not batch.intersection(initial)
+        assert all(v.validation_trades is None for v in report.catalog_observations[symbol].values())
+    finally:
+        restored.close()

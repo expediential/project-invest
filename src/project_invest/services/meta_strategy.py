@@ -20,6 +20,7 @@ class MetaStrategySelector:
         registry: list[StrategyRegistryEntry],
         regime: MarketRegime | None,
         outcome_bias: dict[str, float] | None = None,
+        strategy_bias: dict[str, float] | None = None,
     ) -> tuple[StrategyEvaluation | None, str | None]:
         if not evaluations:
             return None, None
@@ -36,7 +37,8 @@ class MetaStrategySelector:
             weight *= family_bias.get(family, 1.0)
             # Multiplying a negative score by a penalty used to improve its rank.
             adjusted = evaluation.score + abs(evaluation.score) * (weight - 1.0)
-            adjusted += max(-.15, min(.15, (outcome_bias or {}).get(family, 0)))
+            feedback = (strategy_bias or {}).get(evaluation.genome.strategy_id, (outcome_bias or {}).get(family, 0))
+            adjusted += max(-.15, min(.15, feedback))
             if adjusted > best_score:
                 best_score = adjusted
                 best = evaluation
@@ -47,7 +49,7 @@ class MetaStrategySelector:
         reason = "Meta selection used regime and registry weighting."
         if regime is None:
             reason = "Meta selection used registry weighting."
-        if outcome_bias:
+        if outcome_bias or strategy_bias:
             reason += " Bounded after-cost outcome evidence was applied."
         return best, reason
 

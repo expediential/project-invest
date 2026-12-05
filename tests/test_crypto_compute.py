@@ -250,7 +250,9 @@ def test_remote_login_protects_reads_and_operations(tmp_path, monkeypatch):
         assert "Remote session connected" in client.get("/").text
         assert 'id="token"' not in client.get("/").text
         assert client.get("/api/strategies/readiness").json()["symbols"] == []
-        assert len(client.get("/api/strategies/catalog").json()["algorithms"]) == 8
+        catalog = client.get("/api/strategies/catalog").json()
+        assert len(catalog["algorithms"]) == 8 and len(catalog["strategies"]) == 240
+        assert catalog["observations"] == {} and catalog["rounds"] == {}
         client.delete("/api/session")
         assert client.get("/api/portfolio/summary").status_code == 401
 
@@ -277,7 +279,8 @@ def test_new_tensor_screens_match_signal_engine_entry_scores():
     # Alternate where the close falls inside the observed range across regimes.
     rows = [b.model_copy(update={"low":b.close-(30 if i%40<20 else 1),
                                  "high":b.close+(1 if i%40<20 else 30)}) for i,b in enumerate(rows)]
-    genomes = [g for g in catalog_genomes() if g.family.value in {"aroon","chaikin_money_flow"}]
+    genomes = [g for page in range(6) for g in catalog_genomes(page)
+               if g.family.value in {"aroon","chaikin_money_flow"}]
     expected = []
     for genome in genomes:
         pnl, previous = [], 0
@@ -285,7 +288,8 @@ def test_new_tensor_screens_match_signal_engine_entry_scores():
             active = int(engine.generate_signal(genome,rows[:i+1]).action == SignalAction.BUY)
             pnl.append(active * (rows[i+1].close/rows[i].close-1) - abs(active-previous)*.0011)
             previous = active
-        assert any(pnl)
+        if genome.entry_filter == "none":
+            assert any(pnl)
         expected.append(fmean(pnl)/(pstdev(pnl)+1e-12))
     assert screen_candidates(rows,genomes,3,8,device="cpu") == pytest.approx(expected)
 

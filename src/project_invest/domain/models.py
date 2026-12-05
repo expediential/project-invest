@@ -157,11 +157,21 @@ class FeatureRow(BaseModel):
     news_intensity: float | None = None
 
 
+class EntryFilter(str, Enum):
+    NONE = "none"
+    ABOVE_VOLUME = "above_volume"
+    EXPANDING_RANGE = "expanding_range"
+    CONTRACTING_RANGE = "contracting_range"
+    UPPER_CLOSE = "upper_close"
+    POSITIVE_CLOSE = "positive_close"
+
+
 class StrategyGenome(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     strategy_id: str = Field(default_factory=lambda: f"strat-{uuid4().hex[:10]}")
     family: StrategyFamily = StrategyFamily.TREND_FOLLOWING
+    entry_filter: EntryFilter = EntryFilter.NONE
     short_window: int = 8
     long_window: int = 21
     momentum_threshold: float = 0.01
@@ -243,6 +253,7 @@ class EvolutionReport(BaseModel):
     champion: StrategyEvaluation
     leaderboard: list[StrategyEvaluation] = Field(default_factory=list)
     family_finalists: list[StrategyEvaluation] = Field(default_factory=list)
+    catalog_trials: list[StrategyEvaluation] = Field(default_factory=list)
     latest_signal: TradeSignal
     market_regime: MarketRegime | None = None
     meta_selected: StrategyEvaluation | None = None
@@ -250,7 +261,7 @@ class EvolutionReport(BaseModel):
 
     def selection_candidates(self) -> list[StrategyEvaluation]:
         by_id = {}
-        for evaluation in (self.champion, *self.leaderboard, *self.family_finalists):
+        for evaluation in (self.champion, *self.leaderboard, *self.family_finalists, *self.catalog_trials):
             by_id.setdefault(evaluation.genome.strategy_id, evaluation)
         return list(by_id.values())
 
@@ -484,6 +495,15 @@ class SymbolResearchResult(BaseModel):
     latest_order: ExecutionOrder
 
 
+class CatalogObservation(BaseModel):
+    checked_at: datetime
+    last_input_candle: datetime
+    source: str
+    interval: str
+    validation_return: float | None
+    validation_trades: int | None
+
+
 class ResearchCycleReport(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -496,4 +516,6 @@ class ResearchCycleReport(BaseModel):
     portfolio: PortfolioSnapshot
     filled_candles: dict[str, datetime] = Field(default_factory=dict)
     symbol_data_errors: dict[str, str] = Field(default_factory=dict)
+    catalog_rounds: dict[str, int] = Field(default_factory=dict)
+    catalog_observations: dict[str, dict[str, CatalogObservation]] = Field(default_factory=dict)
     decision_evidence_error: str | None = None

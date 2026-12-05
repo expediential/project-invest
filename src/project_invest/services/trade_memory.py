@@ -68,19 +68,30 @@ class TradeMemoryService:
             known.add(order.trade_id)
 
     def outcome_bias(self, symbol: str, as_of, min_records: int = 4, lookback: int = 500) -> dict[str, float]:
-        """Shrink after-cost closed-trade evidence; never turns a failed gate into approval."""
+        family_bias, _ = self.outcome_bias_groups(symbol, as_of, min_records, lookback)
+        return family_bias
+
+    def outcome_bias_groups(self, symbol: str, as_of, min_records: int = 4, lookback: int = 500):
         families = defaultdict(list)
+        strategies = defaultdict(list)
         seen = set()
+        seen_exits = set()
         for record in self.repository.load_trade_memory(limit=lookback):
             if (record.symbol != symbol or record.status != TradeMemoryStatus.CLOSED or not record.closed_at
                     or record.strategy_family is None
-                    or record.closed_at > as_of or not record.exit_trade_id or record.entry_trade_id in seen
+                    or record.closed_at.utcoffset() is None or record.closed_at > as_of or not record.exit_trade_id
+                    or record.exit_trade_id in seen_exits or record.entry_trade_id in seen
                     or record.return_pct is None or not isfinite(record.return_pct)):
                 continue
             seen.add(record.entry_trade_id)
+            seen_exits.add(record.exit_trade_id)
             families[record.strategy_family.value].append(record.return_pct)
-        return {family: max(-.15, min(.15, (sum(values) / len(values)) / 100 * len(values)/(len(values)+10)))
-                for family, values in families.items() if len(values) >= min_records}
+            strategies[record.strategy_id].append(record.return_pct)
+
+        def shrink(groups):
+            return {key: max(-.15, min(.15, sum(values) / (100 * (len(values)+10))))
+                    for key, values in groups.items() if len(values) >= min_records}
+        return shrink(families), shrink(strategies)
 
     def evaluate_sentiment_edge(
         self,

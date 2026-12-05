@@ -4,6 +4,8 @@ All notable changes are documented here. This project follows a Keep a Changelog
 
 ## [Unreleased]
 
+- Expanded the strategy library to 240 executable configurations with persistent per-instrument research rotation, per-strategy validation results, entry confirmations and closed-trade ranking by strategy ID. The PC and phone dashboards include a strategy browser.
+
 - Added Aroon trend strength and Chaikin Money Flow to research, CPU and CUDA screening, forward comparisons and paper selection. Validated family finalists can participate in selection even when they fall outside the overall top five.
 
 - Paper trading checks the provider and completion time of cached bars. A failed confirmation refresh defers a buy. A failed primary refresh leaves pending decision evidence open for recovery.

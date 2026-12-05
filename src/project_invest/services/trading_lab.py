@@ -166,9 +166,6 @@ class TradingLab:
                             candles[-1].data_source, market_regime.value, as_of=started_at)["bias"]
                 except Exception as exc:
                     evidence_error = f"Decision evidence unavailable: {type(exc).__name__}: {str(exc)[:160]}"
-            closed_bias = self.trade_memory_service.outcome_bias(symbol, started_at) if self.trade_memory_service else {}
-            combined_bias = {family: max(-.15,min(.15,closed_bias.get(family,0)+shadow_bias.get(family,0)))
-                for family in closed_bias.keys() | shadow_bias.keys()}
             strategy_registry = self.strategy_registry_repository.load_strategy_registry(symbol)
             base_evolution = report_results.get(symbol).evolution if report_results.get(symbol) else None
 
@@ -186,11 +183,19 @@ class TradingLab:
             else:
                 if base_evolution is not None:
                     evaluations = evolution.selection_candidates()
+                    closed, exact = self.trade_memory_service.outcome_bias_groups(symbol, started_at) if self.trade_memory_service else ({}, {})
+                    strategy_bias = {}
+                    for evaluation in evaluations:
+                        genome = evaluation.genome
+                        family = genome.family.value
+                        adjustment = exact.get(genome.strategy_id, closed.get(family, 0)) + shadow_bias.get(family, 0)
+                        if adjustment:
+                            strategy_bias[genome.strategy_id] = adjustment
                     meta_selected, meta_reason = self.meta_strategy_selector.select(
                         [item for item in evaluations if self.promotion_gate.assess(item).approved] or evaluations,
                         strategy_registry,
                         market_regime,
-                        outcome_bias=combined_bias or None,
+                        strategy_bias=strategy_bias,
                     )
                     selected = meta_selected or evolution.champion
                     executed_genome = selected.genome

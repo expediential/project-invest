@@ -345,9 +345,13 @@ def trading_insights(request: Request):
 
 
 @app.get('/api/strategies/catalog')
-def algorithm_catalog():
-    from project_invest.services.strategy_catalog import CATALOG
-    return {"algorithms": CATALOG, "note": "Documented seed hypotheses, not pre-approved strategies. Evolution and closed-trade feedback rank candidates; validation and risk gates remain independent."}
+def algorithm_catalog(request: Request):
+    from project_invest.services.strategy_catalog import CATALOG, catalog_entries
+    report = get_container(request).storage.load_latest_report(stream="research")
+    return {"algorithms": CATALOG, "strategies":catalog_entries(),
+            "rounds":report.catalog_rounds if report else {},
+            "observations":report.catalog_observations if report else {},
+            "note":"Each research cycle tests eight named strategies per instrument. Walk-forward results include modeled costs."}
 
 
 @app.get('/api/research/decision-evidence')
