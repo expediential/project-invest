@@ -4,6 +4,9 @@ All notable changes are documented here. This project follows a Keep a Changelog
 
 ## [Unreleased]
 
+- Fixed delayed evidence capture at candle boundaries and after a competing window settles. Candidate signal calculation releases the database writer for other workers. Evidence reads now check the decision identity and terminal outcome presence.
+- Backtests reuse normalized parameters across each candidate's candle sequence. On the Windows host, five serial runs over 1,200 synthetic bars and eight families had a median of 305 ms before the change and 235 ms after it. The complete trades and metrics had the same digest. Reproduce the workload with `python scripts/benchmark_research.py` in the installed environment.
+
 - The Windows crypto launcher now starts a live terminal panel, automatic CPU/CUDA selection, and a supervised read-only Cloudflare viewer in one command. Parallel research sends the shared candle history to each worker once per search.
 
 - Expanded the strategy library to 240 executable configurations with persistent per-instrument research rotation, per-strategy validation results, entry confirmations and closed-trade ranking by strategy ID. The PC and phone dashboards include a strategy browser.

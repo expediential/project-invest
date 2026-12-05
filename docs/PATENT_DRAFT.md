@@ -1,12 +1,12 @@
 # Private invention disclosure for patent review
 
-**Working title** · Capturing and settling alternative decisions against later observations in an asynchronous research system
+**Working title** · Admission and replay of prospective decision windows under concurrent observation
 
-**Revised 5 December 2026.** Project owner identified as Expediential. Filing status is unfiled. Human inventor names, individual contributions and conception dates await confirmation.
+**Revised 6 December 2026.** Project owner identified as Expediential. Filing status is unfiled. Human inventor names, individual contributions and conception dates await confirmation.
 
 ## Abstract
 
-A running research system records the decision it selected and the alternatives available at the same instant. A transaction admits one pending observation window for each instrument and interval. It fixes the input data, decision rules, source, cost assumptions and earliest eligible future observation. A later worker resolves that window from completed observations or records an exclusion. A replay operation checks the stored inputs and implementation before reconstructing the candidate decisions. A ranking operation uses settled records from a matching context while an independent execution path maintains the paper account.
+A worker captures a selected action and evaluates alternative actions against fixed observations while a second worker can continue writing to an evidence ledger. At admission, the first worker rechecks the ledger for conflicting windows and samples the clock after obtaining write access. It anchors a future window to the first observation boundary strictly after that clock sample. A settlement worker records an outcome or an exclusion against the admitted identity. Stored observations, candidate parameters and an implementation fingerprint support replay after restart. A separate consumer admits resolved observations to a bounded ranking adjustment according to their source, context and resolution time.
 
 ## Engineering problem
 
@@ -25,6 +25,24 @@ Suppose a worker decides to hold BTC and restarts before the next market bar clo
 For example, with a decision captured at 10:02 UTC on a 15-minute grid starting on the hour, the first eligible hypothetical entry is 10:15. With a six-bar horizon, the final required bar closes at 11:45. If one required bar is missing when the window is evaluated, the system records the exclusion and supplies no ranking sample from that window. These times illustrate the rule. They are not a reported trade.
 
 ## Scope for a claim discussion
+
+### Illustrative claims for counsel review
+
+1. A computer-implemented method for recording prospective decision evidence in a system having a capture worker, a settlement worker and a shared ledger, comprising (a) deriving a decision identity from a method identifier, instrument, observation interval and timestamp of a completed observation, (b) computing alternative actions from a bounded input series outside a ledger write transaction, (c) obtaining write access and checking for the decision identity, a pending window for the instrument and interval, or a window for the instrument and interval whose resolution followed the start of the capture attempt, (d) upon passing those checks, sampling an admission time, checking input freshness and storing the alternative actions, their replay inputs and an entry time at the first grid boundary strictly after admission, and (e) conditionally changing the pending record to a terminal state according to whether the expected completed observations cover the admitted window under the recorded source and implementation.
+2. The method of claim 1, wherein the ledger enforces uniqueness of the decision identity and enforces uniqueness of the instrument and interval among pending records, and wherein the absence of a pending record after another worker settles its window is insufficient to admit a capture attempt that started before that settlement.
+3. The method of claim 1, further comprising verifying a stored decision digest and input digest, verifying that the decision identity agrees with the recorded instrument, interval, method and observation time, and regenerating each recorded alternative using the recorded position context and a matching implementation to compare its action, reason and confidence with the stored values.
+
+### Timing and support for the claims
+
+| Element | Behavior in the implementation | Discriminating check |
+| --- | --- | --- |
+| Admission clock, claim 1 | The worker samples UTC when the attempt begins and again inside the write transaction. The second sample sets the persisted creation time. A reversed clock or a candle older than three intervals at that sample ends the attempt. | On a five-minute grid, evaluation beginning at 12:00 and reaching admission at 12:05 selects the 12:10 open. A stale input or backward clock creates no row. |
+| Settled-window conflict, claims 1 and 2 | The write transaction repeats the preliminary read and compares prior resolution times to the attempt start. | Pause worker A during signal calculation. Worker B admits and settles a newer window for the same instrument. When A resumes, the ledger retains one settled record and zero pending records. |
+| Replay and identity, claim 3 | The reader recomputes the decision identity from digest-checked payload fields before using the record. A terminal row must carry its outcome. | Change only the primary key of a settled fixture, or remove its outcome. Reading the record reports an integrity error. |
+
+The admission timestamp identifies the clock read inside the transaction. It does not measure when a disk flush finishes or synchronize independent machine clocks. The concurrency fixture provides an ordering test on a shared SQLite database. It provides no measurement of cluster-wide throughput. [Capture, settlement and replay implementation](../src/project_invest/services/decision_evidence.py) · [Timing and concurrency fixtures](../tests/test_decision_evidence.py)
+
+SQLite already documents single-writer transactions and conditional uniqueness. The prior-art question for review is whether an earlier system teaches their combination with the two clock readings, the settled-window conflict check, prospective grid alignment and reproducible alternative actions. The claims above are working language for that comparison. The existing related-work review remains preliminary. [SQLite transactions](https://www.sqlite.org/lang_transaction.html) · [SQLite partial indexes](https://www.sqlite.org/partialindex.html) · [Invention review](INVENTION_REVIEW.md)
 
 ### Reproducible embodiment
 
@@ -57,4 +75,4 @@ The candidate technical subject is the coordination between transactional window
 
 The regression suite covers simultaneous capture, duplicate input, future bars, incomplete windows, version changes, modified payloads and replay of a HOLD without placing an order. Those tests can be reproduced with `python -m pytest -q tests/test_decision_evidence.py`. The implementation and assertions are available in [decision evidence](../src/project_invest/services/decision_evidence.py) and its [regression tests](../tests/test_decision_evidence.py).
 
-Before drafting filing claims, record each human contributor's specific contribution, date and supporting artifact. Map the proposed elements against prior art and earlier public revisions of this repository. Benchmark duplicate suppression, exclusion correctness and replay agreement under process interruptions and provider revisions. The earlier repository history, preliminary related work and outstanding questions are in the [invention review](INVENTION_REVIEW.md). The [implementation contract](DECISION_EVIDENCE.md) records the current numerical limits.
+Before selecting claims for filing, record each human contributor's specific contribution, date and supporting artifact. For each element of claim 1, identify the earliest supporting repository revision, its visibility on that date and the closest earlier disclosure. The project history records a period of public distribution before the repository became private. For the timing element in particular, distinguish the earlier single-pending-window constraint from the later admission-clock and settled-window checks. Counsel can then assess the supported scope and the disclosure chronology together. [Invention review and public history](INVENTION_REVIEW.md) · [Implementation contract](DECISION_EVIDENCE.md) · [WIPO Patent Drafting Manual](https://www.wipo.int/publications/en/details.jsp?id=4706)
