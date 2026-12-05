@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from project_invest.domain.models import Candle, StrategyFamily, StrategyGenome
 from project_invest.services.backtesting import BacktestingEngine
 from project_invest.services.strategy_signals import StrategySignalEngine
+from project_invest.services.strategy_catalog import catalog_genomes
 
 
 def make_trending_candles(count: int) -> list[Candle]:
@@ -51,6 +52,24 @@ def test_backtester_finds_positive_result_on_clean_trend() -> None:
     assert result.metrics.trades >= 1
     assert result.metrics.final_equity >= 100000.0
     assert result.metrics.total_return >= 0
+
+
+def test_prepared_backtest_matches_per_bar_signal_evaluation():
+    ordinary = StrategySignalEngine()
+
+    class PerBarEngine(StrategySignalEngine):
+        calls = 0
+
+        def generate_signal(self, genome, candles, has_position=False):
+            self.calls += 1
+            return ordinary.generate_signal(genome, candles, has_position)
+
+    rows = make_trending_candles(160)
+    reference = BacktestingEngine(PerBarEngine(), 8, 3, .05)
+    optimized = BacktestingEngine(ordinary, 8, 3, .05)
+    for genome in catalog_genomes(1):  # Includes volume confirmation and each family.
+        assert optimized.run("TREND", rows, genome, 10000) == reference.run("TREND", rows, genome, 10000)
+    assert reference.signal_engine.calls > len(rows)
 
 
 def test_walk_forward_validation_preserves_positive_trend_edge() -> None:

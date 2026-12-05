@@ -44,6 +44,11 @@ class BacktestingEngine:
         if len(candles) < required_bars:
             return BacktestResult(genome=genome, metrics=self._empty_metrics(initial_capital))
 
+        # Custom signal engines retain their public evaluation hook.
+        signal_for_bar = self.signal_engine.generate_signal
+        if getattr(signal_for_bar, "__func__", None) is StrategySignalEngine.generate_signal:
+            signal_for_bar = self.signal_engine.signal_for_window
+
         cash = initial_capital
         equity_curve = [initial_capital]
         trades: list[BacktestTrade] = []
@@ -58,7 +63,7 @@ class BacktestingEngine:
             if position is not None:
                 exit_price = self._determine_exit_price(candle, position, genome)
                 if exit_price is None:
-                    exit_signal = self.signal_engine.generate_signal(genome, window, has_position=True)
+                    exit_signal = signal_for_bar(genome, window, has_position=True)
                     if exit_signal.action == SignalAction.SELL:
                         exit_price = candle.close
 
@@ -86,7 +91,7 @@ class BacktestingEngine:
                     position = None
 
             if position is None and index >= entry_start_index:
-                signal = self.signal_engine.generate_signal(genome, window, has_position=False)
+                signal = signal_for_bar(genome, window, has_position=False)
                 if signal.action == SignalAction.BUY:
                     fill_price = candle.close * (1 + self.slippage_multiplier)
                     quantity = self._position_size(cash, fill_price, genome, signal.confidence)

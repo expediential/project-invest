@@ -25,6 +25,10 @@ class StrategySignalEngine:
                 reason="Insufficient history for the selected strategy family.",
                 strategy_id=genome.strategy_id,
             )
+        return self.signal_for_window(genome, candles, has_position)
+
+    def signal_for_window(self, genome: StrategyGenome, candles: list[Candle], has_position: bool) -> TradeSignal:
+        """Evaluate a normalized genome on a window with sufficient family history."""
         signal = self.library.generate_signal(genome, candles, has_position)
         if signal.action != SignalAction.BUY or genome.entry_filter == EntryFilter.NONE:
             return signal
