@@ -1,7 +1,7 @@
 """A separate, password-protected view of the PC's existing crypto paper host."""
 import asyncio
+import re
 import secrets
-import shutil
 import socket
 from tempfile import TemporaryDirectory
 from pathlib import Path
@@ -72,9 +72,29 @@ def create_viewer(client: httpx.AsyncClient, password: str) -> FastAPI:
     return app
 
 
+def _report_tunnel(output, password):
+    url = None
+    registered = announced = warned = False
+    for line in output:
+        match = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com\b", line, re.IGNORECASE)
+        if match:
+            url = match.group()
+        if "Registered tunnel connection" in line:
+            registered = True
+            warned = False
+        elif "connection terminated" in line.lower() or "failed to serve tunnel connection" in line.lower():
+            if announced:
+                print("Phone viewer | Reconnecting to Cloudflare...", flush=True)
+            registered = announced = False
+        if registered and url and not announced:
+            print(f"Phone viewer | Connected | {url}\nUsername: viewer\nSession password: {password}", flush=True)
+            announced = True
+        elif " ERR " in line and not registered and not warned:
+            print("Phone viewer | Cloudflare reported a connection error. Check the host's DNS and outbound access on port 7844.", flush=True)
+            warned = True
+
+
 async def run_viewer(host_port: int, lan=False, address=None):
-    if not lan and not shutil.which("cloudflared"):
-        raise SystemExit("Install cloudflared first: winget install --id Cloudflare.cloudflared --exact. Then reopen your terminal.")
     from project_invest.runtime import _spawn_cloudflared_tunnel, _stop_process
 
     async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{host_port}", timeout=10, trust_env=False) as client:
@@ -102,19 +122,24 @@ async def run_viewer(host_port: int, lan=False, address=None):
             server = uvicorn.Server(uvicorn.Config(app, access_log=False, proxy_headers=False))
             serving = asyncio.create_task(server.serve(sockets=[listener]))
             tunnel = None
+            reporting = None
             try:
                 while not server.started and not serving.done():
                     await asyncio.sleep(0.05)
                 if server.started:
-                    tunnel = _spawn_cloudflared_tunnel(listener.getsockname()[1])
-                    print("Wait for 'Registered tunnel connection', then open the HTTPS trycloudflare.com link on your phone or laptop.", flush=True)
-                    print("If port 7844 is unavailable, use phone-crypto.cmd on the same Wi-Fi.", flush=True)
-                    print(f"Username: viewer\nSession password: {password}\nCtrl+C closes sharing. Your PC trader keeps running.", flush=True)
-                    while not serving.done() and tunnel.poll() is None:
-                        await asyncio.sleep(0.5)
-                    if tunnel.poll() is not None and not serving.done():
-                        raise SystemExit(f"Cloudflare connector exited ({tunnel.returncode}). Run share-crypto.cmd to reconnect.")
+                    try:
+                        tunnel = _spawn_cloudflared_tunnel(listener.getsockname()[1], capture=True)
+                    except (OSError, RuntimeError) as exc:
+                        raise SystemExit(f"Phone viewer | Offline | {exc}") from exc
+                    print("Phone viewer | Waiting for Cloudflare registration...", flush=True)
+                    reporting = asyncio.create_task(asyncio.to_thread(_report_tunnel, tunnel.stdout, password))
+                    await asyncio.wait((serving, reporting), return_when=asyncio.FIRST_COMPLETED)
+                    if not serving.done():
+                        raise SystemExit("Phone viewer | Disconnected from Cloudflare.")
             finally:
                 server.should_exit = True
                 _stop_process(tunnel)
+                if reporting is not None:
+                    await reporting
+                    tunnel.stdout.close()
                 await serving

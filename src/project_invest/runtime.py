@@ -4,13 +4,14 @@ import argparse
 import asyncio
 import os
 import secrets
+import shutil
 import signal
 import socket
 import subprocess
 import sys
 import time
 from collections.abc import Sequence
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from pathlib import Path
 
 import uvicorn
@@ -64,8 +65,12 @@ def main(argv: Sequence[str] | None = None) -> None:
         "--profile", choices=["default", "crypto"], default="default"
     )
     launch_parser.add_argument(
-        "--compute", choices=["cpu", "full-cpu", "cuda"], default="cpu"
+        "--compute", choices=["auto", "cpu", "full-cpu", "cuda"],
+        help="Auto detects working CUDA and uses the allocated CPUs for research.",
     )
+    launch_parser.add_argument("--terminal", action="store_true", help="Show worker activity and start the crypto phone viewer.")
+    launch_parser.add_argument("--viewer", action=argparse.BooleanOptionalAction, default=None,
+                               help="Enable or disable the read-only crypto Cloudflare viewer.")
     launch_parser.add_argument(
         "--tunnel-name", help="Existing named Cloudflare tunnel, protected with Access"
     )
@@ -116,8 +121,10 @@ def main(argv: Sequence[str] | None = None) -> None:
             port=args.port,
             public=args.public,
             profile=args.profile,
-            compute=args.compute,
+            compute=args.compute or ("auto" if args.terminal else "cpu"),
             tunnel_name=args.tunnel_name,
+            terminal=args.terminal,
+            viewer=args.viewer,
         )
         return
 
@@ -161,9 +168,15 @@ def launch_stack(
     profile: str = "default",
     compute: str = "cpu",
     tunnel_name: str | None = None,
+    terminal: bool = False,
+    viewer: bool | None = None,
 ) -> None:
     if public and tunnel_name:
         raise ValueError("Choose a named tunnel or a quick tunnel, not both")
+    if viewer is None:
+        viewer = terminal and profile == "crypto" and not (public or tunnel_name)
+    if viewer and (profile != "crypto" or host not in {"127.0.0.1", "localhost"} or public or tunnel_name):
+        raise ValueError("The read-only viewer requires a local IPv4 crypto host and its own tunnel.")
     python_executable = sys.executable
     project_root = Path.cwd()
     launch_env = _build_launch_env(project_root)
@@ -174,6 +187,8 @@ def launch_stack(
         "PROJECT_INVEST_TRADING_LOOP_ENABLED": "false",
         "PROJECT_INVEST_LIVE_LOOP_ENABLED": "false",
     }
+    if terminal:
+        runtime_env["PROJECT_INVEST_HOST_CONSOLE"] = "activity"
     if public or tunnel_name:
         if not _is_loopback_host(host):
             raise RuntimeError("Tunnel mode requires a loopback origin host")
@@ -201,6 +216,16 @@ def launch_stack(
     storage = build_storage(configured)
     launcher_status = _WorkerStatusReporter(storage, "launcher")
     managed = []
+    console = None
+    if terminal and sys.stdout.isatty():
+        try:
+            from project_invest.host_console import HostConsole
+        except ModuleNotFoundError as exc:
+            if exc.name != "rich":
+                raise
+            print("Using the scrolling terminal display. Install updated project dependencies for the pinned panel.", flush=True)
+        else:
+            console = HostConsole(configured, port, viewer)
     previous_term_handler = signal.getsignal(signal.SIGTERM)
 
     def terminate_stack(signum, frame):
@@ -210,14 +235,21 @@ def launch_stack(
 
     def child(name, arguments, timeout=None):
         def spawn(restarts):
-            return subprocess.Popen(
+            process = subprocess.Popen(
                 [python_executable, "-m", "project_invest", *arguments],
                 env={
                     **runtime_env,
                     "PROJECT_INVEST_WORKER_RESTART_COUNT": str(restarts),
                 },
                 cwd=str(project_root),
+                **({
+                    "stdout": subprocess.PIPE, "stderr": subprocess.STDOUT,
+                    "text": True, "errors": "replace",
+                } if console else {}),
             )
+            if console:
+                console.follow(name, process.stdout)
+            return process
 
         return ManagedProcess(
             name, spawn, _stop_process, configured.worker_stale_seconds, timeout
@@ -244,6 +276,8 @@ def launch_stack(
                 ),
             ]
             try:
+                if console:
+                    console.live.start(refresh=True)
                 for process in managed:
                     process.start()
                 _wait_for_port(
@@ -257,6 +291,10 @@ def launch_stack(
                     )
                     managed.append(tunnel)
                     tunnel.start()
+                if viewer:
+                    # tick() starts and retries this optional child independently of trading.
+                    managed.append(child("phone_viewer", ["share-crypto", "--host-port", str(port)]))
+                    print("Phone viewer | Connecting to Cloudflare...", flush=True)
                 print(
                     f"Project Invest stack is live at http://127.0.0.1:{port}/",
                     flush=True,
@@ -266,13 +304,14 @@ def launch_stack(
                     flush=True,
                 )
                 print(
-                    f"Profile: {profile}; compute: {compute}; research processes: {runtime_env['PROJECT_INVEST_RESEARCH_PROCESSES']}",
+                    f"Paper account | {profile} | Research compute: {configured.compute_mode} | CPU worker budget: {configured.research_processes}",
                     flush=True,
                 )
                 print(
                     "Completed paper trades wake research; new research wakes a paper check. Ctrl+C stops the stack.",
                     flush=True,
                 )
+                previous_panel = None
                 while True:
                     if time.monotonic() >= heartbeat_due:
                         launcher_status.heartbeat()
@@ -292,11 +331,28 @@ def launch_stack(
                         process.tick(
                             statuses.get(process.name), monitor_available=available
                         )
+                    if terminal:
+                        panel = _worker_panel(statuses, launcher_status.status.started_at)
+                        if console:
+                            console.workers = panel
+                            console.live.update(console.render(), refresh=True)
+                        elif panel != previous_panel:
+                            print(panel, flush=True)
+                            previous_panel = panel
                     time.sleep(1.0)
             finally:
-                for process in reversed(managed):
-                    process.stop()
-                launcher_status.publish(RuntimeComponentState.STOPPED)
+                try:
+                    with ExitStack() as shutdown:
+                        for process in managed:
+                            shutdown.callback(process.stop)
+                    launcher_status.publish(RuntimeComponentState.STOPPED)
+                finally:
+                    if console:
+                        console.password = ""
+                        console.phone = "Stopped"
+                        console.workers = "Stopped"
+                        console.live.update(console.render(), refresh=True)
+                        console.live.stop()
     except KeyboardInterrupt:
         pass
     finally:
@@ -400,15 +456,48 @@ def _is_loopback_host(host: str) -> bool:
     return host.strip().lower() in {"127.0.0.1", "::1", "localhost"}
 
 
+def _worker_panel(statuses, launched_at):
+    fields = []
+    for name, label in (("trading_worker", "Paper trading"), ("research_worker", "Research")):
+        status = statuses.get(name)
+        description = "awaiting heartbeat"
+        if status and status.started_at and status.started_at >= launched_at:
+            description = status.state.value
+            if status.state.value == "idle" and status.next_cycle_at:
+                description += f" until {status.next_cycle_at.astimezone():%H:%M:%S %Z}"
+            elif status.state.value == "failed" and status.last_error:
+                description += f" ({status.last_error})"
+        fields.append(f"{label}: {description}")
+    return "  |  ".join(fields)
+
+
+def cloudflared_path():
+    executable = shutil.which("cloudflared")
+    if not executable and os.name == "nt":
+        for key in ("ProgramFiles(x86)", "ProgramFiles"):
+            directory = os.environ.get(key)
+            if directory:
+                path = Path(directory) / "cloudflared" / "cloudflared.exe"
+                if path.is_file():
+                    return str(path)
+    return executable
+
+
 def _spawn_cloudflared_tunnel(
-    port: int, tunnel_name: str | None = None
+    port: int, tunnel_name: str | None = None, *, capture: bool = False
 ) -> subprocess.Popen[str]:
+    executable = cloudflared_path()
+    if not executable:
+        raise RuntimeError("Install cloudflared on the host. On Windows: winget install --id Cloudflare.cloudflared --exact")
     try:
         return subprocess.Popen(
-            ["cloudflared", "tunnel", "run", tunnel_name]
+            [executable, "tunnel", "run", tunnel_name]
             if tunnel_name
-            else ["cloudflared", "tunnel", "--url", f"http://127.0.0.1:{port}"],
+            else [executable, "tunnel", "--url", f"http://127.0.0.1:{port}"],
             cwd=str(Path.cwd()),
+            stdout=subprocess.PIPE if capture else None,
+            stderr=subprocess.STDOUT if capture else None,
+            text=True, encoding="utf-8", errors="replace",
         )
     except FileNotFoundError as exc:
         raise RuntimeError(

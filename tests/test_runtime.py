@@ -60,7 +60,8 @@ def test_run_api_with_public_tunnel_starts_and_stops_tunnel(monkeypatch) -> None
     assert calls == ["spawn:8000", "uvicorn", "stop"]
 
 
-def test_launch_stack_starts_separate_api_and_worker_processes(monkeypatch, tmp_path: Path) -> None:
+@pytest.mark.parametrize("terminal", [False, True])
+def test_launch_stack_starts_separate_api_and_worker_processes(monkeypatch, tmp_path: Path, terminal) -> None:
     spawned: list[list[str]] = []
     spawned_envs: list[dict[str, str] | None] = []
 
@@ -91,14 +92,29 @@ def test_launch_stack_starts_separate_api_and_worker_processes(monkeypatch, tmp_
     monkeypatch.setattr(runtime.subprocess, "Popen", fake_popen)
     monkeypatch.setattr(runtime, "_wait_for_port", lambda *args, **kwargs: None)
     monkeypatch.setattr(runtime, "_assert_port_available", lambda *args: None)
+    monkeypatch.setattr(runtime.sys.stdout, "isatty", lambda: False)
     monkeypatch.setattr(runtime.time, "sleep", lambda seconds: (_ for _ in ()).throw(KeyboardInterrupt()))
 
-    runtime.launch_stack(host="0.0.0.0", port=8000, public=False)
+    runtime.launch_stack(host="127.0.0.1", port=8000, profile="crypto", terminal=terminal)
 
-    assert len(spawned) == 3
+    assert len(spawned) == (4 if terminal else 3)
+    if terminal:
+        assert spawned[3][3:] == ["share-crypto", "--host-port", "8000"]
+        assert spawned_envs[1]["PROJECT_INVEST_HOST_CONSOLE"] == "activity"
     assert spawned[0][2] == "project_invest"
     assert spawned[0][3] == "api"
     assert spawned[1][-2:] == ["--mode", "research"]
     assert spawned[2][-2:] == ["--mode", "trading"]
     assert spawned_envs[0]["PROJECT_INVEST_RESEARCH_LOOP_ENABLED"] == "false"
     assert spawned_envs[0]["PROJECT_INVEST_TRADING_LOOP_ENABLED"] == "false"
+
+
+def test_crypto_windows_command_selects_automatic_compute(monkeypatch):
+    launcher = Path(__file__).parents[1] / "run-crypto.cmd"
+    assert "launch --profile crypto --terminal %*" in launcher.read_text()
+    calls = []
+    monkeypatch.setattr(runtime, "launch_stack", lambda **kwargs: calls.append(kwargs))
+    runtime.main(["launch", "--profile", "crypto", "--terminal"])
+    runtime.main(["launch", "--profile", "crypto", "--terminal", "--no-viewer", "--compute", "cpu"])
+    assert calls[0]["terminal"] and calls[0]["compute"] == "auto"
+    assert calls[1]["viewer"] is False and calls[1]["compute"] == "cpu"

@@ -20,6 +20,7 @@ These are licenses reported by the installed distributions reviewed on 2026-11-1
 | psutil | 7.2.2 | BSD-3-Clause |
 | psycopg / psycopg-binary | 3.3.6 | LGPL-3.0-only |
 | redis (Python client) | 5.3.1 | MIT |
+| Rich (reviewed 2026-12-05) | 15.0.0 | MIT |
 | Uvicorn | 0.54.0 | BSD-3-Clause |
 | PyTorch (optional GPU dependency) | 2.11.0+cu128 | BSD-3-Clause; bundled components have additional notices |
 | pytest (development) | 8.4.2 | MIT |

@@ -4,6 +4,8 @@ All notable changes are documented here. This project follows a Keep a Changelog
 
 ## [Unreleased]
 
+- The Windows crypto launcher now starts a live terminal panel, automatic CPU/CUDA selection, and a supervised read-only Cloudflare viewer in one command. Parallel research sends the shared candle history to each worker once per search.
+
 - Expanded the strategy library to 240 executable configurations with persistent per-instrument research rotation, per-strategy validation results, entry confirmations and closed-trade ranking by strategy ID. The PC and phone dashboards include a strategy browser.
 
 - Added Aroon trend strength and Chaikin Money Flow to research, CPU and CUDA screening, forward comparisons and paper selection. Validated family finalists can participate in selection even when they fall outside the overall top five.

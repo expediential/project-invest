@@ -2,13 +2,17 @@
 
 ## Start locally
 
-From an installed Windows checkout, run `run-crypto.cmd` (or double-click it), then open <http://127.0.0.1:8000>. The launcher starts the dashboard, research worker and automatic paper-trading worker. Local controls connect automatically. Stop with Ctrl+C; restart after updating. Stop an older launcher first if it occupies port 8000.
+From an installed Windows checkout, run `.\run-crypto.cmd`. Keep the terminal open to see paper fills, worker status, the next scheduled check and the local dashboard address. The read-only Cloudflare viewer starts alongside the workers. Open its HTTPS link on your phone or laptop and sign in with the session login shown in the terminal. The host supervises the viewer independently and retries if it exits. Ctrl+C stops the stack. The same host mode is available on Linux with `bash scripts/run-crypto.sh --terminal`.
+
+Automatic compute probes the GPU with a CUDA operation. A working CUDA device screens candidate strategies and CPU workers run independent backtests. On a CPU-only installation, research uses the available CPU allocation. The pool starts at most one worker per candidate, and each worker receives the candle history once per symbol search. Market updates and paper checks follow the configured candle schedule.
 
 Workers now send heartbeats while idle and the launcher restarts failed/stale workers. Closing a paper position wakes research within the five-second event poll; completed research wakes a fresh trading check. A fill journal and stored candle provenance prevent interrupted cycles from simply replaying a completed candle. Read [automatic operation and its limits](AUTOMATIC_RUNTIME.md).
 
 ```powershell
 .\run-crypto.cmd
-# Optional: use all CPU cores available to this process.
+# Local-only terminal. The Cloudflare viewer is disabled.
+.\run-crypto.cmd --no-viewer
+# Use allocated CPU cores without GPU screening.
 .\run-crypto.cmd --compute full-cpu
 # Optional: after installing CUDA PyTorch below.
 .\run-crypto-gpu.cmd

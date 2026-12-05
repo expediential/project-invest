@@ -1,6 +1,8 @@
 import asyncio
 from ipaddress import IPv4Address
 import socket
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import httpx
@@ -11,6 +13,77 @@ from fastapi.testclient import TestClient
 
 from project_invest.api.viewer import create_viewer
 from project_invest.api import viewer_tls
+from project_invest.api.viewer import _report_tunnel
+from project_invest.host_console import HostConsole
+
+
+def test_connector_receives_only_the_authenticated_loopback_viewer(monkeypatch):
+    from project_invest.api import viewer
+    child = None
+    ports = []
+    monkeypatch.setattr(viewer.secrets, "token_urlsafe", lambda _: "session-pass")
+
+    async def host_read(client, path):
+        return {"path": path}
+
+    def connector(port, *, capture):
+        nonlocal child
+        assert capture and port != 8000
+        ports.append(port)
+        child = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            stdout=subprocess.PIPE, text=True,
+        )
+        return child
+
+    async def exercise():
+        task = asyncio.create_task(viewer.run_viewer(8000))
+        try:
+            async with asyncio.timeout(10):
+                while not ports and not task.done():
+                    await asyncio.sleep(0.02)
+                async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{ports[0]}", trust_env=False) as client:
+                    assert (await client.get("/")).status_code == 401
+                    client.auth = ("viewer", "session-pass")
+                    assert (await client.get("/api/events")).json() == {"path": "/api/events"}
+                    assert (await client.post("/api/trading/run")).status_code == 404
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        assert child.poll() is not None
+
+    monkeypatch.setattr(viewer, "_host_data", host_read)
+    monkeypatch.setattr("project_invest.runtime._spawn_cloudflared_tunnel", connector)
+    asyncio.run(exercise())
+
+
+def test_terminal_shows_link_only_after_registration_and_clears_stale_credentials(capsys):
+    address = "https://test-viewer.trycloudflare.com"
+    session = "test-only-password"
+    def output():
+        yield f"INF Your quick Tunnel: {address}"
+        assert capsys.readouterr().out == ""
+        yield "INF Registered tunnel connection"
+    _report_tunnel(output(), session)
+    connected = capsys.readouterr().out
+    assert address in connected and session in connected
+    console = HostConsole(SimpleNamespace(compute_mode="cuda", research_processes=8), 8021, True)
+    for line in connected.splitlines():
+        console.record("phone_viewer", line)
+    assert console.password == session and address in console.phone
+    console.record("phone_viewer", "Phone viewer | Disconnected from Cloudflare.")
+    assert console.password == "" and address not in console.phone
+    assert all(session not in item for item in console.events)
+    fill = "[10:00 UTC] PAPER FILL BUY 0.001 BTC/USDT at 70000"
+    console.record("trading_worker", fill)
+    for _ in range(7):
+        console.record("trading_worker", "NO FILL")
+    from rich.console import Console
+    display = Console(record=True, width=100)
+    display.print(console.render())
+    rendered = display.export_text()
+    assert fill in rendered and session not in rendered
 
 
 def test_viewer_only_forwards_configured_reads_without_credentials():

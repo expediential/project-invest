@@ -14,15 +14,15 @@ Project Invest is an experimental, paper-only quantitative research workspace. I
 
 | On the hosting PC | What happens |
 | --- | --- |
-| Run `run-crypto.cmd` and leave its terminal open | The host starts research and automatic paper checks for BTC/USDT, ETH/USDT and SOL/USDT. Open `http://127.0.0.1:8000` for the full dashboard. The console prints filled buys and sells, reasons for waiting and provider failures. |
+| Run `.\run-crypto.cmd` and leave the terminal open | Starts automatic crypto paper trading, research and a read-only Cloudflare viewer. The terminal shows worker states, fills, reasons for waiting, and the phone link and login once Cloudflare registers. The full local dashboard is at `http://127.0.0.1:8000`. Ctrl+C stops the stack. |
 | Run `phone-crypto.cmd` in a second terminal for same-Wi-Fi access | Open the printed private HTTPS address on your phone. Compare the certificate's SHA-256 fingerprint with the one in the terminal before signing in as `viewer` with the printed password. The PC and phone must be able to reach each other. |
-| Run `share-crypto.cmd` in a second terminal on the same PC | A separate, read-only viewer connects to the running host. Open the HTTPS link printed by Cloudflare on your phone or laptop. Sign in as `viewer` with the temporary password in that terminal. Closing the sharing terminal leaves trading running. |
+| Run `.\run-crypto.cmd --no-viewer` for local-only use | You can start sharing later with `share-crypto.cmd` and close that separate session independently. |
 
 Both viewers accept `--host-port PORT` if you changed the host port. The local viewer generates a self-signed certificate and password for each session, so the browser may show a certificate warning. If your mobile browser cannot show the fingerprint, use the Cloudflare viewer for browser-trusted HTTPS. On an existing private VPN, use `phone-crypto.cmd --address <PC-VPN-IPv4>` and open the printed URL from a device on that VPN.
 
 The Cloudflare viewer requires `cloudflared` on the hosting PC. Install it once with `winget install --id Cloudflare.cloudflared --exact`. The public URL and viewer password change with each sharing session. For a persistent hostname, see the [named-tunnel setup](docs/CRYPTO_COMPUTE.md). [Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/).
 
-Wait for `Registered tunnel connection` in the sharing terminal before opening the printed URL. If registration repeatedly times out, the hosting network needs outbound access to Cloudflare on port 7844. The PC dashboard and trading workers run independently of the tunnel. [Cloudflare network requirements](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/tunnel-with-firewall/).
+Open the HTTPS address beside **Phone viewer** and sign in as `viewer` with the session password. The launcher retries a failed viewer while the PC continues trading. If registration repeatedly times out, check DNS and outbound access on port 7844. [Cloudflare network requirements](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/tunnel-with-firewall/).
 
 **Private patent document** · [Read the invention disclosure draft](docs/PATENT_DRAFT.md). Repository collaborators can open the draft from the GitHub About link. Filing status is unfiled.
 
