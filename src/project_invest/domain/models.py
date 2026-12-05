@@ -36,6 +36,8 @@ class StrategyFamily(str, Enum):
     BOLLINGER = "bollinger"
     MACD = "macd"
     DONCHIAN = "donchian"
+    AROON = "aroon"
+    CHAIKIN_MONEY_FLOW = "chaikin_money_flow"
 
 
 class MarketRegime(str, Enum):
@@ -245,6 +247,12 @@ class EvolutionReport(BaseModel):
     market_regime: MarketRegime | None = None
     meta_selected: StrategyEvaluation | None = None
     meta_reason: str | None = None
+
+    def selection_candidates(self) -> list[StrategyEvaluation]:
+        by_id = {}
+        for evaluation in (self.champion, *self.leaderboard, *self.family_finalists):
+            by_id.setdefault(evaluation.genome.strategy_id, evaluation)
+        return list(by_id.values())
 
     @model_validator(mode="after")
     def read_legacy_bootstrap(self):

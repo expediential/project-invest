@@ -6,6 +6,33 @@ from project_invest.domain.models import Candle, SignalAction, StrategyFamily, S
 from project_invest.services.strategy_signals import StrategySignalEngine
 
 
+def test_aroon_extreme_recency_ties_and_warmup():
+    engine = StrategySignalEngine()
+    genome = StrategyGenome(family=StrategyFamily.AROON,short_window=3,long_window=5)
+    rows = make_candles("ABC",[10,11,12,13,14,15])
+    assert engine.generate_signal(genome,rows[:-1]).action == SignalAction.HOLD
+    assert engine.generate_signal(genome,rows).action == SignalAction.BUY
+    assert engine.generate_signal(genome,make_candles("ABC",[15,14,13,12,11,10]),True).action == SignalAction.SELL
+    # The newest bar repeats both extremes. Their ages are both zero.
+    rows[-1] = rows[-1].model_copy(update={"low":min(b.low for b in rows)})
+    assert engine.generate_signal(genome,rows).action == SignalAction.HOLD
+
+
+def test_money_flow_weights_by_volume_and_handles_empty_ranges():
+    engine = StrategySignalEngine()
+    genome = StrategyGenome(family=StrategyFamily.CHAIKIN_MONEY_FLOW,short_window=3,long_window=5)
+    rows = [bar.model_copy(update={"open":10,"high":11,"low":9,"close":11,"volume":1})
+            for bar in make_candles("ABC",[10]*5)]
+    assert engine.generate_signal(genome,rows[:-1]).action == SignalAction.HOLD
+    assert engine.generate_signal(genome,rows).action == SignalAction.BUY
+    rows[-1] = rows[-1].model_copy(update={"close":9,"volume":20})
+    assert engine.generate_signal(genome,rows,True).action == SignalAction.SELL
+    rows[-1] = rows[-1].model_copy(update={"low":10,"high":10,"close":10,"volume":100})
+    assert engine.generate_signal(genome,rows).action == SignalAction.HOLD
+    empty = [bar.model_copy(update={"volume":0}) for bar in rows]
+    assert "no reported volume" in engine.generate_signal(genome,empty,True).reason
+
+
 def make_candles(symbol: str, closes: list[float], volumes: list[float] | None = None) -> list[Candle]:
     start = datetime(2025, 1, 1, tzinfo=timezone.utc)
     candles: list[Candle] = []

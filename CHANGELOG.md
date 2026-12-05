@@ -4,6 +4,8 @@ All notable changes are documented here. This project follows a Keep a Changelog
 
 ## [Unreleased]
 
+- Added Aroon trend strength and Chaikin Money Flow to research, CPU and CUDA screening, forward comparisons and paper selection. Validated family finalists can participate in selection even when they fall outside the overall top five.
+
 - Paper trading checks the provider and completion time of cached bars. A failed confirmation refresh defers a buy. A failed primary refresh leaves pending decision evidence open for recovery.
 - Automatic paper fills include candle provenance. Skipped and rejected orders expose a null fill price. Paper receipts show the observed reference and simulated execution price side by side.
 - The advanced terminal uses the account currency, reports missing learning metrics as unavailable, and uses ledger realized P&L for paired fills. Yahoo history distinguishes missing volume from reported zero volume.

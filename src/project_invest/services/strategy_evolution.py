@@ -209,7 +209,8 @@ class StrategyEvolutionEngine:
 
     def _choose_family(self, market_regime: MarketRegime | None) -> StrategyFamily:
         if self.random.random() < .2:
-            return self.random.choice([StrategyFamily.BOLLINGER, StrategyFamily.MACD, StrategyFamily.DONCHIAN])
+            return self.random.choice([StrategyFamily.BOLLINGER, StrategyFamily.MACD, StrategyFamily.DONCHIAN,
+                                       StrategyFamily.AROON, StrategyFamily.CHAIKIN_MONEY_FLOW])
         if market_regime is None:
             return self.random.choice(list(StrategyFamily))
 

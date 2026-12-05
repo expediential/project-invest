@@ -185,7 +185,7 @@ class TradingLab:
                         reason="Paper exit: completed-candle stop loss or take profit reached.")
             else:
                 if base_evolution is not None:
-                    evaluations = [evolution.champion, *evolution.leaderboard]
+                    evaluations = evolution.selection_candidates()
                     meta_selected, meta_reason = self.meta_strategy_selector.select(
                         [item for item in evaluations if self.promotion_gate.assess(item).approved] or evaluations,
                         strategy_registry,
@@ -285,7 +285,7 @@ class TradingLab:
                 try:
                     self.decision_evidence.capture(symbol, self.interval, candles, market_regime.value,
                         latest_signal, existing_position is not None, self.signal_engine,
-                        evaluations=[*evolution.family_finalists, evolution.champion, *evolution.leaderboard] if base_evolution else (),
+                        evaluations=evolution.selection_candidates() if base_evolution else (),
                         promotion_gate=self.promotion_gate)
                 except Exception as exc:
                     evidence_error = f"Decision evidence unavailable: {type(exc).__name__}: {str(exc)[:160]}"

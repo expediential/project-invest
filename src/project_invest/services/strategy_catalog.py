@@ -45,6 +45,20 @@ CATALOG = [
         "rules": "12/26 EMA MACD with a 9-period signal; buy positive MACD above signal, exit below signal. Momentum-state variant, not crossover-only.",
         "source": "https://www.fidelity.com/learning-center/trading-investing/technical-analysis/technical-indicator-guide/macd",
     },
+    {
+        "id": "aroon-25",
+        "name": "Aroon trend strength",
+        "family": "aroon",
+        "source": "https://tulipindicators.org/aroon",
+        "rules": "Over 25 periods, compare how recently price made its high and low. Enter when Aroon Up leads Down by at least 50 points. Exit when Down leads Up. Tied prices use the latest extreme.",
+    },
+    {
+        "id": "chaikin-money-flow-20",
+        "name": "Chaikin Money Flow",
+        "family": "chaikin_money_flow",
+        "source": "https://www.fidelity.com/learning-center/trading-investing/technical-analysis/technical-indicator-guide/cmf",
+        "rules": "Weight each close's location within its candle by reported volume over 20 bars. Enter above +0.05 and exit below −0.05. A window with no volume produces a hold.",
+    },
 ]
 
 
@@ -54,7 +68,7 @@ def catalog_genomes():
             strategy_id=f"catalog-{item['id']}",
             family=StrategyFamily(item["family"]),
             short_window=12 if item["family"] == "macd" else 10,
-            long_window=26 if item["family"] == "macd" else 20,
+            long_window={"macd":26, "aroon":25}.get(item["family"], 20),
         )
         for item in CATALOG
     ]

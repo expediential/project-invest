@@ -33,7 +33,7 @@ Now a restarted worker first verifies stored history with the provider. A verifi
 
 ## Algorithm library and learning
 
-The overview's expandable library explains six families and links to their sources: moving-average trend, RSI pullback, closing-price breakout, Bollinger reversion, MACD momentum, and Donchian high/low channels. Rules clearly identify project variants rather than claiming exact replicas of textbook systems.
+The overview's expandable library explains eight families and links to their sources: moving-average trend, RSI pullback, closing-price breakout, Bollinger reversion, MACD momentum, Donchian high/low channels, Aroon trend strength and Chaikin Money Flow. Rules clearly identify project variants rather than claiming exact replicas of textbook systems.
 
 The new Donchian seed buys a completed close above the previous 20-bar high and exits below the previous 10-bar low, excluding the current bar from both channels. It is long-only and uses the same stop, sizing, fee, validation and promotion controls as other candidates. CPU backtesting and CUDA's approximate exposure screening both recognize the family. The population reserves at least two additional slots beyond the catalog so saved/exploratory candidates can participate. Closed-outcome feedback applies to Donchian through the same bounded per-symbol/family mechanism; open and future outcomes do not count.
 

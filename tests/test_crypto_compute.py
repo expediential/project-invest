@@ -90,7 +90,8 @@ def test_fractional_crypto_fill_close_and_cash_reconcile(tmp_path):
     container.close()
 
 
-def test_automatic_crypto_worker_fills_with_one_unavailable_pair(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("finalist_only", [False, True])
+def test_automatic_crypto_worker_fills_with_one_unavailable_pair(tmp_path, monkeypatch, capsys, finalist_only):
     from project_invest.domain.models import BacktestMetrics, ResearchCycleReport, StrategyFamily, SymbolResearchResult, ExecutionOrder
     from project_invest.services.worker import BackgroundTradingWorker
 
@@ -98,13 +99,17 @@ def test_automatic_crypto_worker_fills_with_one_unavailable_pair(tmp_path, monke
     lab = container.trading_lab
     now = datetime.now(timezone.utc)
     evolution = lab._fallback_evolution("BTC/USDT")
-    candidate = evolution.champion
-    candidate.genome.family = StrategyFamily.DONCHIAN
+    candidate = evolution.champion.model_copy(deep=True)
+    candidate.genome.strategy_id = "tested-finalist"
+    candidate.genome.family = StrategyFamily.AROON if finalist_only else StrategyFamily.DONCHIAN
     candidate.validation_metrics = BacktestMetrics(trades=50, win_rate=.7, profit_factor=2, total_return=.08,
         sharpe_ratio=1.2, max_drawdown=.03, final_equity=10800)
     candidate.metrics = candidate.validation_metrics
     candidate.robustness_score = 1
-    evolution.leaderboard = [candidate]
+    evolution.family_finalists = [candidate]
+    if not finalist_only:
+        evolution.champion = candidate
+        evolution.leaderboard = [candidate]
     # A saved research fixture and deterministic prices, with production signal, risk and execution gates.
     research_order = ExecutionOrder(mode="paper", symbol="BTC/USDT", action="HOLD", status="SKIPPED",
         quantity=0, requested_price=0, fill_price=0, fee_paid=0, note="Research", strategy_id=candidate.genome.strategy_id)
@@ -151,6 +156,7 @@ def test_automatic_crypto_worker_fills_with_one_unavailable_pair(tmp_path, monke
         assert all(o.candle_source == "mock" and o.candle_interval == "15m" and o.candle_at for o in orders)
         assert orders[0].fill_price > orders[0].requested_price
         assert orders[1].fill_price < orders[1].requested_price
+        assert all(order.strategy_family == candidate.genome.family for order in orders)
         historical = orders[0].model_dump(exclude={"candle_source","candle_interval"})
         assert ExecutionOrder.model_validate(historical).candle_source is None
         historical.update(status="SKIPPED",quantity=0,fill_price=historical["requested_price"])
@@ -182,7 +188,7 @@ def candles(count=360):
 def test_catalog_families_execute_and_backtest_fractional_positions(tmp_path):
     container = configured(tmp_path)
     rows = candles()
-    assert len({genome.family for genome in catalog_genomes()}) == 6
+    assert len({genome.family for genome in catalog_genomes()}) == 8
     for genome in catalog_genomes():
         assert (
             container.signal_engine.generate_signal(genome, rows).symbol == "BTC/USDT"
@@ -244,7 +250,7 @@ def test_remote_login_protects_reads_and_operations(tmp_path, monkeypatch):
         assert "Remote session connected" in client.get("/").text
         assert 'id="token"' not in client.get("/").text
         assert client.get("/api/strategies/readiness").json()["symbols"] == []
-        assert len(client.get("/api/strategies/catalog").json()["algorithms"]) == 6
+        assert len(client.get("/api/strategies/catalog").json()["algorithms"]) == 8
         client.delete("/api/session")
         assert client.get("/api/portfolio/summary").status_code == 401
 
@@ -262,12 +268,34 @@ def test_cuda_screen_agrees_with_cpu():
     assert gpu == pytest.approx(cpu, abs=1e-7)
 
 
+def test_new_tensor_screens_match_signal_engine_entry_scores():
+    pytest.importorskip("torch")
+    from statistics import fmean, pstdev
+    from project_invest.services.strategy_signals import StrategySignalEngine
+    engine = StrategySignalEngine()
+    rows = candles(110)
+    # Alternate where the close falls inside the observed range across regimes.
+    rows = [b.model_copy(update={"low":b.close-(30 if i%40<20 else 1),
+                                 "high":b.close+(1 if i%40<20 else 30)}) for i,b in enumerate(rows)]
+    genomes = [g for g in catalog_genomes() if g.family.value in {"aroon","chaikin_money_flow"}]
+    expected = []
+    for genome in genomes:
+        pnl, previous = [], 0
+        for i in range(len(rows)-1):
+            active = int(engine.generate_signal(genome,rows[:i+1]).action == SignalAction.BUY)
+            pnl.append(active * (rows[i+1].close/rows[i].close-1) - abs(active-previous)*.0011)
+            previous = active
+        assert any(pnl)
+        expected.append(fmean(pnl)/(pstdev(pnl)+1e-12))
+    assert screen_candidates(rows,genomes,3,8,device="cpu") == pytest.approx(expected)
+
+
 def test_cuda_evolution_runs_cpu_validation_after_screening(tmp_path):
     torch = pytest.importorskip("torch")
     if not torch.cuda.is_available():
         pytest.skip("CUDA device not available")
     container = configured(tmp_path, compute_mode="cuda", research_processes=2)
-    container.evolution_engine.population_size = 8
+    container.evolution_engine.population_size = len(catalog_genomes()) + 2
     report = container.evolution_engine.evolve(
         "BTC/USDT",
         candles(1200),
@@ -305,7 +333,7 @@ def test_each_family_keeps_its_best_trial_across_generations(tmp_path, monkeypat
 def test_gpu_screen_never_sees_validation_or_final_holdout(tmp_path, monkeypatch):
     container = configured(tmp_path, compute_mode="cuda")
     engine = container.evolution_engine
-    engine.population_size = 8
+    engine.population_size = len(catalog_genomes()) + 2
     seen = {}
 
     def screen(rows, genomes, *args):

@@ -66,7 +66,7 @@ class StrategyRegistryService:
         }
         touched_ids: set[str] = set()
 
-        for evaluation in self._dedupe_evaluations([evolution.champion, *evolution.leaderboard, *evolution.family_finalists]):
+        for evaluation in evolution.selection_candidates():
             if evaluation.metrics is None:
                 continue
             entry = entries_by_id.get(evaluation.genome.strategy_id) or StrategyRegistryEntry(
@@ -170,17 +170,6 @@ class StrategyRegistryService:
             no_edge = entry.last_score < 0 and entry.last_validation_sharpe <= 0 and entry.stale_cycles >= 3
             if persistent_loser or too_stale or no_edge:
                 entry.status = StrategyRegistryStatus.RETIRED
-
-    def _dedupe_evaluations(self, evaluations: list[StrategyEvaluation]) -> list[StrategyEvaluation]:
-        deduped: list[StrategyEvaluation] = []
-        seen: set[str] = set()
-        for evaluation in evaluations:
-            strategy_id = evaluation.genome.strategy_id
-            if strategy_id in seen:
-                continue
-            deduped.append(evaluation)
-            seen.add(strategy_id)
-        return deduped
 
     def _seed_key(self, entry: StrategyRegistryEntry) -> tuple[float, ...]:
         active_bonus = 1.0 if entry.status == StrategyRegistryStatus.ACTIVE else 0.0

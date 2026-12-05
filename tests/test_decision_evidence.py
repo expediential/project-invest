@@ -68,6 +68,27 @@ def test_concurrent_capture_creates_exactly_one_record(tmp_path):
     assert ledger.overview()["counts"] == {"pending":1}
 
 
+def test_new_families_replay_and_learn_only_after_settlement(tmp_path):
+    ledger = DecisionEvidence(tmp_path,horizon=2,min_samples=4)
+    engine = StrategySignalEngine()
+    families = {"aroon","chaikin_money_flow"}
+    for i in range(4):
+        now = START + timedelta(minutes=20*i)
+        history = [bar.model_copy(update={"low":50+j/2,"open":50+j/2,"close":51+j/2,"high":51+j/2})
+                   for j,bar in enumerate(bars(now))]
+        episode = ledger.capture("ABC","5m",history,"trending",chosen(),False,engine,now=now)
+        assert ledger.replay(episode,engine)["matched"]
+        frozen = ledger.overview(limit=1)["episodes"][0]["decision"]["candidates"]
+        assert {c["family"] for c in frozen if c["family"] in families and c["action"]=="BUY"} == families
+        due = now + timedelta(minutes=15)
+        before = ledger.learning("ABC","5m","mock","trending",as_of=due)["bias"]
+        assert all(before.get(family,0) == 0 for family in families)
+        assert ledger.settle("ABC","5m",future(now),now=due) == "resolved"
+    after = ledger.learning("ABC","5m","mock","trending",as_of=due)
+    assert all(0 < after["bias"][family] <= .05 for family in families)
+    assert all(f["active_samples"] == 4 for f in after["families"] if f["family"] in families)
+
+
 @pytest.mark.parametrize("failure", ["missing", "source", "implementation"])
 def test_incomplete_or_incompatible_outcomes_are_excluded(tmp_path,failure):
     ledger = DecisionEvidence(tmp_path,horizon=2)

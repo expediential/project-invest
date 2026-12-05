@@ -394,8 +394,8 @@ def strategy_readiness(request: Request):
     rows = []
     if report:
         for result in report.results:
-            candidates = {item.genome.strategy_id: item for item in [result.evolution.champion,*result.evolution.leaderboard]}
-            assessments = [container.promotion_gate.assess(item) for item in candidates.values()]
+            candidates = result.evolution.selection_candidates()
+            assessments = [container.promotion_gate.assess(item) for item in candidates]
             eligible = sum(item.approved for item in assessments)
             rows.append({'symbol':result.symbol, 'eligible':eligible, 'candidates':len(candidates),
                 'family_finalists': [{'family': item.genome.family.value,
@@ -403,7 +403,7 @@ def strategy_readiness(request: Request):
                     'validation_trades': item.validation_metrics.trades}
                     for item in result.evolution.family_finalists if item.validation_metrics],
                 'reason':'Validated candidates available; waiting for an entry signal and risk approval.' if eligible else assessments[0].reason,
-                'validation_trades': max((item.validation_metrics.trades for item in candidates.values() if item.validation_metrics), default=0)})
+                'validation_trades': max((item.validation_metrics.trades for item in candidates if item.validation_metrics), default=0)})
     return {'symbols':rows,'required_validation_trades':container.settings.min_validation_trades,
         'next_step':'The research worker evaluates strategies when the host starts. Its first results appear here.' if not rows else 'Eligible strategies passed historical checks. A buy also needs a current entry signal and available risk capacity.'}
 

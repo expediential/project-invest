@@ -10,6 +10,10 @@ A transaction permits one pending episode per symbol/interval and deduplicates t
 
 ## What is measured
 
+The catalog now includes Aroon and Chaikin Money Flow. Research tunes their lookback windows, and each paper check can freeze the current best candidate for each family. The paper selector considers the overall leaderboard and the retained family finalists. The overview shows the active sample count needed before a family can receive a forward-evidence adjustment. The current default is eight active samples per matching context.
+
+Changing the signal implementation changes its fingerprint. Comparisons captured by an older implementation remain in the ledger. Its forward ranking adjustments are isolated from the current implementation, and replay of those earlier records requires the matching code revision.
+
 When the primary refresh fails or returns an older latest bar than the cache, the paper worker defers settlement until a successful refresh or verified cache read. An outage alone cannot turn a pending window into a permanent exclusion. A recovered series still has to satisfy the original completion, source and implementation checks.
 
 Every frozen action is mapped to a long-or-cash exposure. BUY is long; SELL is cash; HOLD preserves whether a position existed. Each long exposure is modeled as a new equal-notional position at the next bar's open and liquidated at the horizon close, with entry/exit fees and slippage. A second result doubles both costs. The selected posture and cash are comparison baselines.

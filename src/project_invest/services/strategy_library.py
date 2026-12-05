@@ -7,6 +7,10 @@ from project_invest.domain.models import Candle, SignalAction, StrategyFamily, S
 
 class StrategyLibrary:
     def required_bars(self, genome: StrategyGenome) -> int:
+        if genome.family == StrategyFamily.AROON:
+            return genome.long_window + 1
+        if genome.family == StrategyFamily.CHAIKIN_MONEY_FLOW:
+            return genome.long_window
         if genome.family == StrategyFamily.MACD:
             return genome.long_window * 3 + 9
         if genome.family == StrategyFamily.MEAN_REVERSION:
@@ -21,6 +25,10 @@ class StrategyLibrary:
         candles: list[Candle],
         has_position: bool,
     ) -> TradeSignal:
+        if genome.family == StrategyFamily.AROON:
+            return self._aroon_signal(genome, candles, has_position)
+        if genome.family == StrategyFamily.CHAIKIN_MONEY_FLOW:
+            return self._money_flow_signal(genome, candles, has_position)
         if genome.family == StrategyFamily.DONCHIAN:
             return self._donchian_signal(genome, candles, has_position)
         if genome.family == StrategyFamily.BOLLINGER:
@@ -32,6 +40,41 @@ class StrategyLibrary:
         if genome.family == StrategyFamily.BREAKOUT:
             return self._breakout_signal(genome, candles, has_position)
         return self._trend_following_signal(genome, candles, has_position)
+
+    def _aroon_signal(self, genome, candles, has_position):
+        period = genome.long_window
+        newest_first = candles[-period-1:][::-1]
+        ages = range(period + 1)
+        high_age = max(ages, key=lambda age: newest_first[age].high)
+        low_age = min(ages, key=lambda age: newest_first[age].low)
+        oscillator = 100 * (low_age - high_age) / period
+        action = SignalAction.HOLD
+        if not has_position and oscillator >= 50:
+            action = SignalAction.BUY
+        elif has_position and oscillator < 0:
+            action = SignalAction.SELL
+        return TradeSignal(symbol=candles[-1].symbol, strategy_id=genome.strategy_id, action=action,
+            confidence=abs(oscillator)/100 if action != SignalAction.HOLD else 0,
+            reason=f"Aroon {period}: high {high_age} bars ago, low {low_age} bars ago, oscillator {oscillator:+.1f}.")
+
+    def _money_flow_signal(self, genome, candles, has_position):
+        window = candles[-genome.long_window:]
+        volume = sum(bar.volume for bar in window)
+        action = SignalAction.HOLD
+        confidence = 0.0
+        reason = "Chaikin Money Flow unavailable: window has no reported volume."
+        if volume > 0:
+            flow = sum(((bar.close-bar.low) - (bar.high-bar.close)) / (bar.high-bar.low) * bar.volume
+                       for bar in window if bar.high > bar.low) / volume
+            if not has_position and flow > 0.05:
+                action = SignalAction.BUY
+            elif has_position and flow < -0.05:
+                action = SignalAction.SELL
+            if action != SignalAction.HOLD:
+                confidence = min(1.0, abs(flow))
+            reason = f"Chaikin Money Flow {genome.long_window}: {flow:+.3f} with volume {volume:g}."
+        return TradeSignal(symbol=candles[-1].symbol, strategy_id=genome.strategy_id,
+            action=action, confidence=confidence, reason=reason)
 
     def _donchian_signal(self, genome, candles, has_position):
         upper = max(bar.high for bar in candles[-genome.long_window-1:-1])

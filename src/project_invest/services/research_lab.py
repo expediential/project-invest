@@ -148,7 +148,7 @@ class ResearchLab:
                     executed_genome = evolution.champion.genome
                 latest_signal = self.signal_engine.generate_signal(executed_genome, candles, has_position=True)
             else:
-                evaluations = [evolution.champion, *evolution.leaderboard]
+                evaluations = evolution.selection_candidates()
                 meta_selected, meta_reason = self.meta_strategy_selector.select(
                     evaluations,
                     strategy_registry,
