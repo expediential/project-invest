@@ -26,6 +26,8 @@ Open the HTTPS address beside **Phone viewer** and sign in as `viewer` with the 
 
 **Private patent document** · [Read the invention disclosure draft](docs/PATENT_DRAFT.md). Repository collaborators can open the draft from the GitHub About link. Filing status is unfiled.
 
+**Check a crypto paper fill.** In the dashboard's trade receipts, “Checked against 3 × 5m” means the worker reconstructed the 15-minute decision candle from that pair's shorter Binance candles. A disagreement blocks the decision. The GPU screens strategy candidates on completed training data, and the terminal reports how long the screen took. [How data, compute and paper execution fit together](docs/CRYPTO_COMPUTE.md)
+
 **Crypto quote coverage.** When a Binance spot poll fails, is delayed, or takes longer than 750 ms, the dashboard requests the exact pair from OKX, Coinbase Exchange and Gate. It displays the first valid recent observation with its venue and trade time. Switching venues starts a new chart segment. If every available observation is old, the dashboard labels the quote delayed. Paper evaluation uses completed Binance candles and can retry a second Binance endpoint on server or connection failures. If the required candles are unavailable, the pair waits.
 
 **Paper trade receipts.** The overview shows fills in the ten most recent ledger entries. For a new automatic fill, compare the reference close to the simulated price after slippage and inspect the fee, source, candle interval and opening time. Older fills can lack source metadata. A skipped or rejected order has a null fill price. **Latest decisions** explains why a paper check bought, sold or held.
