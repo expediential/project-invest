@@ -152,7 +152,9 @@ class ResearchLab:
             checked_at = utc_now()
             for trial in evolution.catalog_trials:
                 metrics = trial.validation_metrics
+                assessment = self.promotion_gate.assess(trial)
                 observed[trial.genome.strategy_id] = CatalogObservation(
+                    promotion_approved=assessment.approved, promotion_reason=assessment.reason,
                     checked_at=checked_at, last_input_candle=candles[-1].timestamp,
                     source=candles[-1].data_source, interval=self.interval,
                     validation_return=metrics.total_return if metrics else None,

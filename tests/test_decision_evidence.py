@@ -72,7 +72,7 @@ def test_concurrent_capture_creates_exactly_one_record(tmp_path):
 def test_new_families_replay_and_learn_only_after_settlement(tmp_path):
     ledger = DecisionEvidence(tmp_path,horizon=2,min_samples=4)
     engine = StrategySignalEngine()
-    families = {"aroon","chaikin_money_flow"}
+    families = {"aroon","chaikin_money_flow","roc","cci"}
     for i in range(4):
         now = START + timedelta(minutes=20*i)
         history = [bar.model_copy(update={"low":50+j/2,"open":50+j/2,"close":51+j/2,"high":51+j/2})

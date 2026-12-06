@@ -59,6 +59,16 @@ CATALOG = [
         "source": "https://www.fidelity.com/learning-center/trading-investing/technical-analysis/technical-indicator-guide/cmf",
         "rules": "Weight each close's location within its candle by reported volume over 20 bars. Enter above +0.05 and exit below −0.05. A window with no volume produces a hold.",
     },
+    {
+        "id": "roc-20", "name": "Rate of Change momentum", "family": "roc",
+        "source": "https://tulipindicators.org/roc",
+        "rules": "Compare the close with the close 20 bars earlier. Enter on a positive return and exit on a negative return. An unchanged close holds.",
+    },
+    {
+        "id": "cci-20", "name": "Commodity Channel Index trend", "family": "cci",
+        "source": "https://tulipindicators.org/cci",
+        "rules": "Measure typical price against its 20-bar mean using mean absolute deviation. Enter above +100 and exit below zero. A flat window holds.",
+    },
 ]
 
 

@@ -17,7 +17,7 @@ def test_catalog_is_complete_balanced_and_normalization_preserves_every_variant(
         for g in batch:
             effective = engine.normalize_genome(g)
             fingerprints.add((effective.family,effective.long_window,effective.entry_filter))
-    assert len(fingerprints) == len(catalog) == len({v["id"] for v in catalog}) == 240
+    assert len(fingerprints) == len(catalog) == len({v["id"] for v in catalog}) == 300
     assert catalog_genomes(30) == catalog_genomes(0)
     assert {v["id"] for v in catalog} == {v["parameters"]["strategy_id"] for v in catalog}
 

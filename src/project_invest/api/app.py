@@ -348,7 +348,7 @@ def algorithm_catalog(request: Request):
     return {"algorithms": CATALOG, "strategies":catalog_entries(),
             "rounds":report.catalog_rounds if report else {},
             "observations":report.catalog_observations if report else {},
-            "note":"Each research cycle tests eight named strategies per instrument. Walk-forward results include modeled costs."}
+            "note":"Each research cycle tests one catalog variant per method and instrument. Walk-forward results include modeled costs."}
 
 
 @app.get('/api/research/decision-evidence')

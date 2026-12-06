@@ -7,9 +7,9 @@ from project_invest.domain.models import Candle, SignalAction, StrategyFamily, S
 
 class StrategyLibrary:
     def required_bars(self, genome: StrategyGenome) -> int:
-        if genome.family == StrategyFamily.AROON:
+        if genome.family in (StrategyFamily.AROON, StrategyFamily.ROC):
             return genome.long_window + 1
-        if genome.family == StrategyFamily.CHAIKIN_MONEY_FLOW:
+        if genome.family in (StrategyFamily.CHAIKIN_MONEY_FLOW, StrategyFamily.CCI):
             return genome.long_window
         if genome.family == StrategyFamily.MACD:
             return genome.long_window * 3 + 9
@@ -25,6 +25,8 @@ class StrategyLibrary:
         candles: list[Candle],
         has_position: bool,
     ) -> TradeSignal:
+        if genome.family in (StrategyFamily.ROC, StrategyFamily.CCI):
+            return self._momentum_index_signal(genome, candles, has_position)
         if genome.family == StrategyFamily.AROON:
             return self._aroon_signal(genome, candles, has_position)
         if genome.family == StrategyFamily.CHAIKIN_MONEY_FLOW:
@@ -40,6 +42,33 @@ class StrategyLibrary:
         if genome.family == StrategyFamily.BREAKOUT:
             return self._breakout_signal(genome, candles, has_position)
         return self._trend_following_signal(genome, candles, has_position)
+
+    def _momentum_index_signal(self, genome, candles, has_position):
+        period = genome.long_window
+        if genome.family == StrategyFamily.ROC:
+            anchor = candles[-period-1].close
+            if anchor <= 0:
+                return TradeSignal(symbol=candles[-1].symbol, strategy_id=genome.strategy_id,
+                                   action=SignalAction.HOLD, confidence=0.0,
+                                   reason="Rate of change requires a positive reference close.")
+            value = (candles[-1].close - anchor) / anchor
+            entry = value > 0
+            reason = f"{period}-bar rate of change {value:+.2%}."
+        else:
+            prices = [(bar.high + bar.low + bar.close) / 3 for bar in candles[-period:]]
+            offsets = [price - prices[-1] for price in prices]
+            mean = fmean(offsets)
+            deviation = fmean(abs(offset - mean) for offset in offsets)
+            value = -mean / (0.015 * deviation) if deviation else 0.0
+            entry = value > 100
+            reason = f"{period}-bar CCI {value:+.2f}." if deviation else "CCI holds because typical price was constant."
+        action = SignalAction.HOLD
+        if has_position and value < 0:
+            action = SignalAction.SELL
+        elif not has_position and entry:
+            action = SignalAction.BUY
+        return TradeSignal(symbol=candles[-1].symbol, strategy_id=genome.strategy_id, action=action,
+                           confidence=0.7 if action != SignalAction.HOLD else 0.0, reason=reason)
 
     def _aroon_signal(self, genome, candles, has_position):
         period = genome.long_window

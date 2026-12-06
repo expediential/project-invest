@@ -40,6 +40,8 @@ class StrategyFamily(str, Enum):
     DONCHIAN = "donchian"
     AROON = "aroon"
     CHAIKIN_MONEY_FLOW = "chaikin_money_flow"
+    ROC = "roc"
+    CCI = "cci"
 
 
 class MarketRegime(str, Enum):
@@ -501,6 +503,8 @@ class SymbolResearchResult(BaseModel):
 
 
 class CatalogObservation(BaseModel):
+    promotion_approved: bool | None = None
+    promotion_reason: str | None = None
     checked_at: datetime
     last_input_candle: datetime
     source: str

@@ -25,6 +25,14 @@ from project_invest.services.strategy_catalog import catalog_genomes
 
 _worker_context = None
 
+# Keep family order stable for seeded research runs.
+REGIME_MIX = {
+    MarketRegime.TRENDING: ((StrategyFamily.TREND_FOLLOWING, StrategyFamily.BREAKOUT, StrategyFamily.MEAN_REVERSION), (60, 25, 15)),
+    MarketRegime.SIDEWAYS: ((StrategyFamily.MEAN_REVERSION, StrategyFamily.TREND_FOLLOWING, StrategyFamily.BREAKOUT), (60, 25, 15)),
+    MarketRegime.HIGH_VOL: ((StrategyFamily.BREAKOUT, StrategyFamily.TREND_FOLLOWING, StrategyFamily.MEAN_REVERSION), (45, 35, 20)),
+    MarketRegime.LOW_VOL: ((StrategyFamily.MEAN_REVERSION, StrategyFamily.TREND_FOLLOWING, StrategyFamily.BREAKOUT), (55, 30, 15)),
+}
+
 
 def _prepare_worker(engine, symbol, candles):
     # Each spawned process receives the immutable candle history once per search.
@@ -99,9 +107,9 @@ class StrategyEvolutionEngine:
             initializer=_prepare_worker, initargs=(self, symbol, candles),
         ) if workers > 1 else nullcontext(None)
         with pool_context as executor:
-            return self._evolve_population(symbol, candles, population, has_position, executor)
+            return self._evolve_population(symbol, candles, population, has_position, executor, catalog_size)
 
-    def _evolve_population(self, symbol, candles, population, has_position, executor):
+    def _evolve_population(self, symbol, candles, population, has_position, executor, catalog_size):
         retained = []
         family_best = {}
         catalog_trials = []
@@ -115,7 +123,7 @@ class StrategyEvolutionEngine:
                 new_results = (self._evaluate(symbol, candles, genome) for genome in population)
             evaluations = [*retained, *new_results]
             if generation == 0:
-                catalog_trials = evaluations[:len(catalog_genomes())]
+                catalog_trials = evaluations[:catalog_size]
             evaluations.sort(key=lambda item: item.score, reverse=True)
             for candidate in evaluations:
                 family = candidate.genome.family
@@ -238,47 +246,13 @@ class StrategyEvolutionEngine:
     def _choose_family(self, market_regime: MarketRegime | None) -> StrategyFamily:
         if self.random.random() < .2:
             return self.random.choice([StrategyFamily.BOLLINGER, StrategyFamily.MACD, StrategyFamily.DONCHIAN,
-                                       StrategyFamily.AROON, StrategyFamily.CHAIKIN_MONEY_FLOW])
+                                       StrategyFamily.AROON, StrategyFamily.CHAIKIN_MONEY_FLOW,
+                                       StrategyFamily.ROC, StrategyFamily.CCI])
         if market_regime is None:
             return self.random.choice(list(StrategyFamily))
 
-        weights = {
-            StrategyFamily.TREND_FOLLOWING: 0.33,
-            StrategyFamily.MEAN_REVERSION: 0.33,
-            StrategyFamily.BREAKOUT: 0.34,
-        }
-        if market_regime == MarketRegime.TRENDING:
-            weights = {
-                StrategyFamily.TREND_FOLLOWING: 0.6,
-                StrategyFamily.BREAKOUT: 0.25,
-                StrategyFamily.MEAN_REVERSION: 0.15,
-            }
-        elif market_regime == MarketRegime.SIDEWAYS:
-            weights = {
-                StrategyFamily.MEAN_REVERSION: 0.6,
-                StrategyFamily.TREND_FOLLOWING: 0.25,
-                StrategyFamily.BREAKOUT: 0.15,
-            }
-        elif market_regime == MarketRegime.HIGH_VOL:
-            weights = {
-                StrategyFamily.BREAKOUT: 0.45,
-                StrategyFamily.TREND_FOLLOWING: 0.35,
-                StrategyFamily.MEAN_REVERSION: 0.2,
-            }
-        elif market_regime == MarketRegime.LOW_VOL:
-            weights = {
-                StrategyFamily.MEAN_REVERSION: 0.55,
-                StrategyFamily.TREND_FOLLOWING: 0.3,
-                StrategyFamily.BREAKOUT: 0.15,
-            }
-
-        roll = self.random.random()
-        cumulative = 0.0
-        for family, weight in weights.items():
-            cumulative += weight
-            if roll <= cumulative:
-                return family
-        return self.random.choice(list(StrategyFamily))
+        families, weights = REGIME_MIX[market_regime]
+        return self.random.choices(families, weights=weights, k=1)[0]
 
     def _crossover(self, left: StrategyGenome, right: StrategyGenome) -> StrategyGenome:
         family = self.random.choice([left.family, right.family])

@@ -66,6 +66,8 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda"):
     ranges = highs - lows
     money_flow = torch.where(ranges > 0, ((close - lows) - (highs - close)) / ranges, 0.0) * volume
     entry_windows = {}
+    exact_families = {"aroon", "chaikin_money_flow", "roc", "cci"}
+    typical = (highs + lows + close) / 3 if any(g.family == "cci" for g in genomes) else None
     confirmations = {}
     if any(g.entry_filter != "none" for g in genomes):
         confirms_up = torch.zeros_like(close, dtype=torch.bool)
@@ -94,6 +96,14 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda"):
             total = volume.unfold(0, period, 1).sum(1)
             flow = money_flow.unfold(0, period, 1).sum(1)
             active[period-1:] = (total > 0) & (flow > 0.05 * total)
+        elif family == "roc" and len(close) > period:
+            active[period:] = (close[:-period] > 0) & (close[period:] > close[:-period])
+        elif family == "cci" and len(close) >= period:
+            windows = typical.unfold(0, period, 1)
+            offsets = windows - windows[:, -1:]
+            mean = offsets.mean(1)
+            deviation = (offsets - mean[:, None]).abs().mean(1)
+            active[period-1:] = (deviation > 0) & (-mean / (0.015 * deviation) > 100)
         entry_windows[key] = active
         return active
 
@@ -128,7 +138,7 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda"):
         for start in range(0, len(entries), batch_size):
             batch = entries[start:start + batch_size]
             candidates = [g for _, g in batch]
-            if family in {"aroon", "chaikin_money_flow"}:
+            if family in exact_families:
                 active = torch.stack([indicator_entries(family, g.long_window) for g in candidates])
             elif family == "bollinger":
                 means = torch.stack([rolling_mean(g.long_window) for g in candidates])
@@ -161,7 +171,7 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda"):
             else:
                 raise ValueError(f"Unsupported strategy family for candidate screening: {family}")
 
-            if family not in {"aroon", "chaikin_money_flow"}:
+            if family not in exact_families:
                 warmup = bar_index.new_tensor([max(g.long_window, g.breakout_lookback) for g in candidates])
                 active &= bar_index >= warmup[:, None]
             if any(g.entry_filter != "none" for g in candidates):

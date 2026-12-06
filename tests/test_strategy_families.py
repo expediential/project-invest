@@ -6,6 +6,32 @@ from project_invest.domain.models import Candle, SignalAction, StrategyFamily, S
 from project_invest.services.strategy_signals import StrategySignalEngine
 
 
+def test_rate_of_change_uses_exact_lag_and_holds_on_equal_prices():
+    engine = StrategySignalEngine()
+    genome = StrategyGenome(family=StrategyFamily.ROC, short_window=3, long_window=5)
+    bars = make_candles("BTC/USDT", [100, 120, 120, 120, 120, 101])
+    assert engine.generate_signal(genome, bars[:-1]).action == SignalAction.HOLD
+    assert engine.generate_signal(genome, bars).action == SignalAction.BUY
+    assert "+1.00%" in engine.generate_signal(genome, bars).reason
+    assert engine.generate_signal(genome, bars[:-1]+[bars[-1].model_copy(update={"close":100})], True).action == SignalAction.HOLD
+    assert engine.generate_signal(genome, bars[:-1]+[bars[-1].model_copy(update={"close":99})], True).action == SignalAction.SELL
+
+
+def test_cci_uses_mean_absolute_deviation_and_holds_on_flat_prices():
+    engine = StrategySignalEngine()
+    genome = StrategyGenome(family=StrategyFamily.CCI, short_window=3, long_window=5)
+    def series(prices):
+        return [bar.model_copy(update={"open":p,"high":p,"low":p,"close":p})
+                for bar,p in zip(make_candles("BTC/USDT",prices),prices,strict=True)]
+    flat = series([10]*5)
+    assert engine.generate_signal(genome, flat, True).action == SignalAction.HOLD
+    up = series([10,10,10,10,15])
+    assert engine.generate_signal(genome, up[:-1]).action == SignalAction.HOLD
+    signal = engine.generate_signal(genome, up)
+    assert signal.action == SignalAction.BUY and "+166.67" in signal.reason
+    assert engine.generate_signal(genome, series([10,10,10,10,5]), True).action == SignalAction.SELL
+
+
 def test_aroon_extreme_recency_ties_and_warmup():
     engine = StrategySignalEngine()
     genome = StrategyGenome(family=StrategyFamily.AROON,short_window=3,long_window=5)
