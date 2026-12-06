@@ -240,6 +240,14 @@ def test_full_cpu_respects_scheduler(monkeypatch):
     assert 1 <= allocated_cpus() <= 2
 
 
+def test_crypto_parallel_profile_keeps_enough_new_trials_per_generation(monkeypatch, tmp_path):
+    monkeypatch.setattr("project_invest.profiles.allocated_cpus", lambda: 48)
+    env = profile_environment("crypto", "full-cpu", tmp_path)
+    assert int(env["PROJECT_INVEST_RESEARCH_PROCESSES"]) == 48
+    population = int(env["PROJECT_INVEST_POPULATION_SIZE"])
+    assert population - population // 4 >= 48
+
+
 @pytest.mark.parametrize("gpu_ok", [True, False])
 def test_auto_uses_available_research_hardware(monkeypatch, tmp_path, gpu_ok):
     def probe():
@@ -452,6 +460,53 @@ def test_gpu_screen_never_sees_validation_or_final_holdout(tmp_path, monkeypatch
     assert seen["rows"] == rows[:480]
     assert "learned-seed" in [g.strategy_id for g in seen["population"]]
     container.close()
+
+
+def test_hybrid_screen_excludes_only_short_history_candidates_and_overlaps_cpu(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from project_invest.domain.models import StrategyFamily
+    from project_invest.services import strategy_evolution
+
+    container = configured(tmp_path, compute_mode="cuda", research_processes=2)
+    engine = container.evolution_engine
+    rows = candles(300)
+    short = StrategyGenome(family=StrategyFamily.ROC, short_window=4, long_window=10)
+    long = StrategyGenome(family=StrategyFamily.MACD, short_window=40, long_window=90)
+    assert engine.backtester.initial_training_count(len(rows), long) == 0
+    started, screen_done = Event(), Event()
+    evaluated = []
+    generated = 0
+    def candidate(regime):
+        nonlocal generated
+        generated += 1
+        return (long if generated % 2 else short).model_copy(update={"strategy_id":f"trial-{generated}"})
+
+    def evaluate(genome):
+        started.set()
+        assert screen_done.wait(10)
+        evaluated.append(genome.strategy_id)
+        return engine._evaluate("BTC/USDT", rows, genome)
+
+    def screen(training, eligible, *args):
+        assert started.wait(10)
+        assert len(eligible) == engine.population_size * 8
+        assert all(g.family == StrategyFamily.ROC for g in eligible)
+        assert training == rows[:120]  # 300 minus 60 held out, then half for training.
+        screen_done.set()
+        return [0.0] * len(eligible)
+
+    monkeypatch.setattr(engine, "_random_genome", candidate)
+    monkeypatch.setattr(strategy_evolution, "ProcessPoolExecutor",
+                        lambda max_workers, **kwargs: ThreadPoolExecutor(max_workers=max_workers))
+    monkeypatch.setattr(strategy_evolution, "_evaluate_candidate", evaluate)
+    monkeypatch.setattr("project_invest.services.compute.screen_candidates", screen)
+    try:
+        report = engine.evolve("BTC/USDT", rows)
+        assert len(set(evaluated)) == len(evaluated) == engine.population_size
+        assert [v.genome.strategy_id for v in report.catalog_trials] == [g.strategy_id for g in catalog_genomes()]
+    finally:
+        container.close()
 
 
 @pytest.mark.parametrize("interrupt_report", [False, True])

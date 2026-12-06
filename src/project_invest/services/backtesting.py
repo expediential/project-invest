@@ -145,7 +145,7 @@ class BacktestingEngine:
         initial_capital: float,
     ) -> BacktestMetrics:
         genome = self.signal_engine.normalize_genome(genome)
-        bounds = self._walk_forward_bounds(candles, genome)
+        bounds = self._walk_forward_bounds(len(candles), self.signal_engine.required_bars(genome))
         if bounds is None:
             return self._empty_metrics(initial_capital)
         required_bars, test_size, initial_train_size, validation_end = bounds
@@ -168,16 +168,16 @@ class BacktestingEngine:
 
         return self._aggregate_metrics(initial_capital, fold_metrics) if fold_metrics else self._empty_metrics(initial_capital)
 
-    def _walk_forward_bounds(self, candles, genome):
-        required_bars = self.signal_engine.required_bars(genome)
+    @staticmethod
+    def _walk_forward_bounds(bar_count, required_bars):
         minimum_total_bars = max((required_bars * 2) + 20, 80)
-        if len(candles) < minimum_total_bars:
+        if bar_count < minimum_total_bars:
             return None
 
-        test_size = max(required_bars, len(candles) // 6, 30)
-        initial_train_size = max(required_bars * 3, len(candles) // 2, 90)
-        holdout_size = max(test_size, len(candles) // 5, 20)
-        validation_end = len(candles) - holdout_size
+        test_size = max(required_bars, bar_count // 6, 30)
+        initial_train_size = max(required_bars * 3, bar_count // 2, 90)
+        holdout_size = max(test_size, bar_count // 5, 20)
+        validation_end = bar_count - holdout_size
         initial_train_size = min(initial_train_size, validation_end - max(test_size, 15))
         if initial_train_size <= required_bars:
             return None
@@ -185,20 +185,21 @@ class BacktestingEngine:
 
     def initial_training_slice(self, candles: list[Candle], genome: StrategyGenome) -> list[Candle]:
         """Screening must end before the first validation fold, after holdout removal."""
-        genome = self.signal_engine.normalize_genome(genome)
-        development = self.development_slice(candles, genome)
-        bounds = self._walk_forward_bounds(development, genome)
-        if bounds is None:
-            return []
-        return development[:bounds[2]]
+        return candles[:self.initial_training_count(len(candles), genome)]
+
+    @staticmethod
+    def _development_count(bar_count, required_bars):
+        return max(0, bar_count - max(required_bars, bar_count // 5, 20))
+
+    def initial_training_count(self, bar_count: int, genome: StrategyGenome) -> int:
+        required = self.signal_engine.required_bars(self.signal_engine.normalize_genome(genome))
+        bounds = self._walk_forward_bounds(self._development_count(bar_count, required), required)
+        return bounds[2] if bounds else 0
 
     def development_slice(self, candles: list[Candle], genome: StrategyGenome) -> list[Candle]:
         """Return data eligible for fitting/candidate comparison, excluding final holdout."""
         required_bars = self.signal_engine.required_bars(self.signal_engine.normalize_genome(genome))
-        holdout_size = max(required_bars, len(candles) // 5, 20)
-        if len(candles) <= holdout_size:
-            return []
-        return candles[:-holdout_size]
+        return candles[:self._development_count(len(candles), required_bars)]
 
     def _position_size(
         self,

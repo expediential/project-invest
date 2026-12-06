@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import random
 import multiprocessing
-import sys
+from itertools import chain
 from math import isfinite
 from time import perf_counter
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from contextlib import nullcontext
 from uuid import uuid4
 
@@ -21,6 +21,7 @@ from project_invest.domain.models import (
 from project_invest.services.backtesting import BacktestingEngine
 from project_invest.services.strategy_signals import StrategySignalEngine
 from project_invest.services.strategy_catalog import catalog_genomes
+from project_invest.services.compute import process_pool_limit
 
 
 _worker_context = None
@@ -83,33 +84,51 @@ class StrategyEvolutionEngine:
             if genome.strategy_id not in seed_ids:
                 seeds.append(genome)
                 seed_ids.add(genome.strategy_id)
-        if self.compute_mode == "cuda" and len(candles) >= 300:
-            from project_invest.services.compute import screen_candidates
-            pool = [self._random_genome(market_regime) for _ in range(self.population_size*16)]
-            training = min((self.backtester.initial_training_slice(candles, genome) for genome in pool), key=len)
-            if len(training) >= 2:
-                begin = perf_counter()
-                scores = screen_candidates(training, pool,
-                    self.backtester.fee_multiplier*10000, self.backtester.slippage_multiplier*10000)
-                if len(scores) != len(pool) or not all(isfinite(score) for score in scores):
-                    raise ValueError("Incomplete or nonfinite CUDA scores; research ranking stopped")
-                print(f"CUDA screen | {len(pool)} candidates x {len(training)} training bars in "
-                      f"{perf_counter()-begin:.3f}s | CPU validation follows", flush=True)
-                ranked = [genome for _,genome in sorted(zip(scores,pool),key=lambda pair:pair[0],reverse=True)]
-                learned_slots = (self.population_size - catalog_size) // 2
-                seeds = [*seeds[:catalog_size + learned_slots], *ranked]
-        population = self._build_initial_population(seeds, market_regime)
-        workers = min(self.processes, len(population))
-        if sys.platform == "win32":
-            workers = min(61, workers)  # Windows ProcessPoolExecutor handle limit.
+        workers = process_pool_limit(min(self.processes, self.population_size))
         pool_context = ProcessPoolExecutor(
             max_workers=workers, mp_context=multiprocessing.get_context("spawn"),
             initializer=_prepare_worker, initargs=(self, symbol, candles),
         ) if workers > 1 else nullcontext(None)
         with pool_context as executor:
-            return self._evolve_population(symbol, candles, population, has_position, executor, catalog_size)
+            pending = []
+            if self.compute_mode == "cuda":
+                pool = [self._random_genome(market_regime) for _ in range(self.population_size * 16)]
+                lengths = [self.backtester.initial_training_count(len(candles), g) for g in pool]
+                eligible = [g for g, n in zip(pool, lengths, strict=True) if n >= 2]
+                if eligible:
+                    training = candles[:min(n for n in lengths if n >= 2)]
+                    learned_slots = (self.population_size - catalog_size) // 2
+                    seeds = seeds[:catalog_size + learned_slots]
+                    print(f"Research {symbol} | CUDA screening {len(eligible)}/{len(pool)} candidates "
+                          f"on {len(training)} training bars | CPU pool {workers}", flush=True)
+                    if executor:
+                        # These seeds are guaranteed places regardless of GPU rank. Evaluate each once.
+                        with ThreadPoolExecutor(max_workers=1) as screen_thread:
+                            ranking = screen_thread.submit(self._rank_screened, training, eligible)
+                            pending = [executor.submit(_evaluate_candidate, self.signal_engine.normalize_genome(g))
+                                       for g in seeds]
+                            seeds.extend(ranking.result())
+                    else:
+                        seeds.extend(self._rank_screened(training, eligible))
+                else:
+                    print(f"Research {symbol} | No candidate has sufficient walk-forward history for GPU screening", flush=True)
+            population = self._build_initial_population(seeds, market_regime)
+            print(f"Research {symbol} | CPU validation pool {workers} | {len(population)} candidates "
+                  f"in the first of {self.generations} generations", flush=True)
+            return self._evolve_population(symbol, candles, population, has_position, executor, catalog_size, pending)
 
-    def _evolve_population(self, symbol, candles, population, has_position, executor, catalog_size):
+    def _rank_screened(self, training, candidates):
+        from project_invest.services.compute import screen_candidates
+        begin = perf_counter()
+        scores = screen_candidates(training, candidates, self.backtester.fee_multiplier * 10000,
+                                   self.backtester.slippage_multiplier * 10000)
+        if len(scores) != len(candidates) or not all(isfinite(score) for score in scores):
+            raise ValueError("Incomplete or nonfinite CUDA scores; research ranking stopped")
+        print(f"CUDA screen | {len(candidates)} candidates x {len(training)} training bars in "
+              f"{perf_counter()-begin:.3f}s", flush=True)
+        return [g for _, g in sorted(zip(scores, candidates), key=lambda item: item[0], reverse=True)]
+
+    def _evolve_population(self, symbol, candles, population, has_position, executor, catalog_size, pending):
         retained = []
         family_best = {}
         catalog_trials = []
@@ -118,10 +137,12 @@ class StrategyEvolutionEngine:
 
         for generation in range(self.generations):
             if executor:
-                new_results = executor.map(_evaluate_candidate, population)
+                remaining = executor.map(_evaluate_candidate, population[len(pending):])
+                new_results = chain((future.result() for future in pending), remaining)
             else:
                 new_results = (self._evaluate(symbol, candles, genome) for genome in population)
             evaluations = [*retained, *new_results]
+            pending = []
             if generation == 0:
                 catalog_trials = evaluations[:catalog_size]
             evaluations.sort(key=lambda item: item.score, reverse=True)
@@ -210,7 +231,7 @@ class StrategyEvolutionEngine:
         return StrategyEvaluation(
             genome=full_backtest.genome,
             metrics=full_backtest.metrics,
-            validation_metrics=validation_metrics if self.backtester.initial_training_slice(candles, genome) else None,
+            validation_metrics=validation_metrics if self.backtester.initial_training_count(len(candles), genome) else None,
             robustness_score=round(robustness_score, 6),
             score=round(score, 6),
         )

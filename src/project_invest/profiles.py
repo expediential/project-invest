@@ -1,5 +1,5 @@
 from pathlib import Path
-from project_invest.services.compute import allocated_cpus, cuda_info
+from project_invest.services.compute import allocated_cpus, cuda_info, process_pool_limit
 
 
 def profile_environment(profile: str, compute: str, root: Path):
@@ -14,12 +14,11 @@ def profile_environment(profile: str, compute: str, root: Path):
         else:
             print(f"Research compute | CUDA screening on {gpu['device']}", flush=True)
             compute = "cuda"
+    workers = process_pool_limit(min(256, allocated_cpus())) if compute in {"full-cpu", "cuda"} else 1
     overrides = {
         "PROJECT_INVEST_TRADING_LOOP_SECONDS": "60",
         "PROJECT_INVEST_COMPUTE_MODE": compute,
-        "PROJECT_INVEST_RESEARCH_PROCESSES": str(
-            min(256, allocated_cpus()) if compute in {"full-cpu", "cuda"} else 1
-        ),
+        "PROJECT_INVEST_RESEARCH_PROCESSES": str(workers),
     }
     if profile == "crypto":
         overrides.update(
@@ -43,7 +42,8 @@ def profile_environment(profile: str, compute: str, root: Path):
                 "PROJECT_INVEST_CONFIRMATION_INTERVALS": "1h",
                 "PROJECT_INVEST_TRADING_LOOP_SECONDS": "60",
                 "PROJECT_INVEST_RESEARCH_LOOP_SECONDS": "21600",
-                "PROJECT_INVEST_POPULATION_SIZE": "20",
+                # A quarter of each later generation consists of already-evaluated elites.
+                "PROJECT_INVEST_POPULATION_SIZE": str(max(20, (4 * workers + 2) // 3)),
                 "PROJECT_INVEST_GENERATIONS": "3",
                 "PROJECT_INVEST_STARTING_CAPITAL": "10000",
             }

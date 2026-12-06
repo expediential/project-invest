@@ -1,6 +1,12 @@
 """Opt-in compute: respect scheduler allocations, and fail explicitly if CUDA is absent."""
 
 import os
+import sys
+
+
+def process_pool_limit(workers):
+    # ProcessPoolExecutor on Windows reserves handles within its 63-handle wait limit.
+    return min(workers, 61) if sys.platform == "win32" else workers
 
 
 def allocated_cpus():
