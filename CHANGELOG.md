@@ -4,6 +4,10 @@ All notable changes are documented here. This project follows a Keep a Changelog
 
 ## [Unreleased]
 
+- Paper entry selection checks every validated candidate for a buy signal. Receipts report how many qualified, and a missing candle series on one pair allows other pairs to finish their checks.
+- The terminal displays the assigned Cloudflare URL while registration is pending and releases viewer credentials when the connector registers. Connection errors identify a failed URL request, DNS lookup or outbound port.
+- Reworked Market Atlas and strategy experiments for desktop and mobile. Downloads have their own interval, experiments suggest dates from stored observations, and completed runs can be compared side by side. Direct local page visits now use the launcher's sign-in.
+
 - Added same-pair cross-checks for the latest Binance decision and confirmation candles, retained constituent bars on paper receipts, and verified frozen constituents during offline decision replay. Removed automatic source attribution for unlabeled market observations.
 - Batched GPU strategy screens by family, reused channel and rolling statistics, and collected scores in a single device-to-host transfer. The terminal reports measured training-screen time.
 

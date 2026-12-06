@@ -42,3 +42,6 @@ testpaths = ["tests"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"project_invest.api" = ["templates/*.html", "templates/*.js"]

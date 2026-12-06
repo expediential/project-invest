@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Strategy experiments · Project Invest</title><!-- styles --></head>
+<body><nav aria-label="Main navigation"><strong>Project Invest</strong><a href="/">Overview</a><a href="/atlas">Market Atlas</a><a href="/research" aria-current="page">Experiments</a></nav>
+<header><h1>Strategy experiments &amp; results</h1><p>Test an idea against saved prices, then inspect how it performed on dates held back for evaluation. The automatic paper trader runs separately.</p></header>
+<main><section><div class="section-head"><h2>New experiment</h2><a href="#saved">View saved results</a></div>
+<form id="experiment"><div class="grid"><label>Test method<select id="kind"><option value="buy_hold">Buy and hold</option><option value="trend">Trend following</option><option value="volatility">Volatility sizing</option><option value="cross_market">Crypto and NSE opening gaps</option></select></label>
+<label><span id="asset-label">Saved dataset</span><select id="asset" required></select></label>
+<label class="cross-only" hidden>BTC hourly dataset<select id="btc"></select></label><label class="cross-only" hidden>ETH hourly dataset<select id="eth"></select></label>
+<label class="wide">Idea to test<input id="hypothesis" required minlength="5" maxlength="500"></label></div>
+<p id="data-status" role="status"></p><p><a href="/atlas#download">Download crypto history</a> · <a href="#equity-data">Load NSE data</a></p>
+<fieldset><legend>Evaluation dates (UTC)</legend><p>Train first, validate next, then measure the final result on the test period.</p><div class="grid">
+<label>Training starts<input id="start" type="datetime-local" step="any" required></label><label>Validation starts<input id="train" type="datetime-local" step="any" required></label>
+<label>Final test starts<input id="validation" type="datetime-local" step="any" required></label><label>End (excluded)<input id="end" type="datetime-local" step="any" required></label></div></fieldset>
+<details id="settings"><summary>Test settings</summary><div class="grid"><label class="strategy-only">Fee per trade (bps)<input id="fee" type="number" min="0" max="100" step="any" value="3"></label>
+<label class="strategy-only">Slippage (bps)<input id="slip" type="number" min="0" max="100" step="any" value="8"></label>
+<label id="lookback-label">Lookback (candles)<input id="lookback" type="number" min="5" max="120" value="20"></label>
+<label class="cross-only" hidden>Event threshold (training quantile)<input id="quantile" type="number" min="0.5" max="0.95" step="0.05" value="0.8"></label></div><p class="strategy-only"><small>One basis point (bp) is 0.01%.</small></p></details>
+<button class="primary" id="run" disabled>Run historical test</button></form><p id="status" class="notice" role="status"></p></section>
+<section id="saved"><div class="section-head"><h2>Saved results</h2><button id="reload">Refresh runs</button></div>
+<div id="attempts" role="status"></div>
+<details id="comparison" hidden><summary>Compare two completed runs</summary><div class="controls"><label>First run<select id="left"></select></label><label>Second run<select id="right"></select></label><button id="compare" disabled>Compare runs</button></div></details>
+<div id="details" hidden><h3 id="result-title" tabindex="-1"></h3><p id="result-summary" role="status"></p><dl id="result-stats" class="stats" hidden></dl>
+<figure hidden><figcaption></figcaption><svg id="chart" viewBox="0 0 1000 180" preserveAspectRatio="none" role="img" aria-label="Historical experiment observations"></svg></figure>
+<details><summary>Technical record (JSON)</summary><pre id="result"></pre></details></div><p id="result-error" class="notice" role="alert"></p></section>
+<section id="equity-data"><h2>Data preparation</h2><details id="equity-options"><summary>Download an NSE daily snapshot</summary>
+<p>The opening-gap study needs daily NSE prices plus hourly BTC and ETH history covering the same dates. Its trading calendar covers 2025.</p>
+<form id="equity" class="fields"><label>NSE symbol<input id="symbol" value="RELIANCE.NS" required></label>
+<label>From (UTC)<input id="eq-start" type="date" value="2025-01-01" required></label><label>Until (excluded, UTC)<input id="eq-end" type="date" value="2026-01-01" required></label><button>Queue equity snapshot</button></form>
+<p id="equity-status" role="status"></p></details>
+<details><summary>Dataset downloads and sign-in</summary><label>Operational token for API-only launches<input id="token" type="password" autocomplete="off" placeholder="Automatic with the local launcher"></label>
+<div class="section-head"><h3>Recent downloads</h3><button id="refresh">Refresh datasets</button></div><div id="jobs" role="status"></div></details></section></main>
+<!-- shared script --><script>
+const ideas = {buy_hold:'Holding the asset earns a positive return after costs.',trend:'Following the trend improves on buy and hold after costs.',
+  volatility:'Sizing positions by volatility reduces the largest decline.',cross_market:'Overnight crypto volatility is associated with later NSE opening gaps.'};
+const methods = Object.fromEntries([...el('kind').options].map(o => [o.value, o.textContent]));
+const dates = ['start','train','validation','end'];
+const crossMarket = () => el('kind').value === 'cross_market';
+let datasets = [], suggested = '', previousData, validRange = null, submitting = false;
+function selectedData() {
+  return (crossMarket() ? ['asset','btc','eth'] : ['asset']).map(key => datasets.find(d => d.fingerprint === el(key).value));
+}
+function checkDates() {
+  const values = dates.map(id => Date.parse(el(id).value+'Z'));
+  const ready = selectedData().every(Boolean);
+  let message = '';
+  if (!ready) message = crossMarket() ? 'Choose a daily NSE dataset and hourly BTC and ETH datasets to begin.' : 'Download a dataset to start your first experiment.';
+  else if (!validRange) message = 'The selected datasets have no overlapping price history.';
+  else if (!values.every((v, i) => Number.isFinite(v) && (!i || v > values[i-1]))) message = 'Enter four times in increasing order.';
+  else if (values[1] <= validRange[0] || values[2] >= validRange[1]) message = 'Training, validation and the final test each need saved prices.';
+  else if ((values[3]-values[0])/day > 366) message = 'Choose an evaluation window of up to 366 days.';
+  el('run').disabled = Boolean(message) || submitting;
+  el('data-status').textContent = [validRange ? 'Saved price coverage: ' + validRange.map(utcTime).join(' to ') + ' UTC.' : '', message].filter(Boolean).join(' ');
+}
+function updateDates() {
+  const rows = selectedData();
+  const key = rows.map(r => r?.fingerprint || '').join('/');
+  if (key !== previousData) {
+    previousData = key;
+    const begin = Math.max(...rows.map(r => Date.parse(r?.first_open)));
+    const end = Math.min(...rows.map(r => Date.parse(r?.last_available)));
+    validRange = end > begin ? [begin,end] : null;
+    // Use the most recent allowed window in a large snapshot. Users can edit all four boundaries.
+    const until = crossMarket() ? Math.ceil(end/day)*day : end;
+    const start = Math.max(crossMarket() ? Math.floor(begin/day)*day : begin, until - 366*day), n = until - start;
+    const split = [start,Math.round(start+n/2),Math.round(start+3*n/4),until];
+    dates.forEach((id, i) => { el(id).value = validRange ? new Date(split[i]).toISOString().slice(0,-1) : ''; });
+  }
+  checkDates();
+}
+function populateDatasets() {
+  const cross = crossMarket();
+  for (const role of ['asset','btc','eth']) {
+    const select = el(role), old = select.value;
+    const matches = datasets.filter(d => d.bar_count > 0 && (role === 'asset'
+      ? !cross || (d.instrument.asset_class === 'equity' && d.specification.interval === '1d')
+      : d.specification.interval === '1h' && d.instrument.instrument_id === 'BINANCE:SPOT:'+role.toUpperCase()+'/USDT'));
+    select.replaceChildren(...matches.map(d => new Option([d.instrument.native_symbol || d.instrument.instrument_id, d.specification.interval,
+      utcDay(d.first_open) + ' – ' + utcDay(d.last_available),
+      d.bar_count + ' candles', d.fingerprint.slice(0,8)].join(' · '),d.fingerprint)));
+    if (matches.some(d => d.fingerprint === old)) select.value = old;
+    if (!matches.length) select.add(new Option('No matching dataset',''));
+  }
+  updateDates();
+}
+async function data() {
+  try { datasets = await api('/api/atlas/datasets'); populateDatasets(); }
+  catch (e) { datasets = []; populateDatasets(); el('data-status').textContent = 'Datasets unavailable. '+e.message; }
+  try {
+    const jobs = (await api('/api/jobs')).jobs.filter(j => ['crypto_ingestion','equity_ingestion'].includes(j.job_type));
+    el('jobs').replaceChildren(...jobs.slice(0,10).map(j => element('p',[j.purpose,j.status,j.failure_reason].filter(Boolean).join(' · '))));
+    if (!jobs.length) el('jobs').textContent = 'No recent downloads.';
+  } catch (e) { el('jobs').textContent = e.message; }
+}
+function labelRun(r) { return methods[r.specification.kind] + ' · ' + r.attempt_id.slice(0,8); }
+function describe(r) {
+  const metrics = r.result?.partitions?.test?.metrics;
+  if (metrics) return 'Final test return ' + percent(metrics.total_return) + ', largest decline ' + percent(metrics.max_drawdown);
+  return (r.result?.conclusion || r.failure_reason || r.status).replaceAll('_',' ');
+}
+function show(record) {
+  el('details').hidden = false; el('result-error').textContent = '';
+  stats('result-stats',[]); plot([], '', String);
+  if (record.left && record.right) {
+    el('result-title').textContent = 'Run comparison';
+    el('result-summary').textContent = record.same_data_and_windows ? 'Both runs used the same datasets and dates.' : 'Different datasets or dates limit this comparison.';
+    stats('result-stats',[record.left,record.right].map(r => [labelRun(r),describe(r)]));
+  } else {
+    const result = record.result, test = result?.partitions?.test;
+    el('result-title').textContent = labelRun(record);
+    const notes = [record.status,record.failure_reason,result?.validation?.replaceAll('_',' '),result?.conclusion?.replaceAll('_',' '),...(result?.rejection_reasons || [])];
+    el('result-summary').textContent = notes.filter(Boolean).join(' · ');
+    if (test) {
+      stats('result-stats',[['Final test return',percent(test.metrics.total_return)],['Largest decline',percent(test.metrics.max_drawdown)],['Measured intervals',test.metrics.observations]]);
+      plot(test.equity_curve.map(p => ({time:Date.parse(p.time),value:p.equity})),'Final test portfolio value (starting value 1)',v => number.format(v));
+    } else if (result?.rows) {
+      stats('result-stats',Object.entries(result.sample_sizes || {}).map(([key,n]) => [key+' sessions',n]));
+      plot(result.rows.map(r => ({time:Date.parse(r.decision_time),value:r.absolute_gap})),'Absolute NSE opening gap',percent);
+    }
+  }
+  el('result').textContent = JSON.stringify(record,null,2);
+  el('result-title').focus();
+}
+function updateCompare() { el('compare').disabled = !el('left').value || !el('right').value || el('left').value === el('right').value; }
+function runRow(r) {
+  const row = element('div',''); row.className = 'entry';
+  const title = element('div',r.specification.hypothesis);
+  title.append(element('small',[labelRun(r),r.status,utcTime(r.created_at)+' UTC'].join(' · ')));
+  const actions = element('div',''); actions.className = 'actions';
+  const active = ['queued','running'].includes(r.status);
+  for (const action of ['Inspect',active ? 'Cancel' : 'Reproduce']) {
+    const button = element('button',action);
+    button.onclick = async () => {
+      button.disabled = true; el('result-error').textContent = '';
+      try {
+        if (action === 'Inspect') show(await api('/api/experiments/'+r.attempt_id));
+        else if (action === 'Reproduce') { show(await api('/api/experiments/'+r.attempt_id+'/reproduce',{})); await attempts(); }
+        else { await api('/api/jobs/'+r.attempt_id+'/cancel',{}); await attempts(); }
+      } catch (e) { el('result-error').textContent = action+' failed. '+e.message; }
+      finally { button.disabled = false; }
+    };
+    actions.append(button);
+  }
+  row.append(title,actions); return row;
+}
+async function attempts() {
+  try {
+    const rows = await api('/api/experiments');
+    el('attempts').replaceChildren(...rows.map(runRow));
+    if (!rows.length) el('attempts').textContent = 'No saved runs yet. Completed tests and their results will appear here.';
+    const completed = rows.filter(r => r.status === 'succeeded');
+    const oldLeft = el('left').value, oldRight = el('right').value;
+    for (const id of ['left','right']) el(id).replaceChildren(...completed.map(r => new Option(labelRun(r),r.attempt_id)));
+    if (completed.some(r => r.attempt_id === oldLeft)) el('left').value = oldLeft;
+    el('right').value = completed.some(r => r.attempt_id === oldRight) ? oldRight : completed.find(r => r.attempt_id !== el('left').value)?.attempt_id || '';
+    el('comparison').hidden = completed.length < 2; updateCompare();
+  } catch (e) { el('attempts').textContent = 'Ledger unavailable. '+e.message; el('comparison').hidden = true; }
+}
+function chooseMethod() {
+  const kind = el('kind').value, field = el('hypothesis'), cross = crossMarket();
+  if (!field.value || field.value === suggested) field.value = ideas[kind];
+  suggested = ideas[kind];
+  document.querySelectorAll('.cross-only').forEach(n => n.hidden = !cross);
+  document.querySelectorAll('.strategy-only').forEach(n => n.hidden = cross);
+  el('lookback-label').hidden = cross || kind === 'buy_hold';
+  el('asset-label').textContent = cross ? 'NSE daily dataset' : 'Saved dataset';
+  populateDatasets();
+}
+el('experiment').onsubmit = async event => {
+  event.preventDefault(); if (el('run').disabled) return;
+  submitting = true; checkDates();
+  try {
+    const roles = crossMarket() ? ['equity','btc','eth'] : ['asset'];
+    const r = await api('/api/experiments',{kind:el('kind').value,hypothesis:el('hypothesis').value,
+      datasets:Object.fromEntries(selectedData().map((r,i) => [roles[i],r.fingerprint])),
+      ...Object.fromEntries(['start','train_end','validation_end','end'].map((key,i) => [key,el(dates[i]).value+'Z'])),
+      fee_bps:+el('fee').value,slippage_bps:+el('slip').value,lookback:+el('lookback').value,event_quantile:+el('quantile').value});
+    el('status').textContent = labelRun(r)+' · '+r.status+'. See Saved results for this run.'; await attempts();
+  } catch (e) { el('status').textContent = 'Experiment submission failed. '+e.message; }
+  finally { submitting = false; checkDates(); }
+};
+el('equity').onsubmit = async event => {
+  event.preventDefault(); const button = event.target.querySelector('button'); button.disabled = true;
+  try { await api('/api/atlas/equity',{symbol:el('symbol').value.trim(),start:el('eq-start').value,end:el('eq-end').value});
+    el('equity-status').textContent='Download queued. Refresh datasets when it finishes.'; await data(); }
+  catch (e) { el('equity-status').textContent=e.message; } finally { button.disabled = false; }
+};
+el('compare').onclick = async () => {
+  try { show(await api('/api/experiments/compare?' + new URLSearchParams({left:el('left').value,right:el('right').value}))); }
+  catch (e) { el('result-error').textContent = 'Comparison failed. '+e.message; }
+};
+el('left').onchange = el('right').onchange = updateCompare;
+for (const id of ['asset','btc','eth']) el(id).onchange = updateDates;
+for (const id of dates) el(id).oninput = checkDates;
+document.querySelector('a[href="#equity-data"]').onclick = () => { el('equity-options').open = true; };
+el('kind').onchange = chooseMethod; el('refresh').onclick = data; el('reload').onclick = attempts;
+chooseMethod(); data(); attempts();
+</script></body></html>

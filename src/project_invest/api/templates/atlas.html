@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Market Atlas · Project Invest</title><!-- styles --></head>
+<body><nav aria-label="Main navigation"><strong>Project Invest</strong><a href="/">Overview</a><a href="/atlas" aria-current="page">Market Atlas</a><a href="/research">Experiments</a></nav>
+<header><h1>Market Atlas</h1><p>Explore saved market prices and download the history you need for a strategy test.</p></header>
+<main><section aria-labelledby="prices"><h2 id="prices">Price history</h2>
+<p>Choose a market and candle interval. Each candle records prices over one interval.</p>
+<div class="controls"><label>Market<select id="class"><option value="crypto_spot">Crypto spot</option><option value="equity">Indian equities</option></select></label>
+<label>Instrument<select id="instrument"></select></label><label>Candle interval<select id="interval"></select></label><button id="refresh">Refresh prices</button></div>
+<p id="metadata" role="status" class="notice">Loading instruments…</p><dl id="price-stats" class="stats" hidden></dl>
+<figure hidden><figcaption></figcaption><svg id="chart" viewBox="0 0 1000 180" preserveAspectRatio="none" role="img" aria-label="Historical closing prices"></svg></figure>
+<details id="candles" hidden><summary id="bar-count">Candle details</summary><div class="scroll"><table><thead><tr><th>Opened (UTC)</th><th>Available (UTC)</th><th>Open</th><th>High</th><th>Low</th><th>Close</th><th>Volume</th></tr></thead><tbody id="bars"></tbody></table></div></details>
+<p><small id="source"></small></p></section>
+<section aria-labelledby="download"><h2 id="download">Download crypto history</h2><p>Save completed spot candles for an experiment. Each request can contain up to 10,000 candles.</p>
+<form id="ingest"><div class="grid"><label>Spot pair<input id="pair" value="BTC/USDT" required></label>
+<label>Candle interval<select id="download-interval"></select></label><label>From (UTC)<input id="start" type="date" required></label>
+<label>Until (excluded, UTC)<input id="end" type="date" required></label></div>
+<details><summary>API-only sign-in</summary><label>Operational token<input id="token" type="password" autocomplete="off" placeholder="Automatic with the local launcher"></label></details>
+<button id="submit" class="primary">Queue download</button></form><p id="message" role="status" class="notice"></p></section>
+<section><div class="section-head"><h2>Recent downloads</h2><button id="jobs-refresh">Refresh downloads</button></div><div id="jobs" role="status"></div></section></main>
+<!-- shared script --><script>
+const intervals = {'1m':60000,'5m':300000,'15m':900000,'30m':1800000,'1h':3600000,'4h':14400000,'1d':day};
+let instruments = [], historyRequest = 0;
+function intervalOptions(select, choices, preferred) {
+  select.replaceChildren(...[...new Set(choices)].filter(key => key in intervals).map(key => new Option(key, key)));
+  if ([...select.options].some(o => o.value === preferred)) select.value = preferred;
+}
+function chooseInterval() {
+  const info = instruments.find(i => i.instrument_id === el('instrument').value);
+  intervalOptions(el('interval'), info?.resolutions || [], el('interval').value || (info?.asset_class === 'equity' ? '1d' : '1h'));
+}
+function chooseMarket() {
+  const list = instruments.filter(i => i.asset_class === el('class').value);
+  el('instrument').replaceChildren(...list.map(i => new Option(i.base_currency + (i.asset_class === 'equity' ? '' : '/' + i.quote_currency) + ' · ' + i.venue, i.instrument_id)));
+  el('interval').replaceChildren();
+  chooseInterval();
+}
+async function history() {
+  const request = ++historyRequest;
+  const info = instruments.find(i => i.instrument_id === el('instrument').value), interval = el('interval').value;
+  el('refresh').disabled = true;
+  el('bars').replaceChildren(); el('candles').hidden = true;
+  stats('price-stats', []); plot([], '', String);
+  el('source').textContent = '';
+  el('metadata').textContent = 'Reading saved prices…';
+  try {
+    if (!info || !interval) throw Error('No instruments or intervals are configured for this market.');
+    const data = await api('/api/atlas/history?' + new URLSearchParams({instrument: info.instrument_id, interval}));
+    if (request !== historyRequest) return;
+    const bars = data.bars, latest = bars.at(-1);
+    el('metadata').textContent = latest ? '' : (info.asset_class === 'equity'
+      ? 'No prices saved for this instrument and interval. Try another interval or instrument.'
+      : 'No prices saved for this pair and interval. Queue a download below, then refresh prices.');
+    el('source').textContent = info.venue + ' · ' + info.provider + ' · ' + data.warning;
+    if (!latest) return;
+    stats('price-stats', [['Last close',number.format(latest.close) + ' ' + info.quote_currency],['Last candle opened (UTC)',utcTime(latest.open_time)],
+      ['Candles loaded', bars.length],['Missing intervals',data.missing_intervals_between_bars ?? 'Unverified']]);
+    plot(bars.map(b => ({time:Date.parse(b.open_time),value:b.close})), 'Closing price (' + info.quote_currency + ')',
+      v => number.format(v), info.asset_class === 'crypto_spot' ? intervals[interval] : Infinity);
+    const recent = bars.slice(-200).reverse();
+    el('bar-count').textContent = 'Inspect recent candles (' + recent.length + ')';
+    el('bars').replaceChildren(...recent.map(b => {
+      const row = document.createElement('tr');
+      for (const v of [utcTime(b.open_time), utcTime(b.available_at), ...[b.open,b.high,b.low,b.close,b.volume].map(n => number.format(n))])
+        row.append(element('td', v));
+      return row;
+    }));
+    el('candles').hidden = false;
+  } catch (error) {
+    if (request === historyRequest) el('metadata').textContent = 'History unavailable. ' + error.message;
+  } finally { if (request === historyRequest) el('refresh').disabled = false; }
+}
+async function jobs() {
+  try {
+    const data = await api('/api/jobs'), rows = data.jobs.filter(j => j.job_type === 'crypto_ingestion');
+    el('jobs').replaceChildren(...rows.map(j => {
+      const row = element('div', ''); row.className = 'entry';
+      const title = element('div', j.purpose); title.append(element('small', [j.status, j.failure_reason].filter(Boolean).join(' · '))); row.append(title);
+      if (j.result_reference?.startsWith('atlas-dataset:')) {
+        const link = element('a','Dataset details'); link.href = '/api/atlas/datasets/' + encodeURIComponent(j.result_reference.split(':')[1]); row.append(link);
+      }
+      return row;
+    }));
+    if (!rows.length) el('jobs').textContent = 'No recent crypto downloads.';
+  } catch (error) { el('jobs').textContent = 'Downloads unavailable. ' + error.message; }
+}
+el('ingest').onsubmit = async event => {
+  event.preventDefault();
+  el('submit').disabled = true;
+  try {
+    if (el('end').value <= el('start').value) throw Error('Choose an end date after the start date.');
+    await api('/api/atlas/ingest', {pair:el('pair').value.trim(), interval:el('download-interval').value,
+      start:el('start').value+'T00:00:00Z', end:el('end').value+'T00:00:00Z'});
+    el('message').textContent = 'Download queued. Follow it in Recent downloads, then refresh prices when it finishes.';
+    await jobs();
+  } catch (error) { el('message').textContent = error.message; }
+  finally { el('submit').disabled = false; }
+};
+el('class').onchange = () => { chooseMarket(); history(); };
+el('instrument').onchange = () => { chooseInterval(); history(); };
+el('interval').onchange = el('refresh').onclick = history;
+el('jobs-refresh').onclick = jobs;
+intervalOptions(el('download-interval'), Object.keys(intervals), '1h');
+el('end').value = utcDay(Date.now()); el('start').value = utcDay(Date.now()-7*day);
+(async () => {
+  try { instruments = await api('/api/atlas/instruments'); chooseMarket(); await history(); }
+  catch (error) { el('metadata').textContent = 'Instrument list unavailable. ' + error.message; }
+})();
+jobs();
+</script></body></html>

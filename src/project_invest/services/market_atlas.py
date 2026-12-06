@@ -86,9 +86,14 @@ class MarketAtlas:
 
     def datasets(self, limit: int = 100) -> list[dict]:
         with self.connection() as db:
-            rows = db.execute("SELECT fingerprint,payload FROM datasets ORDER BY rowid DESC LIMIT ?", (limit,)).fetchall()
-        return [{"fingerprint": key, "instrument": (data := json.loads(payload))["instrument"],
-                 "specification": data["specification"], "bar_count": len(data["bars"])} for key, payload in rows]
+            rows = db.execute("""
+                SELECT fingerprint, json_extract(payload, '$.instrument'), json_extract(payload, '$.specification'),
+                       json_array_length(payload, '$.bars'), json_extract(payload, '$.bars[0].open_time'),
+                       json_extract(payload, '$.bars[#-1].available_at')
+                FROM datasets ORDER BY rowid DESC LIMIT ?""", (limit,)).fetchall()
+        return [{"fingerprint": key, "instrument": json.loads(instrument), "specification": json.loads(spec),
+                 "bar_count": count, "first_open": first, "last_available": last}
+                for key, instrument, spec, count, first, last in rows]
 
     async def ingest(self, specification: dict) -> str:
         spec = IngestionSpec.model_validate(specification)

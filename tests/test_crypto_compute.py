@@ -264,6 +264,23 @@ def test_process_parallel_evolution_matches_serial_metrics(tmp_path):
     container.close()
 
 
+def test_local_launcher_signs_in_direct_research_page_visits(tmp_path, monkeypatch):
+    import project_invest.api.app as api
+
+    container = configured(tmp_path, api_auth_token="local-test-token",
+                           job_executor_enabled=False, runtime_monitor_enabled=False)
+    monkeypatch.setattr(api, "build_container", lambda _: container)
+    monkeypatch.setenv("PROJECT_INVEST_AUTO_LOCAL_DASHBOARD_AUTH", "true")
+    with TestClient(api.app) as client:
+        for route in ("/atlas", "/research"):
+            client.cookies.clear()
+            page = client.get(route)
+            assert page.status_code == 200 and "HttpOnly" in page.headers["set-cookie"]
+            assert "local-test-token" not in page.text
+            assert client.post("/api/atlas/equity", json={"symbol": "TCS.NS", "start": "2025-01-01",
+                               "end": "2025-02-01"}).json()["detail"] == "LOCAL-LITE is disabled"
+
+
 def test_remote_login_protects_reads_and_operations(tmp_path, monkeypatch):
     import project_invest.api.app as api
 

@@ -261,8 +261,17 @@ def require_operational_access(request: Request) -> None:
         raise HTTPException(status_code=403, detail="Invalid operational credentials.")
 
 
-install_atlas_routes(app, require_operational_access)
-install_experiment_routes(app, require_operational_access)
+def local_page(request: Request, html: str) -> HTMLResponse:
+    response = HTMLResponse(html)
+    token = get_container(request).settings.api_auth_token
+    if _auto_local_dashboard_auth_enabled(request) and token is not None:
+        response.set_cookie(key=_LOCAL_AUTH_COOKIE, value=token.get_secret_value(),
+                            httponly=True, samesite="strict", path="/api")
+    return response
+
+
+install_atlas_routes(app, require_operational_access, local_page)
+install_experiment_routes(app, require_operational_access, local_page)
 from project_invest.api.remote import install_remote_auth
 install_remote_auth(app, get_container, require_operational_access, _LOCAL_AUTH_COOKIE)
 
@@ -295,27 +304,15 @@ def resolve_interval(request: Request, requested_interval: str | None) -> str:
 async def dashboard(request: Request) -> HTMLResponse:
     container = get_container(request)
     auto_local_auth = _auto_local_dashboard_auth_enabled(request) and container.settings.api_auth_token is not None
-    response = HTMLResponse(render_home(container.settings.app_name, auto_local_auth=auto_local_auth,
+    return local_page(request, render_home(container.settings.app_name, auto_local_auth=auto_local_auth,
         remote_auth=container.settings.remote_auth_required))
-    if auto_local_auth:
-        response.set_cookie(
-            key=_LOCAL_AUTH_COOKIE,
-            value=container.settings.api_auth_token.get_secret_value(),
-            httponly=True,
-            samesite="strict",
-            path="/api",
-        )
-    return response
 
 
 @app.get("/terminal", response_class=HTMLResponse)
 async def detailed_terminal(request: Request):
-    response = await dashboard(request)
     container = get_container(request)
-    response.body = render_dashboard(container.settings.app_name,
-        auto_local_auth=_auto_local_dashboard_auth_enabled(request) and container.settings.api_auth_token is not None).encode()
-    response.headers["content-length"] = str(len(response.body))
-    return response
+    return local_page(request, render_dashboard(container.settings.app_name,
+        auto_local_auth=_auto_local_dashboard_auth_enabled(request) and container.settings.api_auth_token is not None))
 
 
 @app.get("/api/trading/insights")
