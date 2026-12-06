@@ -136,11 +136,11 @@ class TradingLab:
         for symbol in active_symbols:
             try:
                 provider_name, candles = await self.ingestion.ingest_symbol(symbol, self.interval, self.lookback_bars)
+                candles = self._completed_candles(candles, self.interval)
+                self._assert_tradable_market_data(symbol, candles)
             except MarketDataProviderError as exc:
                 symbol_data_errors[symbol] = str(exc)[:200]
                 continue
-            candles = self._completed_candles(candles, self.interval)
-            self._assert_tradable_market_data(symbol, candles)
             features = self.feature_engine.build_feature_rows(candles)
             self.feature_repository.store_features(symbol, self.interval, features)
             latest_feature = features[-1] if features else None
@@ -191,16 +191,28 @@ class TradingLab:
                         adjustment = exact.get(genome.strategy_id, closed.get(family, 0)) + shadow_bias.get(family, 0)
                         if adjustment:
                             strategy_bias[genome.strategy_id] = adjustment
+                    approved = [item for item in evaluations if self.promotion_gate.assess(item).approved]
+                    signals = {item.genome.strategy_id: self.signal_engine.generate_signal(
+                        item.genome, candles, has_position=False) for item in approved}
+                    entries = [item for item in approved if signals[item.genome.strategy_id].action == SignalAction.BUY]
                     meta_selected, meta_reason = self.meta_strategy_selector.select(
-                        [item for item in evaluations if self.promotion_gate.assess(item).approved] or evaluations,
+                        entries or approved or evaluations,
                         strategy_registry,
                         market_regime,
                         strategy_bias=strategy_bias,
                     )
                     selected = meta_selected or evolution.champion
                     executed_genome = selected.genome
-                    raw_signal = self.signal_engine.generate_signal(executed_genome, candles, has_position=False)
+                    raw_signal = signals.get(executed_genome.strategy_id) or self.signal_engine.generate_signal(
+                        executed_genome, candles, has_position=False)
                     latest_signal = self.promotion_gate.apply(selected, raw_signal)
+                    if not approved and latest_signal.action == SignalAction.HOLD:
+                        failure = self.promotion_gate.assess(selected).reason
+                        latest_signal = latest_signal.model_copy(update={"reason":
+                            f"No validated entry strategy (0 of {len(evaluations)} approved). Top candidate: {failure}"})
+                    elif approved and not entries:
+                        latest_signal = latest_signal.model_copy(update={"reason":
+                            f"Waiting for an entry from {len(approved)} validated strategies. {raw_signal.reason}"})
                     evolution = evolution.model_copy(
                         update={
                             "meta_selected": meta_selected,
@@ -443,11 +455,11 @@ class TradingLab:
 
     def _assert_tradable_market_data(self, symbol: str, candles: list[Candle]) -> None:
         if not candles:
-            raise RuntimeError(f"{symbol}: no market data is available for paper execution.")
+            raise MarketDataProviderError(f"{symbol}: no completed market data is available for paper execution.")
         if any(candle.data_source == "mock" for candle in candles) and not self.allow_mock_data:
-            raise RuntimeError(f"{symbol}: mock-origin data is not eligible for paper execution.")
+            raise MarketDataProviderError(f"{symbol}: mock-origin data is not eligible for paper execution.")
         if any(candle.data_source == "unknown" for candle in candles) and not self.allow_mock_data:
-            raise RuntimeError(f"{symbol}: market-data provenance is unknown; paper execution is blocked.")
+            raise MarketDataProviderError(f"{symbol}: market-data provenance is unknown; paper execution is blocked.")
 
     def _completed_candles(self, candles: list[Candle], interval: str) -> list[Candle]:
         seconds = RESOLUTIONS.get(interval)

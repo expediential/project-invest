@@ -110,6 +110,14 @@ def test_automatic_crypto_worker_fills_with_one_unavailable_pair(tmp_path, monke
     if not finalist_only:
         evolution.champion = candidate
         evolution.leaderboard = [candidate]
+    else:
+        # Both pass promotion. The higher-ranked reversion strategy holds in this uptrend.
+        idle = candidate.model_copy(deep=True)
+        idle.genome.strategy_id = "higher-ranked-hold"
+        idle.genome.family = StrategyFamily.BOLLINGER
+        idle.score = candidate.score + 10
+        evolution.champion = idle
+        evolution.leaderboard = [idle]
     # A saved research fixture and deterministic prices, with production signal, risk and execution gates.
     research_order = ExecutionOrder(mode="paper", symbol="BTC/USDT", action="HOLD", status="SKIPPED",
         quantity=0, requested_price=0, fill_price=0, fee_paid=0, note="Research", strategy_id=candidate.genome.strategy_id)
@@ -122,6 +130,8 @@ def test_automatic_crypto_worker_fills_with_one_unavailable_pair(tmp_path, monke
 
     async def ingest(symbol, interval, lookback):
         if symbol == "ETH/USDT":
+            if finalist_only:
+                return "mock", []
             raise MarketDataProviderError("Fixture feed unavailable")
         step = timedelta(minutes=15 if interval == "15m" else 60)
         rows = []
@@ -196,6 +206,26 @@ def test_catalog_families_execute_and_backtest_fractional_positions(tmp_path):
     result = container.backtester.run("BTC/USDT", rows, catalog_genomes()[0], 10000)
     assert result.trades and all(0 < trade.quantity < 1 for trade in result.trades)
     container.close()
+
+
+def test_paper_check_explains_when_research_has_no_validated_candidate(tmp_path, monkeypatch):
+    container = configured(tmp_path, trading_interval="15m")
+    lab = container.trading_lab
+    rows = candles(100)
+
+    async def ingest(symbol, interval, lookback):
+        return "mock", rows
+
+    monkeypatch.setattr(lab.ingestion, "ingest_symbol", ingest)
+    try:
+        bootstrap = asyncio.run(lab.run_cycle(["BTC/USDT"]))
+        container.storage.save_latest_report(bootstrap, stream="research")
+        checked = asyncio.run(lab.run_cycle(["BTC/USDT"]))
+        assert "0 of 1 approved" in checked.results[0].latest_order.note
+        assert "Walk-forward validation is missing" in checked.results[0].latest_order.note
+        assert not container.storage.load_trades()
+    finally:
+        container.close()
 
 
 def test_full_cpu_respects_scheduler(monkeypatch):

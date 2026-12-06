@@ -6,6 +6,10 @@ From an installed Windows checkout, run `.\run-crypto.cmd`. Keep the terminal op
 
 Automatic compute probes the GPU with a CUDA operation. A working CUDA device screens candidate strategies and CPU workers run independent backtests. On a CPU-only installation, research uses the available CPU allocation. The pool starts at most one worker per candidate, and each worker receives the candle history once per symbol search. Market updates and paper checks follow the configured candle schedule.
 
+The terminal's **Whole PC CPU** percentage measures usage across all programs and cores. A paper check can finish in seconds and then sleep until the next check. For a flat position, the worker checks each validated strategy for an entry, ranks the ones signaling a buy, then applies confirmation and risk checks. A receipt showing **0 approved** gives the top candidate's validation failure.
+
+The phone viewer shows **URL assigned** as soon as Cloudflare returns the temporary address. Wait for **Connected** and the terminal login before opening it. If the connector reports a port 7844 error, the host network needs outbound access to Cloudflare on that port (UDP for QUIC, TCP for HTTP/2). The paper workers continue independently. For a phone on the same private network, keep the host running and launch `.\phone-crypto.cmd` in a second terminal. [Cloudflare Tunnel firewall requirements](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/tunnel-with-firewall/)
+
 Workers now send heartbeats while idle and the launcher restarts failed/stale workers. Closing a paper position wakes research within the five-second event poll; completed research wakes a fresh trading check. A fill journal and stored candle provenance prevent interrupted cycles from simply replaying a completed candle. Read [automatic operation and its limits](AUTOMATIC_RUNTIME.md).
 
 ```powershell
