@@ -3,6 +3,8 @@ from __future__ import annotations
 import random
 import multiprocessing
 import sys
+from math import isfinite
+from time import perf_counter
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import nullcontext
 from uuid import uuid4
@@ -78,8 +80,13 @@ class StrategyEvolutionEngine:
             pool = [self._random_genome(market_regime) for _ in range(self.population_size*16)]
             training = min((self.backtester.initial_training_slice(candles, genome) for genome in pool), key=len)
             if len(training) >= 2:
+                begin = perf_counter()
                 scores = screen_candidates(training, pool,
                     self.backtester.fee_multiplier*10000, self.backtester.slippage_multiplier*10000)
+                if len(scores) != len(pool) or not all(isfinite(score) for score in scores):
+                    raise ValueError("Incomplete or nonfinite CUDA scores; research ranking stopped")
+                print(f"CUDA screen | {len(pool)} candidates x {len(training)} training bars in "
+                      f"{perf_counter()-begin:.3f}s | CPU validation follows", flush=True)
                 ranked = [genome for _,genome in sorted(zip(scores,pool),key=lambda pair:pair[0],reverse=True)]
                 learned_slots = (self.population_size - catalog_size) // 2
                 seeds = [*seeds[:catalog_size + learned_slots], *ranked]

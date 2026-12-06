@@ -43,7 +43,7 @@ def cuda_info():
 def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda"):
     """Training-only indicator exposure screen, not the execution simulator or a promotion gate.
 
-    All candidates still pass the ordinary cost-aware walk-forward simulator afterwards.
+    Selected candidates still pass the ordinary cost-aware walk-forward simulator afterwards.
     Processing is chunked so the candidate count does not allocate unbounded GPU memory.
     """
     import torch
@@ -54,20 +54,15 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda"):
         return []
     if len(candles) < 2:
         raise ValueError("Candidate screening requires at least two candles")
-    close = torch.tensor(
-        [bar.close for bar in candles], dtype=torch.float64, device=device
+    close, highs, lows, volume = torch.tensor(
+        [[b.close for b in candles], [b.high for b in candles], [b.low for b in candles],
+         [b.volume for b in candles]], dtype=torch.float64, device=device
     )
     returns = close[1:] / close[:-1] - 1
     sums = torch.cat(
-        [torch.zeros(1, device=device, dtype=close.dtype), close.cumsum(0)]
+        [close.new_zeros(1), (close-close[0]).cumsum(0)]
     )
-    squares = torch.cat(
-        [torch.zeros(1, device=device, dtype=close.dtype), (close * close).cumsum(0)]
-    )
-    cache = {}
-    highs = close.new_tensor([bar.high for bar in candles])
-    lows = close.new_tensor([bar.low for bar in candles])
-    volume = close.new_tensor([bar.volume for bar in candles])
+    averages, deviations = {}, {}
     ranges = highs - lows
     money_flow = torch.where(ranges > 0, ((close - lows) - (highs - close)) / ranges, 0.0) * volume
     entry_windows = {}
@@ -102,57 +97,82 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda"):
         entry_windows[key] = active
         return active
 
-    def moments(window):
-        if window not in cache:
+    def rolling_mean(window):
+        if window not in averages:
             mean = torch.zeros_like(close)
+            if len(close) >= window:
+                mean[window - 1 :] = (sums[window:] - sums[:-window]) / window + close[0]
+            averages[window] = mean
+        return averages[window]
+
+    def rolling_std(window):
+        if window not in deviations:
             std = torch.zeros_like(close)
             if len(close) >= window:
-                mean[window - 1 :] = (sums[window:] - sums[:-window]) / window
-                variance = (squares[window:] - squares[:-window]) / window - mean[
-                    window - 1 :
-                ] ** 2
-                std[window - 1 :] = variance.clamp_min(0).sqrt()
-            cache[window] = mean, std
-        return cache[window]
+                std[window-1:] = close.unfold(0, window, 1).std(1, correction=0)
+            deviations[window] = std
+        return deviations[window]
 
-    scores = []
+    # Keep the time axis and reusable indicator series resident on the device.
+    # Candidates in the same family share one expression over a matrix of bars.
+    groups = {}
+    for index, genome in enumerate(genomes):
+        groups.setdefault(genome.family.value, []).append((index, genome))
+    batch_size = max(1, min(256, 2_000_000 // len(candles)))
+    bar_index = torch.arange(len(candles), device=device)
+    channels = {}
+    unfiltered = torch.ones_like(close, dtype=torch.bool)
     cost = (fee_bps + slippage_bps) / 10000
-    for start in range(0, len(genomes), 128):
-        exposures = []
-        for genome in genomes[start : start + 128]:
-            short, _ = moments(genome.short_window)
-            long, std = moments(genome.long_window)
-            family = genome.family.value
-            if family == "bollinger":
-                active = close < long - 2 * std
+    indices, scores = [], []
+    for family, entries in groups.items():
+        for start in range(0, len(entries), batch_size):
+            batch = entries[start:start + batch_size]
+            candidates = [g for _, g in batch]
+            if family in {"aroon", "chaikin_money_flow"}:
+                active = torch.stack([indicator_entries(family, g.long_window) for g in candidates])
+            elif family == "bollinger":
+                means = torch.stack([rolling_mean(g.long_window) for g in candidates])
+                spread = torch.stack([rolling_std(g.long_window) for g in candidates])
+                active = close < means - 2 * spread
             elif family == "mean_reversion":
-                active = close < short * (1 - genome.mean_reversion_threshold)
+                short = torch.stack([rolling_mean(g.short_window) for g in candidates])
+                threshold = close.new_tensor([1 - g.mean_reversion_threshold for g in candidates])
+                active = close < short * threshold[:, None]
             elif family in {"breakout", "donchian"}:
-                prior = torch.full_like(close, float("inf"))
-                window = genome.long_window if family == "donchian" else genome.breakout_lookback
+                windows = [g.long_window if family == "donchian" else g.breakout_lookback for g in candidates]
                 values = highs if family == "donchian" else close
-                if len(close) > window:
-                    prior[window:] = values[:-1].unfold(0, window, 1).amax(1)
-                active = close > prior * (1 + (0 if family == "donchian" else genome.breakout_buffer))
-            elif family in {"aroon", "chaikin_money_flow"}:
-                active = indicator_entries(family, genome.long_window)
+                for window in set(windows):
+                    key = (family, window)
+                    if key not in channels:
+                        prior = torch.full_like(close, float("inf"))
+                        if len(close) > window:
+                            prior[window:] = values[:-1].unfold(0, window, 1).amax(1)
+                        channels[key] = prior
+                levels = torch.stack([channels[family, w] for w in windows])
+                if family == "breakout":
+                    levels *= close.new_tensor([1 + g.breakout_buffer for g in candidates])[:, None]
+                active = close > levels
+            elif family in {"trend_following", "macd"}:
+                # MACD screening uses the documented MA-spread proxy.
+                short = torch.stack([rolling_mean(g.short_window) for g in candidates])
+                long = torch.stack([rolling_mean(g.long_window) for g in candidates])
+                threshold = close.new_tensor([1 + g.momentum_threshold / 28 for g in candidates])
+                active = short > long * threshold[:, None]
             else:
-                # MA spread is deliberately only a proxy for MACD in this screen.
-                active = short > long * (1 + genome.momentum_threshold / 28)
+                raise ValueError(f"Unsupported strategy family for candidate screening: {family}")
+
             if family not in {"aroon", "chaikin_money_flow"}:
-                active[: max(genome.long_window, genome.breakout_lookback)] = False
-            if genome.entry_filter != "none":
-                active = active & confirmations[genome.entry_filter]
-            exposures.append(active.to(close.dtype))
-        positions = torch.stack(exposures)[:, :-1]
-        previous = torch.cat(
-            [
-                torch.zeros((len(exposures), 1), device=device, dtype=close.dtype),
-                positions[:, :-1],
-            ],
-            dim=1,
-        )
-        net = positions * returns - (positions - previous).abs() * cost
-        score = net.mean(1) / (net.std(1, correction=0) + 1e-12)
-        scores.extend(score.cpu().tolist())
-    return scores
+                warmup = bar_index.new_tensor([max(g.long_window, g.breakout_lookback) for g in candidates])
+                active &= bar_index >= warmup[:, None]
+            if any(g.entry_filter != "none" for g in candidates):
+                active &= torch.stack([confirmations.get(g.entry_filter, unfiltered) for g in candidates])
+            positions = active[:, :-1].to(close.dtype)
+            previous = torch.nn.functional.pad(positions[:, :-1], (1, 0))
+            net = positions * returns - (positions - previous).abs() * cost
+            scores.append(net.mean(1) / (net.std(1, correction=0) + 1e-12))
+            indices.extend(i for i, _ in batch)
+
+    ordered = [0.0] * len(genomes)
+    for index, score in zip(indices, torch.cat(scores).cpu().tolist(), strict=True):
+        ordered[index] = score
+    return ordered

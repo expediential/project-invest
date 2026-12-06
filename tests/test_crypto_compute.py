@@ -311,6 +311,30 @@ def test_new_tensor_screens_match_signal_engine_entry_scores():
     assert screen_candidates(rows,genomes,3,8,device="cpu") == pytest.approx(expected)
 
 
+def test_bollinger_screen_preserves_small_price_variation_and_candidate_order():
+    pytest.importorskip("torch")
+    from statistics import fmean, pstdev
+    rows = candles(144)
+    prices = [1e9 + (0.04 if i % 17 == 0 else -0.20 if i % 19 == 0 else 0.01) for i in range(len(rows))]
+    rows = [bar.model_copy(update={"open":p, "high":p+.01, "low":p-.01, "close":p})
+            for bar,p in zip(rows, prices, strict=True)]
+    genomes = catalog_genomes()
+    bollinger = next(g for g in genomes if g.family.value == "bollinger")
+    previous, returns = 0, []
+    for i in range(len(prices)-1):
+        window = prices[max(0,i-bollinger.long_window+1):i+1]
+        active = int(i >= max(bollinger.long_window, bollinger.breakout_lookback)
+                     and prices[i] < fmean(window) - 2*pstdev(window))
+        returns.append(active*(prices[i+1]/prices[i]-1) - abs(active-previous)*.0011)
+        previous = active
+    assert any(returns)
+    single = screen_candidates(rows, genomes, 3, 8, device="cpu")
+    assert single[genomes.index(bollinger)] == pytest.approx(fmean(returns)/(pstdev(returns)+1e-12))
+    batch = [bollinger]*257 + list(reversed(genomes)) + genomes
+    assert screen_candidates(rows, batch, 3, 8, device="cpu") == pytest.approx(
+        [single[genomes.index(bollinger)]]*257 + list(reversed(single)) + single)
+
+
 def test_cuda_evolution_runs_cpu_validation_after_screening(tmp_path):
     torch = pytest.importorskip("torch")
     if not torch.cuda.is_available():
