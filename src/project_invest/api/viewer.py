@@ -74,24 +74,38 @@ def create_viewer(client: httpx.AsyncClient, password: str) -> FastAPI:
 
 def _report_tunnel(output, password):
     url = None
-    registered = announced = warned = False
+    registered = announced = False
+    last_error = None
     for line in output:
         match = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com\b", line, re.IGNORECASE)
-        if match:
+        if match and match.group() != url:
             url = match.group()
+            if not registered:
+                print(f"Phone viewer | URL assigned, waiting for connection | {url}", flush=True)
         if "Registered tunnel connection" in line:
             registered = True
-            warned = False
+            last_error = None
         elif "connection terminated" in line.lower() or "failed to serve tunnel connection" in line.lower():
             if announced:
-                print("Phone viewer | Reconnecting to Cloudflare...", flush=True)
+                print(f"Phone viewer | Reconnecting | {url}", flush=True)
             registered = announced = False
         if registered and url and not announced:
             print(f"Phone viewer | Connected | {url}\nUsername: viewer\nSession password: {password}", flush=True)
             announced = True
-        elif " ERR " in line and not registered and not warned:
-            print("Phone viewer | Cloudflare reported a connection error. Check the host's DNS and outbound access on port 7844.", flush=True)
-            warned = True
+        elif not registered:
+            lower = line.lower()
+            if "failed to request quick tunnel" in lower:
+                detail = "Cloudflare could not assign a public URL"
+            elif ("7844" in lower or "quic" in lower) and any(word in lower for word in ("error", "failed", "timeout")):
+                detail = "Cannot reach Cloudflare on port 7844"
+            elif "lookup " in lower and ("error" in lower or "failed" in lower or "timeout" in lower):
+                detail = "Cloudflare DNS lookup failed"
+            else:
+                continue
+            if detail != last_error:
+                print(f"Phone viewer | {detail}. Retrying" + (f" | {url}" if url else ""), flush=True)
+                last_error = detail
+    return last_error
 
 
 async def run_viewer(host_port: int, lan=False, address=None):
@@ -135,7 +149,8 @@ async def run_viewer(host_port: int, lan=False, address=None):
                     reporting = asyncio.create_task(asyncio.to_thread(_report_tunnel, tunnel.stdout, password))
                     await asyncio.wait((serving, reporting), return_when=asyncio.FIRST_COMPLETED)
                     if not serving.done():
-                        raise SystemExit("Phone viewer | Disconnected from Cloudflare.")
+                        reason = reporting.result() or "Disconnected from Cloudflare"
+                        raise SystemExit(f"Phone viewer | Offline | {reason}")
             finally:
                 server.should_exit = True
                 _stop_process(tunnel)

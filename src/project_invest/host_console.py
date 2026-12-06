@@ -54,7 +54,7 @@ class HostConsole:
             table.add_column(style="bold cyan", no_wrap=True)
             table.add_column(ratio=1)
             table.add_row("Local dashboard", self.local_url)
-            table.add_row("Compute", Text(f"{self.compute}  |  Host CPU {psutil.cpu_percent():g}%"))
+            table.add_row("Compute", Text(f"{self.compute}  |  Whole PC CPU {psutil.cpu_percent():g}%"))
             table.add_row("Workers", Text(self.workers))
             table.add_row("Phone viewer", Text(self.phone))
             if self.password:

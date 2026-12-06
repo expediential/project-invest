@@ -58,12 +58,16 @@ def test_connector_receives_only_the_authenticated_loopback_viewer(monkeypatch):
     asyncio.run(exercise())
 
 
-def test_terminal_shows_link_only_after_registration_and_clears_stale_credentials(capsys):
+def test_terminal_distinguishes_assigned_link_from_connected_viewer(capsys):
     address = "https://test-viewer.trycloudflare.com"
     session = "test-only-password"
     def output():
         yield f"INF Your quick Tunnel: {address}"
-        assert capsys.readouterr().out == ""
+        pending = capsys.readouterr().out
+        assert address in pending and "waiting for connection" in pending and session not in pending
+        yield 'ERR Unable to establish connection: dial tcp edge:7844: i/o timeout'
+        failure = capsys.readouterr().out
+        assert address in failure and "7844" in failure and session not in failure
         yield "INF Registered tunnel connection"
     _report_tunnel(output(), session)
     connected = capsys.readouterr().out
