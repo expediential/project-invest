@@ -21,6 +21,7 @@ PAGE = r'''<!doctype html><html lang="en" data-view="__VIEW__"><meta charset="ut
 html[data-view="viewer"] .host-only{display:none!important}:root{color-scheme:dark;--bg:#101014;--card:#202025;--border:#3a3942;--text:#f4f3f7;--muted:#aaa7b5;--lime:#ddff8c;--purple:#b59cff}*{box-sizing:border-box}body{margin:0;color:var(--text);font-family:Inter,'Segoe UI',sans-serif;background:radial-gradient(ellipse at 0 90%,#38214e 0,transparent 45%),radial-gradient(ellipse at 100% 0,#49322a 0,transparent 45%),#09090d;min-height:100vh;padding:32px}
 .shell{max-width:1390px;margin:auto;border:1px solid #57515f;border-radius:24px;overflow:hidden;background:linear-gradient(140deg,#201820,#101014 30%);box-shadow:0 22px 80px #0007}header{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:25px 30px;border-bottom:1px solid var(--border)}.brand{font-size:21px;font-weight:750;letter-spacing:-.7px}.brand span{color:var(--lime)}nav{display:flex;gap:8px;flex-wrap:wrap}a{color:var(--text);text-decoration:none}nav a{padding:10px 14px;border-radius:30px;font-size:13px;color:var(--muted)}nav a:hover,nav .active{background:#34303d;color:white}main{padding:28px 30px}.intro{display:flex;align-items:center;justify-content:space-between;gap:20px;margin-bottom:25px}h1{font-size:29px;letter-spacing:-1px;margin:0 0 8px}h2{font-size:16px;margin:0 0 16px}h3{font-size:14px;margin:0 0 8px}p{color:var(--muted);font-size:13px;line-height:1.6;margin:6px 0}.pill{display:inline-block;border:1px solid #4b4854;border-radius:20px;padding:6px 10px;font-size:11px;color:var(--lime)}button,.link-button{border:1px solid #57515f;background:#2b2732;color:white;border-radius:12px;padding:11px 15px;font:inherit;font-size:12px;cursor:pointer}button:hover,.link-button:hover{border-color:var(--purple)}button:disabled{opacity:.55;cursor:wait}.primary{background:var(--lime);color:#192011;border-color:var(--lime);font-weight:700}.grid{display:grid;grid-template-columns:minmax(0,2.25fr) minmax(260px,1fr);gap:20px}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:20px}.card{padding:22px;border:1px solid var(--border);border-radius:18px;background:linear-gradient(130deg,#2a252e,#1d1d22)}.metric .label{font-size:12px;color:var(--muted)}.metric strong{display:block;font-size:25px;font-variant-numeric:tabular-nums;letter-spacing:-.7px;margin:14px 0}.metric small{font-size:11px;color:var(--muted)}.callout{background:linear-gradient(120deg,#f3a6cf,#e6f4a7 58%,#ab8df3);color:#1b1423}.callout p{color:#332c3b}.callout .link-button{display:inline-block;background:#242029;color:white;margin-top:12px}.aside{display:grid;gap:18px;align-content:start}.card-head{display:flex;justify-content:space-between;align-items:center;gap:12px}.chart{height:200px;width:100%;display:block}.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:12px}th{text-align:left;color:var(--muted);font-weight:500}td,th{padding:15px 9px;border-bottom:1px solid #ffffff10;vertical-align:top}td:last-child{max-width:380px;line-height:1.5;color:#bbb7c8}.tag{font-size:10px;border-radius:7px;padding:5px 8px;background:#343139;display:inline-block}.BUY,.FILLED{color:var(--lime)}.SELL{color:#ffadcc}.HOLD,.SKIPPED{color:#c9c3d9}.REJECTED{color:#ffb29c}.row{display:flex;justify-content:space-between;gap:12px;padding:11px 0;border-bottom:1px solid #ffffff10;font-size:12px}.row span{color:var(--muted)}.actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:15px}.bottom{margin-top:20px}.error{color:#ffbfab}.empty{padding:20px 0;color:var(--muted);font-size:13px}.status{font-size:12px;color:var(--muted);white-space:pre-wrap}label{font-size:11px;color:var(--muted)}input{display:block;background:#201c27;border:1px solid #585260;border-radius:6px;padding:8px;color:white;width:180px}footer{padding:18px 30px;border-top:1px solid var(--border);display:flex;gap:15px;justify-content:space-between;color:var(--muted);font-size:11px}.progress{height:5px;background:#393440;border-radius:8px;overflow:hidden;margin:8px 0}.progress div{background:var(--purple);height:100%}
 @media(max-width:1000px){body{padding:14px}.grid{grid-template-columns:1fr}.aside{grid-template-columns:1fr 1fr}header,.intro{align-items:flex-start;flex-direction:column}}@media(max-width:600px){main,header{padding:20px}.metrics,.aside{grid-template-columns:1fr}.metric strong{margin:9px 0}.intro .actions{margin-top:0}nav a{padding:8px}footer{flex-direction:column}}
+.catalog-fields{display:grid;gap:10px;margin:12px 0}.catalog-fields label{display:grid;gap:4px;font-size:13px;color:var(--muted)}.catalog-fields select{width:100%;min-width:0;min-height:40px}.catalog-fields+div{overflow-wrap:anywhere}
 .grid>*,.aside>*,.card{min-width:0}.card-head{flex-wrap:wrap}.row>*{min-width:0;overflow-wrap:anywhere}
 .tape-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:20px 0 6px}.tape-head select{background:#211d29;color:var(--text);padding:7px;border:1px solid var(--border);border-radius:6px}.tape-head strong{font:600 14px monospace}#tape{width:100%;display:block;background:#18171c;border-radius:8px}#tape text{fill:#bcb8c5;font:12px monospace}.family-bar{display:inline-block;height:5px;border-radius:4px;vertical-align:middle;margin-right:8px}.risk-stats{display:flex;gap:2rem;flex-wrap:wrap;margin:12px 0}.risk-stats span,.scrub{font-size:12px;color:var(--muted)}.risk-stats strong{display:block;color:var(--text);font-size:19px;font-variant-numeric:tabular-nums}.risk-stats span:last-child strong{color:#ffb29c}#chart{display:block;width:100%;background:#17161b;border-radius:8px}#chart text{fill:#ccc6d4;font:12px monospace}.scrub{display:flex;align-items:center;gap:12px;margin-top:10px}.scrub input{width:55%;accent-color:var(--purple)}#risk-readout{display:block;font-size:12px;margin:5px 0}.card select{background:#211d29;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px}.tape-head{flex-wrap:wrap}</style><div class="shell"><header><a href="/" class="brand"><span>↗</span> __TITLE__ <span class="pill">Paper mode</span></a><nav aria-label="Main navigation"><a href="/" class="active">Overview</a><a href="__MARKETS__">Markets</a><a href="__RESEARCH__">Research & results</a><a href="__TERMINAL__">Trade details</a></nav>__AUTH__</header>
 <main><div class="intro"><div><h1>Automatic paper trading</h1><p>The host checks completed candles, records simulated buys and sells, and tests strategies after positions close.</p></div><button id="refresh">Refresh overview ↻</button></div>
@@ -35,9 +36,10 @@ html[data-view="viewer"] .host-only{display:none!important}:root{color-scheme:da
 <section class="card" id="research-results"><h2>Which strategies can trade?</h2><div id="readiness">Reading validation evidence…</div><p id="readiness-note"></p><a href="/api/strategies/catalog" target="_blank" rel="noopener">View algorithm catalog & sources ↗</a></section>
 <section class="card"><details id="catalog-panel"><summary>Strategy library &amp; research results</summary>
 <p id="catalog-status" role="status"></p>
+<div class="catalog-fields"><label>Research instrument<select id="catalog-symbol"></select></label>
 <label>Method<select id="catalog-family"></select></label>
-<label>Strategy<select id="catalog-strategy"></select></label>
-<label>Research instrument<select id="catalog-symbol"></select></label>
+<label>Show variants<select id="catalog-filter"><option value="all">All variants</option><option value="passed">Passed at last check</option><option value="failed">Did not pass at last check</option><option value="checked">All previously checked</option><option value="unchecked">Awaiting first check</option></select></label>
+<label>Strategy variant<select id="catalog-strategy"></select></label></div>
 <div id="algorithms"></div></details></section>
 <section class="card"><h2>Research queue</h2><div id="jobs">Reading jobs…</div><a href="__RESEARCH__">Inspect results & comparisons →</a></section></aside></div>
 <section class="card bottom"><div class="card-head"><h2>Open paper positions</h2><a href="__MARKETS__">Explore markets ↗</a></div><div class="scroll"><table><thead><tr><th>Instrument</th><th>Quantity</th><th>Last stored price</th><th>Unrealized P&L</th></tr></thead><tbody id="positions"></tbody></table></div><p id="positions-note"></p></section>
@@ -257,22 +259,37 @@ function catalogOptions(node,items){
 function renderCatalog(){
   if(!catalog)return;
   const family=catalog.algorithms.find(a=>a.family===el('catalog-family').value);
-  const variants=catalog.strategies.filter(s=>s.family===family.family);
-  catalogOptions(el('catalog-strategy'),variants.map(s=>[s.id,s.profile+' / '+s.confirmation]));
-  const variant=variants.find(s=>s.id===el('catalog-strategy').value);
   const symbol=el('catalog-symbol').value, results=catalog.observations[symbol]||{};
-  const observed=results[variant.id], params=variant.parameters;
+  const group=catalog.strategies.filter(s=>s.family===family.family);
+  const filter=el('catalog-filter').value;
+  const variants=group.filter(s=>{
+    const observation=results[s.id];
+    if(filter==='passed')return observation?.promotion_approved===true;
+    if(filter==='failed')return observation?.promotion_approved===false;
+    if(filter==='checked')return Boolean(observation);
+    if(filter==='unchecked')return !observation;
+    return true;
+  });
+  catalogOptions(el('catalog-strategy'),variants.map(s=>[s.id,s.profile+' / '+s.confirmation]));
+  el('catalog-strategy').disabled=!variants.length;
   el('catalog-status').textContent=catalog.strategies.length+' strategies across '+catalog.algorithms.length+' methods. '+
     (symbol?Object.keys(results).length+' checked for '+symbol+'.':'Research has not recorded a catalog check yet.');
+  if(!variants.length){
+    el('algorithms').textContent='No variants match this filter for '+family.name+'. Select All variants to browse the method.';
+    return;
+  }
+  const variant=variants.find(s=>s.id===el('catalog-strategy').value);
+  const observed=results[variant.id], params=variant.parameters;
   const rules=document.createElement('p'), link=document.createElement('a');
   rules.textContent='Standard method: '+family.rules;
   link.href=family.source;link.textContent='Method reference';link.target='_blank';link.rel='noopener';
-  const windows=({aroon:[params.long_window],chaikin_money_flow:[params.long_window],bollinger:[params.long_window],
+  const windows=({roc:[params.long_window],cci:[params.long_window],aroon:[params.long_window],chaikin_money_flow:[params.long_window],bollinger:[params.long_window],
     breakout:[params.breakout_lookback,params.short_window]})[variant.family]||[params.short_window,params.long_window];
   el('algorithms').replaceChildren(rules,link,row('Variant windows (bars)',windows.join(' / ')),
     row('Additional entry rule',variant.confirmation),row('Strategy ID',variant.id));
   if(observed){
-    el('algorithms').append(row('Last research check',stamp(observed.checked_at)),
+    el('algorithms').append(row('Paper validation at last check',observed.promotion_reason || 'Verdict was not recorded for this check'),
+      row('Last research check',stamp(observed.checked_at)),
       row('Input data',observed.source+' / '+observed.interval),
       row('Walk-forward result',observed.validation_return==null?'Insufficient validation history':
         (observed.validation_return*100).toFixed(2)+'% / '+observed.validation_trades+' trades'));
@@ -288,7 +305,7 @@ async function loadAlgorithms(){
   }catch(e){el('catalog-status').textContent='Catalog refresh failed: '+e.message;}
   finally{catalogBusy=false;}
 }
-for(const id of ['catalog-family','catalog-strategy','catalog-symbol'])el(id).onchange=renderCatalog;
+for(const id of ['catalog-family','catalog-strategy','catalog-symbol','catalog-filter'])el(id).onchange=renderCatalog;
 el('catalog-panel').ontoggle=()=>{if(el('catalog-panel').open)loadAlgorithms();};
 let walletRequest=0;
 async function readWallets(){

@@ -4,6 +4,8 @@ All notable changes are documented here. This project follows a Keep a Changelog
 
 ## [Unreleased]
 
+- Added Rate of Change and Commodity Channel Index strategies to paper research, counterfactual learning and batched GPU screening. The library now covers 300 configurations across ten methods. Its dashboard filters by instrument and recorded validation outcome.
+
 - Paper entry selection checks every validated candidate for a buy signal. Receipts report how many qualified, and a missing candle series on one pair allows other pairs to finish their checks.
 - The terminal displays the assigned Cloudflare URL while registration is pending and releases viewer credentials when the connector registers. Connection errors identify a failed URL request, DNS lookup or outbound port.
 - Reworked Market Atlas and strategy experiments for desktop and mobile. Downloads have their own interval, experiments suggest dates from stored observations, and completed runs can be compared side by side. Direct local page visits now use the launcher's sign-in.
