@@ -40,6 +40,8 @@ def test_monitor_collects_local_metrics_when_psutil_is_available() -> None:
     assert sample["state"] == "healthy"
     assert {"cpu_percent", "memory_percent", "disk_percent", "network", "process"} <= sample["metrics"].keys()
     assert sample["metrics"]["process"]["pid"] > 0
+    assert sample["metrics"]["process"]["cpu_percent"] is None
+    assert monitor._collect()["metrics"]["process"]["cpu_percent"] is not None
 
 
 def test_monitor_reports_gpu_query_timeout_without_failing_the_sample(monkeypatch) -> None:

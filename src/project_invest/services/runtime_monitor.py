@@ -21,6 +21,7 @@ class RuntimeMonitor:
         self._history: deque[dict[str, object]] = deque(maxlen=max(1, history_size))
         self._latest: dict[str, object] | None = None
         self._last_network: tuple[float, int, int] | None = None
+        self._process = None
         self._task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
         self.last_error: str | None = None
@@ -90,7 +91,11 @@ class RuntimeMonitor:
 
         memory = psutil.virtual_memory()
         disk = shutil.disk_usage(os.getcwd())
-        process = psutil.Process(os.getpid())
+        first_process_sample = self._process is None
+        if first_process_sample:
+            self._process = psutil.Process(os.getpid())
+        process = self._process
+        process_cpu = process.cpu_percent(interval=None)
         process_memory = process.memory_info()
         network = psutil.net_io_counters()
         now_monotonic = time.monotonic()
@@ -121,7 +126,7 @@ class RuntimeMonitor:
                 "network": network_metrics,
                 "process": {
                     "pid": process.pid,
-                    "cpu_percent": process.cpu_percent(interval=None),
+                    "cpu_percent": None if first_process_sample else process_cpu,
                     "rss_bytes": process_memory.rss,
                     "vms_bytes": process_memory.vms,
                 },

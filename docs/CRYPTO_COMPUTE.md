@@ -22,11 +22,11 @@ Workers now send heartbeats while idle and the launcher restarts failed/stale wo
 .\run-crypto-gpu.cmd
 ```
 
-The crypto profile uses public Binance spot candles for BTC/USDT, ETH/USDT and SOL/USDT, a separate simulated 10,000 USDT account in `runtime/crypto_paper`, 15-minute completed candles, hourly entry confirmation, and a paper check every 60 seconds. Research starts immediately and repeats every six hours. Initial research downloads 12,000 candles per symbol and evaluates 20 candidates over three generations; download time and compute determine how long it takes. No exchange credentials are required. Provider failures are reported; this profile never substitutes mock prices.
+The crypto profile uses public Binance spot candles for BTC/USDT, ETH/USDT and SOL/USDT, a separate simulated 10,000 USDT account in `runtime/crypto_paper`, 15-minute completed candles, hourly entry confirmation, and a paper check every 60 seconds. Research starts immediately and repeats every six hours. Initial research downloads 12,000 candles per symbol and starts with at least 20 candidates and runs three generations. The parallel profile increases the population on larger allocations so retained winners leave enough fresh trials for each worker. Windows supports up to 61 workers per process pool. No exchange credentials are required. Provider failures are reported; this profile never substitutes mock prices.
 
 These launch flags override the corresponding `.env` settings for the child processes only. Other configured validation and risk limits still apply. Do not launch a second profile on the same port. A different account directory keeps stock cash and USDT cash separate.
 
-The overview's **What is blocking a trade?** section reports saved validation evidence. **Latest decisions** reports the actual entry, confirmation, freshness or risk reason. **Next research job uses** selects CPU, allocated CPU cores, or CUDA for that queued job on the server. It does not borrow the phone's GPU or submit a scheduler job. The launcher `--compute` flag controls recurring research workers too.
+The overview's **What is blocking a trade?** section reports saved validation evidence. **Latest decisions** reports the actual entry, confirmation, freshness or risk reason. **Next research job uses** defaults to **Use host settings**. Choose a different mode to override that individual job. It does not borrow the phone's GPU or submit a scheduler job. The launcher `--compute` flag controls recurring research workers too.
 
 ## What the algorithms and learning do
 
@@ -46,6 +46,8 @@ More frequent polling does not create new 15-minute candles. A working system ma
 
 ## CUDA and CPU setup
 
+On the tested RTX 4050 Laptop GPU and 12 logical CPUs, a three-generation run on 480 stored Binance BTC/USDT candles screened 318 of 320 exploratory candidates. The two longest-history candidates could not form a validation fold. All ten catalog strategies still received CPU evaluation. In a separate 1,200-candle comparison, the sequential and overlapping implementations produced the same ten catalog scores, trade counts and winning score. These checks used the research engine in isolation from the paper account.
+
 The default installation needs no PyTorch. Install the optional CUDA wheel inside the same virtual environment, on the actual allocated GPU host:
 
 ```bash
@@ -55,7 +57,7 @@ The default installation needs no PyTorch. Install the optional CUDA wheel insid
 
 On Windows, replace `.venv/bin/python` with `.venv\Scripts\python.exe`. This version/index is documented in [PyTorch's official installation archive](https://pytorch.org/get-started/previous-versions/). Use a site-approved NVIDIA driver and CUDA/Python environment; the preflight performs an actual CUDA operation and fails explicitly if the selected wheel/device cannot run it. The local check used PyTorch 2.11.0+cu128 on an RTX 4050. An RTX 5090 or managed-cluster allocation has not been tested here.
 
-CUDA screens a larger training-only candidate pool in bounded batches before ordinary CPU validation. That screen uses lagged indicator-exposure returns and turnover costs, with simplified proxies for some families; it is not the execution backtest. Full CPU evaluation remains the promotion evidence. GPU mode retains catalog and learned seeds and uses all allocated CPU cores for validation. `full-cpu` parallelizes candidate evaluation without CUDA. Linux process affinity and common Slurm/PBS/SGE CPU allocation variables bound the worker count. Execution is single-node; it does not use other cluster nodes or multiple GPUs.
+CUDA screens exploratory candidates in bounded batches while CPU workers start validating catalog and learned candidates with guaranteed places. Each eligible candidate shares a training window ending before the earliest of their validation folds. Candidates without a usable training window are left out of the screen. The terminal reports the number screened, training bars and CPU pool size. That screen uses lagged indicator-exposure returns and turnover costs, with simplified proxies for some families; it is not the execution backtest. Full CPU evaluation remains the promotion evidence. GPU mode retains catalog and learned seeds and uses all allocated CPU cores for validation. `full-cpu` parallelizes candidate evaluation without CUDA. Linux process affinity and common Slurm/PBS/SGE CPU allocation variables bound the worker count. Execution is single-node; it does not use other cluster nodes or multiple GPUs.
 
 Neither mode promises continuous 100% GPU usage or a speedup for small jobs. Downloads, persistence and sequential orchestration still take time; GPU screening does not accelerate every step. CPU jobs run off the API event loop. Queue cancellation/timeout can discard a result but does not forcibly kill an already-running Python compute thread; use the scheduler's job controls for hard resource limits.
 
