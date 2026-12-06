@@ -9,6 +9,10 @@ class MarketDataProviderError(RuntimeError):
     """Raised when a provider cannot supply market data."""
 
 
+class MarketDataIntegrityError(MarketDataProviderError):
+    """A source response failed a consistency check and cannot authorize a decision."""
+
+
 class MarketDataProvider(Protocol):
     name: str
 

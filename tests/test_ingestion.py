@@ -36,6 +36,7 @@ def _candle(symbol: str, minutes_ago: int) -> Candle:
         low=99.5,
         close=100.5,
         volume=1200.0,
+        data_source="spy",
     )
 
 
@@ -90,7 +91,7 @@ def test_outage_reads_only_completed_same_source_cache(tmp_path):
     service = MarketDataIngestionService(provider,storage)
     forming = _candle("ABC",1).model_copy(update={"data_source":"spy"})
     foreign = _candle("ABC",6).model_copy(update={"data_source":"mock"})
-    unknown = _candle("ABC",7)
+    unknown = _candle("ABC",7).model_copy(update={"data_source":"unknown"})
     storage.store_candles("ABC","5m",[forming,foreign,unknown],"processed")
     with pytest.raises(MarketDataProviderError,match="offline"):
         asyncio.run(service.ingest_symbol("ABC","5m",10))

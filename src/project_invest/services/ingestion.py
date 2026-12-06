@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from math import isfinite
 
 from project_invest.domain.models import Candle
-from project_invest.providers.base import MarketDataProvider, MarketDataProviderError
+from project_invest.providers.base import MarketDataIntegrityError, MarketDataProvider, MarketDataProviderError
 from project_invest.storage.repositories import CandleRepository
 
 
@@ -17,46 +17,61 @@ class MarketDataIngestionService:
         self.primary_provider = primary_provider
         self.candle_repository = candle_repository
         self.last_fetch_errors: dict[tuple[str, str], str] = {}
-        self._verified_intervals: set[tuple[str, str]] = set()
+        self._verified_windows: dict[tuple[str, str], list[Candle]] = {}
 
     async def ingest_symbol(self, symbol: str, interval: str, lookback_bars: int) -> tuple[str, list[Candle]]:
         if lookback_bars <= 0:
             raise ValueError("lookback_bars must be positive")
         provider_name = self.primary_provider.name
         step = self._interval_to_timedelta(interval)
-        cached_candles = self._load_cached_candles(symbol, interval, provider_name, datetime.now(timezone.utc) - step)
         key = (symbol, interval)
-        if (key in self._verified_intervals and key not in self.last_fetch_errors
-                and len(cached_candles) >= lookback_bars and self._cache_is_fresh(cached_candles, interval)):
-            return "cache", cached_candles[-lookback_bars:]
+        requires_witness = interval in getattr(self.primary_provider, "witness_intervals", {})
+        verified = self._verified_windows.get(key, [])
+        if (key not in self.last_fetch_errors and len(verified) >= lookback_bars
+                and self._cache_is_fresh(verified, interval)):
+            return "cache", [bar.model_copy(deep=True) for bar in verified[-lookback_bars:]]
+
+        cached_candles = self._load_cached_candles(symbol, interval, provider_name, datetime.now(timezone.utc) - step)
 
         try:
             candles = await self.primary_provider.fetch_candles(symbol, interval, lookback_bars)
+        except MarketDataIntegrityError as exc:
+            self.last_fetch_errors[key] = str(exc)[:200]
+            raise
         except MarketDataProviderError as primary_error:
             self.last_fetch_errors[key] = str(primary_error)[:200]
-            if cached_candles:
+            if cached_candles and not requires_witness:
                 return "cache", cached_candles[-lookback_bars:]
 
             raise MarketDataProviderError(f"{symbol} {interval}: {primary_error}") from primary_error
 
-        normalized = self._normalize([bar for bar in candles if bar.symbol == symbol
-                                      and bar.data_source in (provider_name, "unknown")], provider_name)
+        if requires_witness and (not candles or any(bar.symbol != symbol or bar.data_source != provider_name for bar in candles)
+                                 or not candles[-1].witness):
+            self.last_fetch_errors[key] = "Missing decision-candle cross-check or unexpected market-data identity."
+            raise MarketDataIntegrityError(self.last_fetch_errors[key])
+        normalized = self._normalize([bar for bar in candles if bar.symbol == symbol and bar.data_source == provider_name])
         cutoff = datetime.now(timezone.utc) - step
         normalized = [bar for bar in normalized if bar.timestamp <= cutoff]
+        if requires_witness and len(normalized) != len(candles):
+            self.last_fetch_errors[key] = "Decision series contains an invalid, duplicate or unfinished candle."
+            raise MarketDataIntegrityError(self.last_fetch_errors[key])
         if not normalized:
             self.last_fetch_errors[key] = "Provider returned no valid completed candles."
             raise MarketDataProviderError(f"{symbol} {interval}: provider returned no valid completed candles.")
         if cached_candles and normalized[-1].timestamp < cached_candles[-1].timestamp:
             self.last_fetch_errors[key] = "Provider returned an older completed candle than the cached observation."
+            if requires_witness:
+                raise MarketDataIntegrityError(self.last_fetch_errors[key])
             return "cache", cached_candles[-lookback_bars:]
         self.last_fetch_errors.pop(key, None)
-        self._verified_intervals.add(key)
         merged = self._normalize([*cached_candles, *normalized])
         self.candle_repository.store_candles(symbol, interval, merged, stage="raw")
         self.candle_repository.store_candles(symbol, interval, merged, stage="processed")
-        return provider_name, merged[-lookback_bars:]
+        result = (normalized if requires_witness else merged)[-lookback_bars:]
+        self._verified_windows[key] = [bar.model_copy(deep=True) for bar in result]
+        return provider_name, result
 
-    def _normalize(self, candles: list[Candle], provider_name: str | None = None) -> list[Candle]:
+    def _normalize(self, candles: list[Candle]) -> list[Candle]:
         deduped: dict[datetime, Candle] = {}
         now = datetime.now(timezone.utc)
         for candle in candles:
@@ -67,12 +82,7 @@ class MarketDataIngestionService:
                     or candle.low > min(candle.open, candle.close)
                     or candle.timestamp.utcoffset() is None or candle.timestamp > now):
                 continue
-            normalized = candle.model_copy(
-                update={
-                    "data_source": provider_name if candle.data_source == "unknown" and provider_name else candle.data_source,
-                }
-            )
-            deduped[normalized.timestamp] = normalized
+            deduped[candle.timestamp] = candle
         return sorted(deduped.values(), key=lambda item: item.timestamp)
 
     def _load_cached_candles(self, symbol: str, interval: str, source: str, cutoff: datetime) -> list[Candle]:

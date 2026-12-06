@@ -283,7 +283,7 @@ class TradingLab:
                 latest_prices[symbol] = latest_price
                 price_observed_at[symbol] = candles[-1].timestamp + timedelta(seconds=step)
             candle_reference = {"candle_at": candles[-1].timestamp, "candle_source": candles[-1].data_source,
-                                "candle_interval": self.interval}
+                                "candle_interval": self.interval, "candle_witness": candles[-1].witness}
             latest_signal = latest_signal.model_copy(update=candle_reference)
             evolution = evolution.model_copy(update={"latest_signal": latest_signal, "market_regime": market_regime})
             if self.decision_evidence is not None and not data_is_stale and evidence_error is None:

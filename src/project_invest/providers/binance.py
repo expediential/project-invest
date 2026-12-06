@@ -7,8 +7,9 @@ from decimal import Decimal
 import httpx
 from websockets.asyncio.client import connect
 
+from project_invest.domain.candle_witness import CHILD_INTERVALS, reconcile_binance_candle
 from project_invest.domain.instruments import HistoricalBar, Instrument, RESOLUTIONS
-from project_invest.providers.base import MarketDataProviderError
+from project_invest.providers.base import MarketDataIntegrityError, MarketDataProviderError
 from project_invest.domain.models import Candle
 from project_invest.services.market_quotes import MarketQuote
 
@@ -16,6 +17,8 @@ from project_invest.services.market_quotes import MarketQuote
 class BinanceSpotProvider:
     name = "binance_public_spot"
     base_url = "https://data-api.binance.vision"
+    # Native resolutions used by the automatic crypto paper profile.
+    witness_intervals = CHILD_INTERVALS
 
     def __init__(self, transport=None, sleep=asyncio.sleep):
         self.transport = transport
@@ -26,11 +29,28 @@ class BinanceSpotProvider:
         instrument = await self._verified_instrument(symbol)
         if instrument.status != "TRADING":
             raise MarketDataProviderError("Spot pair is not trading")
-        end = datetime.now(timezone.utc)
-        start = end - timedelta(seconds=RESOLUTIONS[interval] * (lookback_bars + 1))
+        step = RESOLUTIONS[interval]
+        end = datetime.fromtimestamp(int(datetime.now(timezone.utc).timestamp()) // step * step, timezone.utc)
+        start = end - timedelta(seconds=step * lookback_bars)
         rows = await self.history(instrument, interval, start, end)
-        return [Candle(symbol=symbol, timestamp=row.open_time, open=row.open, high=row.high,
+        candles = [Candle(symbol=symbol, timestamp=row.open_time, open=row.open, high=row.high,
             low=row.low, close=row.close, volume=row.volume, data_source=self.name) for row in rows[-lookback_bars:]]
+        child_interval = self.witness_intervals.get(interval)
+        if child_interval:
+            if not rows or any(a.available_at != b.open_time for a, b in zip(rows, rows[1:])):
+                raise MarketDataIntegrityError(f"{symbol} {interval}: missing history in the requested market series")
+            parent = rows[-1]
+            if parent.available_at != end:
+                raise MarketDataIntegrityError(f"{symbol} {interval}: latest completed candle missing")
+            try:
+                children = await self.history(instrument, child_interval, parent.open_time, parent.available_at)
+            except MarketDataProviderError as exc:
+                raise MarketDataIntegrityError(f"{symbol} {interval}: {child_interval} cross-check unavailable: {exc}") from exc
+            try:
+                candles[-1].witness = reconcile_binance_candle(symbol, interval, parent, children)
+            except (ValueError, OverflowError) as exc:
+                raise MarketDataIntegrityError(str(exc)) from exc
+        return candles
 
     async def _verified_instrument(self, symbol: str) -> Instrument:
         if symbol not in self._instruments:
@@ -92,7 +112,10 @@ class BinanceSpotProvider:
                 response = await client.get(endpoint, params=params)
                 if response.status_code not in {429, 500, 502, 503, 504}:
                     response.raise_for_status()
-                    return response.json()
+                    try:
+                        return response.json()
+                    except ValueError as exc:
+                        raise MarketDataIntegrityError("Invalid JSON from the spot data provider") from exc
                 try:
                     delay = max(delay, float(response.headers.get("Retry-After", "0")))
                 except ValueError:
@@ -117,7 +140,8 @@ class BinanceSpotProvider:
         if not symbols:
             raise MarketDataProviderError("Spot instrument not found")
         entry = symbols[0]
-        if entry["baseAsset"] != base or entry["quoteAsset"] != quote or not entry.get("isSpotTradingAllowed", False):
+        if (entry["symbol"] != base + quote or entry["baseAsset"] != base or entry["quoteAsset"] != quote
+                or not entry.get("isSpotTradingAllowed", False)):
             raise MarketDataProviderError("Provider symbol is not the requested spot instrument")
         filters = {item["filterType"]: item for item in entry["filters"]}
         return Instrument(instrument_id=f"BINANCE:SPOT:{pair}", asset_class="crypto_spot", venue="BINANCE",
@@ -143,7 +167,9 @@ class BinanceSpotProvider:
                     raise MarketDataProviderError("Invalid kline response")
                 if not rows:
                     break
-                next_cursor = max(int(row[0]) for row in rows) + step
+                if any(not isinstance(row, list) or len(row) < 7 or type(row[0]) is not int or type(row[6]) is not int for row in rows):
+                    raise MarketDataIntegrityError("Invalid kline row or timestamps")
+                next_cursor = max(row[0] for row in rows) + step
                 if next_cursor <= cursor:
                     raise MarketDataProviderError("Provider pagination did not advance")
                 for row in rows:
@@ -153,12 +179,16 @@ class BinanceSpotProvider:
                         continue
                     if opened % step or int(row[6]) != closed - 1:
                         raise MarketDataProviderError("Unexpected candle timestamp alignment")
-                    bar = HistoricalBar(open_time=datetime.fromtimestamp(opened / 1000, timezone.utc),
-                                        available_at=datetime.fromtimestamp(closed / 1000, timezone.utc),
-                                        open=row[1], high=row[2], low=row[3], close=row[4], volume=row[5])
+                    try:
+                        bar = HistoricalBar(open_time=datetime.fromtimestamp(opened / 1000, timezone.utc),
+                                            available_at=datetime.fromtimestamp(closed / 1000, timezone.utc),
+                                            open=row[1], high=row[2], low=row[3], close=row[4], volume=row[5])
+                    except ValueError as exc:
+                        raise MarketDataIntegrityError("Invalid OHLCV in spot candle") from exc
                     if opened in bars and bars[opened] != bar:
                         raise MarketDataProviderError("Conflicting duplicate candle")
                     bars[opened] = bar
                 cursor = next_cursor
-                await self.sleep(0.15)
+                if cursor < min(stop, cutoff):
+                    await self.sleep(0.15)
         return [bars[key] for key in sorted(bars)]

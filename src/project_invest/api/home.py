@@ -78,7 +78,7 @@ panel('/api/trades?limit=10',orders=>{
   const fills=orders.filter(o=>o.status==='FILLED').reverse();
   el('receipts').replaceChildren(...fills.map(o=>cells([stamp(o.timestamp),o.symbol,o.action,quantity(o.quantity),
     quantity(o.requested_price),quantity(o.fill_price),quantity(o.fee_paid),
-    [o.candle_source,o.candle_interval].filter(Boolean).join(' · ')||'Not recorded',stamp(o.candle_at)])));
+    [o.candle_source,o.candle_interval,o.candle_witness && ('Checked against '+o.candle_witness.observations.length+' × '+o.candle_witness.child_interval)].filter(Boolean).join(' · ')||'Not recorded',stamp(o.candle_at)])));
   el('receipts-note').textContent=fills.length?'Automatic paper fills use the completed candle close as their reference price. The simulated fill includes modeled slippage.':'No fills in the latest ledger entries.';
 },'receipts-note'),
 panel('/api/portfolio/summary',p=>{currency=p.base_currency||'INR';el('equity').textContent=money(p.equity);el('pnl').textContent=money(p.total_pnl);el('cash').textContent=money(p.cash);el('portfolio-note').textContent=p.state==='empty'?'No simulated trades recorded yet.':'Marked '+stamp(p.as_of);el('exposure').textContent='Invested: '+num(p.gross_exposure_pct)+'%';el('positions').replaceChildren(...(p.positions||[]).map(x=>cells([x.symbol,quantity(x.quantity),money(x.last_price),money(x.unrealized_pnl)])));el('positions-note').textContent=(p.positions||[]).length?'Values use the last stored market observations.':'No open paper positions.';},'portfolio-note'),

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from project_invest.domain.candle_witness import CandleWitness
+
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Literal
@@ -137,6 +139,7 @@ class Candle(BaseModel):
     close: float
     volume: float = 0.0
     data_source: str = "unknown"
+    witness: CandleWitness | None = None
 
 
 class FeatureRow(BaseModel):
@@ -198,6 +201,7 @@ class TradeSignal(BaseModel):
     candle_at: datetime | None = None
     candle_source: str | None = None
     candle_interval: str | None = None
+    candle_witness: CandleWitness | None = None
 
 
 class BacktestTrade(BaseModel):
@@ -380,6 +384,7 @@ class ExecutionOrder(BaseModel):
     candle_at: datetime | None = None
     candle_source: str | None = None
     candle_interval: str | None = None
+    candle_witness: CandleWitness | None = None
     strategy_family: StrategyFamily | None = None
 
     @model_validator(mode="after")

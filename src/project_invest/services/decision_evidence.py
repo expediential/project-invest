@@ -8,7 +8,8 @@ from pathlib import Path
 import sqlite3
 from statistics import fmean, stdev
 
-from project_invest.domain.instruments import RESOLUTIONS
+from project_invest.domain.candle_witness import CHILD_INTERVALS, reconcile_binance_candle
+from project_invest.domain.instruments import HistoricalBar, RESOLUTIONS
 from project_invest.domain.models import Candle, StrategyGenome, SignalAction, utc_now
 from project_invest.services.strategy_catalog import catalog_genomes
 
@@ -37,7 +38,7 @@ class DecisionEvidence:
         self.horizon, self.fee_bps, self.slippage_bps = horizon, fee_bps, slippage_bps
         self.min_samples = min_samples
         self.implementation = hashlib.sha256(b"".join((Path(__file__).parent/name).read_bytes().replace(b"\r\n",b"\n")
-            for name in ("decision_evidence.py","strategy_library.py","strategy_signals.py"))).hexdigest()
+            for name in ("decision_evidence.py","strategy_library.py","strategy_signals.py","../domain/candle_witness.py"))).hexdigest()
         root.mkdir(parents=True, exist_ok=True)
         self.path = root / "decisions.sqlite"
         with self.connect() as db:
@@ -130,6 +131,8 @@ class DecisionEvidence:
         if observed_at - candles[-1].timestamp > timedelta(seconds=step*3):
             return None
         source = candles[-1].data_source
+        if source == "binance_public_spot" and interval in CHILD_INTERVALS and candles[-1].witness is None:
+            raise ValueError("Missing Binance decision-candle witness")
         identity = fingerprint({"method": METHOD, "symbol": symbol, "interval": interval,
                                 "candle": self.time(candles[-1].timestamp).isoformat()})
         blocked = """SELECT 1 FROM episodes WHERE id=?
@@ -269,6 +272,18 @@ class DecisionEvidence:
         if fingerprint(payload["inputs"]) != payload["input_hash"]:
             raise ValueError("Input evidence checksum mismatch")
         candles = [Candle.model_validate(value) for value in payload["inputs"]]
+        last = candles[-1]
+        witness_digest = None
+        if last.witness is not None:
+            interval = payload["interval"]
+            if last.data_source != "binance_public_spot" or CHILD_INTERVALS.get(interval) != last.witness.child_interval:
+                raise ValueError("Invalid candle witness source or interval")
+            parent = HistoricalBar(open_time=last.timestamp, available_at=last.timestamp+timedelta(seconds=RESOLUTIONS[interval]),
+                                   open=last.open, high=last.high, low=last.low, close=last.close, volume=last.volume)
+            checked = reconcile_binance_candle(payload["symbol"], interval, parent, last.witness.observations)
+            if checked.digest != last.witness.digest:
+                raise ValueError("Candle witness digest mismatch")
+            witness_digest = checked.digest
         comparisons = []
         for candidate in payload["candidates"]:
             signal = engine.generate_signal(StrategyGenome.model_validate(candidate["genome"]), candles,
@@ -277,7 +292,8 @@ class DecisionEvidence:
                 "replayed": signal.action.value, "matched": signal.action.value == candidate["action"]
                 and signal.reason == candidate["reason"] and signal.confidence == candidate["confidence"]})
         return {"id":episode_id,"input_hash":payload["input_hash"],"implementation":payload["implementation"],
-                "matched":all(c["matched"] for c in comparisons),"comparisons":comparisons}
+                "matched":all(c["matched"] for c in comparisons),"comparisons":comparisons,
+                "verified_candle_witness": witness_digest}
 
     def overview(self, limit=12):
         with self.connect() as db:

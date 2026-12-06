@@ -180,10 +180,16 @@ def test_invalid_candles_are_rejected_not_repaired(tmp_path, updates):
     assert service._normalize([_bar(datetime.now(timezone.utc), **updates)]) == []
 
 
-def test_normalization_cannot_relabel_mock_as_real(tmp_path):
-    service = MarketDataIngestionService(object(), LocalDataLake(tmp_path))
-    candle = _bar(datetime.now(timezone.utc), data_source="mock")
-    assert service._normalize([candle], "yahoo")[0].data_source == "mock"
+@pytest.mark.parametrize("source", ["unknown", "mock"])
+def test_ingestion_cannot_relabel_observations_as_real(tmp_path, source):
+    from project_invest.providers.base import MarketDataProviderError
+    class Provider:
+        name = "yahoo"
+        async def fetch_candles(self, *args):
+            return [_bar(datetime.now(timezone.utc)-timedelta(minutes=6), data_source=source)]
+    service = MarketDataIngestionService(Provider(), LocalDataLake(tmp_path))
+    with pytest.raises(MarketDataProviderError, match="no valid completed candles"):
+        asyncio.run(service.ingest_symbol("TCS.NS", "5m", 1))
 
 
 @pytest.mark.parametrize("price", [0, -1, float("nan"), float("inf")])
