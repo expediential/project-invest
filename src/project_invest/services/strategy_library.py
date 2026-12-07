@@ -262,7 +262,7 @@ class StrategyLibrary:
         prior_volumes = volumes[-lookback - 1 : -1]
         breakout_level = max(prior_closes)
         average_volume = fmean(prior_volumes) if prior_volumes else 0.0
-        volume_ratio = (volumes[-1] / average_volume) if average_volume else 1.0
+        volume_ratio = (volumes[-1] / average_volume) if average_volume else 0.0
         anchor_price = closes[max(0, len(closes) - genome.short_window)]
         momentum = ((current_close / anchor_price) - 1) if anchor_price else 0.0
         short_ma = fmean(closes[-genome.short_window :])
@@ -302,7 +302,8 @@ class StrategyLibrary:
             symbol=symbol,
             action=SignalAction.HOLD,
             confidence=round(confidence / 2, 4),
-            reason="Breakout setup has not confirmed with enough price and volume expansion.",
+            reason=("Breakout needs a positive historical volume baseline." if not average_volume else
+                    "Breakout setup has not confirmed with enough price and volume expansion."),
             strategy_id=genome.strategy_id,
         )
 

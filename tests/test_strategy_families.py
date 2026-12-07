@@ -83,6 +83,17 @@ def make_candles(symbol: str, closes: list[float], volumes: list[float] | None =
     return candles
 
 
+def test_breakout_needs_observed_volume_confirmation():
+    engine = StrategySignalEngine()
+    genome = StrategyGenome(family=StrategyFamily.BREAKOUT)
+    rows = make_candles("ABC", list(range(100, 140)), [0] * 40)
+    assert engine.generate_signal(genome, rows).action == SignalAction.HOLD
+    rows[-1] = rows[-1].model_copy(update={"volume": 1000})
+    assert "volume baseline" in engine.generate_signal(genome, rows).reason
+    rows[-2] = rows[-2].model_copy(update={"volume": 100})
+    assert engine.generate_signal(genome, rows).action == SignalAction.BUY
+
+
 def test_trend_following_family_buys_on_clean_uptrend() -> None:
     signal_engine = StrategySignalEngine()
     candles = make_candles("TREND", [100 + (index * 1.5) for index in range(25)])
