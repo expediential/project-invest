@@ -71,6 +71,13 @@ def test_missing_intervals_are_recorded(tmp_path):
     assert atlas.dataset(ref.split(":")[1])["missing_open_times"] == [dt(START + 3600000).isoformat()]
 
 
+def test_empty_ingestion_does_not_publish_a_dataset(tmp_path):
+    atlas = MarketAtlas(tmp_path, provider_fixture([]))
+    with pytest.raises(ValueError, match="no completed history"):
+        asyncio.run(atlas.ingest({"start": dt(START+4*3600000), "end": dt(START+5*3600000)}))
+    assert atlas.datasets() == []
+
+
 def test_incomplete_candles_rejected():
     provider = provider_fixture([])
     async def exercise():

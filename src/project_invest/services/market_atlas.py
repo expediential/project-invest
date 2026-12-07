@@ -130,6 +130,8 @@ class MarketAtlas:
         with self.connection() as db:
             rows = db.execute("SELECT opened,payload FROM bars WHERE instrument=? AND interval=? AND opened>=? AND opened<? ORDER BY opened",
                               (identity, spec.interval, start, stop)).fetchall()
+            if not rows:
+                raise ValueError("Provider returned no completed history; no market evidence available")
             present = {row[0] for row in rows}
             manifest = {"schema_version": 1, "specification": spec.model_dump(mode="json"),
                         "instrument": instrument.model_dump(mode="json"),
@@ -140,6 +142,4 @@ class MarketAtlas:
             payload = json.dumps(manifest, sort_keys=True, separators=(",", ":"), allow_nan=False)
             fingerprint = hashlib.sha256(payload.encode()).hexdigest()
             db.execute("INSERT OR IGNORE INTO datasets VALUES (?,?)", (fingerprint, payload))
-        if not rows:
-            raise ValueError("Provider returned no completed history; no market evidence available")
         return f"atlas-dataset:{fingerprint}"
