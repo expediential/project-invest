@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from project_invest.api.experiments import install_experiment_routes
 from project_invest.domain.models import ResearchJobStatus
 from project_invest.services.experiments import ExperimentEngine, ExperimentSpec
+from project_invest.services.equity_history import ingest_equity
 from project_invest.services.job_queue import LocalResearchJobExecutor
 from project_invest.services.market_atlas import MarketAtlas
 from project_invest.services.market_time import equity_daily_bar, sessions, verified_nse_calendar
@@ -63,6 +64,24 @@ def test_official_calendar_special_sessions_holidays_and_unknown_years():
     assert cal.session(date(2025,10,21))[1].hour == 9
     with pytest.raises(ValueError, match="coverage"):
         cal.session(date(2026,1,1))
+
+
+@pytest.mark.parametrize(("symbol", "currency"), [("TCS.NS", "INR"), ("RELIANCE.NS", "USD"), (None, "INR"),
+                                                   ("RELIANCE.NS", "INR")])
+def test_equity_import_verifies_provider_identity_before_saving(engine, symbol, currency):
+    async def payload(url, params):
+        ts = int(datetime(2025, 1, 2, 4, tzinfo=UTC).timestamp())
+        return {"chart": {"result": [{"meta": {"symbol": symbol, "currency": currency}, "timestamp": [ts],
+            "indicators": {"quote": [{"open": [100], "high": [101], "low": [99], "close": [100], "volume": [3]}]}}]}}
+
+    request = {"symbol": "RELIANCE.NS", "start": "2025-01-02", "end": "2025-01-03"}
+    call = ingest_equity(engine.atlas, request, provider=SimpleNamespace(_fetch_payload=payload))
+    if (symbol, currency) == ("RELIANCE.NS", "INR"):
+        key = asyncio.run(call).removeprefix("atlas-dataset:")
+        assert engine.atlas.dataset(key)["instrument"]["native_symbol"] == symbol
+    else:
+        with pytest.raises(ValueError, match="requested symbol and INR"):
+            asyncio.run(call)
 
 
 def test_equity_completion_and_midnight_boundary():

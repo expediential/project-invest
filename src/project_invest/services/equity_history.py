@@ -20,9 +20,13 @@ async def ingest_equity(atlas, specification: dict, provider=None) -> str:
         "period1": int(datetime.combine(start, datetime.min.time(), IST).timestamp()),
         "period2": int(datetime.combine(end, datetime.min.time(), IST).timestamp()),
         "interval": "1d", "events": "div,splits", "includePrePost": "false"})
-    if payload.get("chart", {}).get("error"):
+    chart = payload.get("chart") or {}
+    if chart.get("error") or not chart.get("result"):
         raise ValueError("Yahoo could not provide equity history")
-    result = payload["chart"]["result"][0]
+    result = chart["result"][0]
+    meta = result.get("meta") or {}
+    if (meta.get("symbol") or "").upper() != symbol or meta.get("currency") != "INR":
+        raise ValueError("Yahoo equity history does not match the requested symbol and INR currency")
     quote = result["indicators"]["quote"][0]
     now = datetime.now(timezone.utc)
     bars = {}
