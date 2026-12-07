@@ -16,6 +16,7 @@ from project_invest.domain.models import (
     utc_now,
 )
 from project_invest.execution.base import ExecutionEngine
+from project_invest.providers.base import MarketDataProviderError
 from project_invest.services.feature_engineering import FeatureEngineeringEngine
 from project_invest.services.ingestion import MarketDataIngestionService
 from project_invest.services.market_regime import MarketRegimeDetector
@@ -101,31 +102,32 @@ class ResearchLab:
     async def _run_cycle(self, symbols=None, execute_trades=False) -> ResearchCycleReport:
         if execute_trades:
             raise ValueError("Research cycles cannot execute trades. Use the dedicated paper-trading cycle.")
-        active_symbols = symbols or self.default_symbols
+        active_symbols = list(dict.fromkeys(symbols or self.default_symbols))
         started_at = utc_now()
         results: list[SymbolResearchResult] = []
         previous = self.report_repository.load_latest_report(stream="research")
         catalog_rounds = dict(previous.catalog_rounds) if previous else {}
         observations = dict(previous.catalog_observations) if previous else {}
         latest_prices: dict[str, float] = {}
+        symbol_data_errors: dict[str, str] = {}
         provider_name = getattr(self.ingestion.primary_provider, "name", "unknown")
 
         for symbol in active_symbols:
-            provider_name, candles = await self.ingestion.ingest_symbol(symbol, self.interval, self.lookback_bars)
+            try:
+                source, candles = await self._research_candles(symbol, self.interval, self.lookback_bars)
+                confirmation_candles = {}
+                if self.multi_timeframe_gate:
+                    for interval in dict.fromkeys(self.multi_timeframe_gate.intervals):
+                        if interval != self.interval:
+                            _, confirmation_candles[interval] = await self._research_candles(
+                                symbol, interval, self.confirmation_lookback_bars)
+            except MarketDataProviderError as exc:
+                symbol_data_errors[symbol] = str(exc)[:200]
+                continue
+            provider_name = source
             features = self.feature_engine.build_feature_rows(candles)
             self.feature_repository.store_features(symbol, self.interval, features)
             latest_feature = features[-1] if features else None
-            confirmation_candles: dict[str, list[Candle]] = {}
-            if self.multi_timeframe_gate and self.multi_timeframe_gate.intervals:
-                for interval in self.multi_timeframe_gate.intervals:
-                    if interval == self.interval:
-                        continue
-                    _, tf_candles = await self.ingestion.ingest_symbol(
-                        symbol,
-                        interval,
-                        self.confirmation_lookback_bars,
-                    )
-                    confirmation_candles[interval] = tf_candles
 
             current_portfolio = self.execution_engine.get_portfolio(latest_prices)
             existing_position = current_portfolio.positions.get(symbol)
@@ -253,6 +255,9 @@ class ResearchLab:
                 )
             )
 
+        if symbol_data_errors and not results:
+            raise MarketDataProviderError("Research data unavailable for all requested symbols. " + "; ".join(
+                f"{symbol}: {reason}" for symbol, reason in symbol_data_errors.items()))
         portfolio = self.execution_engine.get_portfolio(latest_prices)
         report = ResearchCycleReport(
             started_at=started_at,
@@ -261,12 +266,20 @@ class ResearchLab:
             interval=self.interval,
             symbols=active_symbols,
             results=results,
+            symbol_data_errors=symbol_data_errors,
             portfolio=portfolio,
             catalog_rounds=catalog_rounds,
             catalog_observations=observations,
         )
         self.report_repository.save_latest_report(report, stream="research")
         return report
+
+    async def _research_candles(self, symbol: str, interval: str, limit: int) -> tuple[str, list[Candle]]:
+        source, candles = await self.ingestion.ingest_symbol(symbol, interval, limit)
+        error = self.ingestion.last_fetch_errors.get((symbol, interval))
+        if error or not candles:
+            raise MarketDataProviderError(f"{interval}: {error or 'No completed candles.'}")
+        return source, candles
 
     def _shadow_order(
         self,

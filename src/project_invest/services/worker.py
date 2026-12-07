@@ -17,11 +17,12 @@ from project_invest.domain.models import (
 
 def _print_cycle(report: ResearchCycleReport, component: str) -> None:
     stamp = report.finished_at.strftime("%H:%M:%S UTC")
-    if component == "research_worker":
-        print(f"[{stamp}] Research finished for {', '.join(report.symbols)}. The trading worker checks the new results automatically.", flush=True)
-        return
     for symbol, reason in report.symbol_data_errors.items():
         print(f"[{stamp}] DATA UNAVAILABLE {symbol} | {reason}", flush=True)
+    if component == "research_worker":
+        completed = ", ".join(result.symbol for result in report.results)
+        print(f"[{stamp}] Research finished for {completed}. The trading worker checks the new results automatically.", flush=True)
+        return
     for result in report.results:
         order = result.latest_order
         if order.status == OrderStatus.FILLED:

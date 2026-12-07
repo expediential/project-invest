@@ -5,6 +5,9 @@ from pathlib import Path
 
 from project_invest.config import Settings
 from project_invest.container import build_container
+from project_invest.providers.base import MarketDataProviderError
+from project_invest.services.worker import _print_cycle
+import pytest
 
 
 def _settings(tmp_path: Path) -> Settings:
@@ -53,8 +56,43 @@ def test_trading_lab_cycle_runs_with_sentiment_memory_enabled(tmp_path: Path) ->
     assert report.results[0].symbol == "RELIANCE.NS"
 
 
+def test_research_does_not_advance_a_symbol_on_confirmation_outage(tmp_path, monkeypatch, capsys):
+    settings = _settings(tmp_path)
+    settings.confirmation_intervals = ["1h"]
+    container = build_container(settings)
+    lab = container.research_lab
+    fetch = lab.ingestion.ingest_symbol
+    unavailable = {"OTHER.NS"}
+
+    async def fetch_with_outage(symbol, interval, limit):
+        source, rows = await fetch(symbol, interval, limit)
+        if interval == "1h" and symbol in unavailable:
+            lab.ingestion.last_fetch_errors[(symbol, interval)] = "connection lost"
+            return "cache", rows
+        return source, rows
+
+    monkeypatch.setattr(lab.ingestion, "ingest_symbol", fetch_with_outage)
+    try:
+        report = asyncio.run(lab.run_cycle(["OTHER.NS", "RELIANCE.NS", "RELIANCE.NS"]))
+        assert report.catalog_rounds == {"RELIANCE.NS": 1}
+        assert report.symbol_data_errors == {"OTHER.NS": "1h: connection lost"}
+        _print_cycle(report, "research_worker")
+        output = capsys.readouterr().out
+        assert "DATA UNAVAILABLE OTHER.NS" in output and "Research finished for RELIANCE.NS." in output
+
+        unavailable.add("RELIANCE.NS")
+        with pytest.raises(MarketDataProviderError, match="all requested symbols"):
+            asyncio.run(lab.run_cycle(report.symbols))
+        assert lab.report_repository.load_latest_report(stream="research") == report
+        unavailable.clear()
+        recovered = asyncio.run(lab.run_cycle(report.symbols))
+        assert recovered.catalog_rounds == {"OTHER.NS": 1, "RELIANCE.NS": 2}
+        assert not recovered.symbol_data_errors
+    finally:
+        container.close()
+
+
 def test_research_resumes_each_instrument_and_skips_failed_round(tmp_path, monkeypatch):
-    import pytest
     config = _settings(tmp_path)
     symbol = "RELIANCE.NS"
     first = build_container(config)
