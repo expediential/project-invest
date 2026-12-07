@@ -86,6 +86,7 @@ class ExperimentEngine:
             db.execute("""CREATE TABLE IF NOT EXISTS attempts (id TEXT PRIMARY KEY, experiment TEXT NOT NULL,
                 status TEXT NOT NULL, payload TEXT NOT NULL, result TEXT, checksum TEXT)""")
             db.execute("CREATE INDEX IF NOT EXISTS attempt_experiment ON attempts(experiment)")
+            db.execute("CREATE INDEX IF NOT EXISTS attempt_active ON attempts(status) WHERE status IN ('queued', 'running')")
             db.execute("PRAGMA user_version=1")
 
     @contextmanager
@@ -138,15 +139,17 @@ class ExperimentEngine:
                     raise
 
     def recover(self):
-        for record in self.list(10000):
-            job = self.jobs.get_job(record["attempt_id"])
-            if record["status"] == "running":
-                self.finish(record["attempt_id"], "failed", failure="Interrupted experiment; manual reproduction required")
-            elif record["status"] == "queued":
+        with self.connection() as db:
+            active = db.execute("SELECT id, status FROM attempts WHERE status IN ('queued', 'running') ORDER BY rowid").fetchall()
+        for attempt_id, status in active:
+            if status == "running":
+                self.finish(attempt_id, "failed", failure="Interrupted experiment; manual reproduction required")
+            else:
+                job = self.jobs.get_job(attempt_id)
                 if job and job.status in {ResearchJobStatus.FAILED, ResearchJobStatus.CANCELLED}:
-                    self.finish(record["attempt_id"], job.status.value, failure=job.failure_reason or "Cancelled before execution")
+                    self.finish(attempt_id, job.status.value, failure=job.failure_reason or "Cancelled before execution")
                 else:
-                    self.dispatch(record["attempt_id"])
+                    self.dispatch(attempt_id)
 
     def get(self, attempt_id):
         with self.connection() as db:

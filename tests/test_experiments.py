@@ -150,6 +150,17 @@ def test_cancel_and_recover_outbox(engine):
     assert engine.get(retry["attempt_id"])["status"] == "failed"
 
 
+def test_recovery_finds_old_unfinished_attempt_under_terminal_history(engine):
+    key = engine.atlas.save_dataset(crypto(hours=24))
+    record = engine.submit(specification({"asset": key}))
+    engine.update(record["attempt_id"], "running")
+    with engine.connection() as db:
+        db.executemany("INSERT INTO attempts VALUES (?, ?, 'completed', '{}', NULL, NULL)",
+                       ((str(n), record["experiment_id"]) for n in range(10000)))
+    engine.recover()
+    assert engine.get(record["attempt_id"])["status"] == "failed"
+
+
 def test_running_cancel_stops_experiment(engine):
     key = engine.atlas.save_dataset(equities())
     record = engine.submit(specification({"asset": key}))
