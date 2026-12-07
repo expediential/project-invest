@@ -229,6 +229,9 @@ class BacktestingEngine:
         entry_price = float(position["entry_price"])
         stop_price = entry_price * (1 - genome.stop_loss_pct)
         target_price = entry_price * (1 + genome.take_profit_pct)
+        # The open precedes either intrabar extreme, even when both levels trade.
+        if candle.open <= stop_price or candle.open >= target_price:
+            return candle.open
         if candle.low <= stop_price:
             return stop_price
         if candle.high >= target_price:

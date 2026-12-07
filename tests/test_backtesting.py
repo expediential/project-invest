@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from project_invest.domain.models import Candle, StrategyFamily, StrategyGenome
 from project_invest.services.backtesting import BacktestingEngine
 from project_invest.services.strategy_signals import StrategySignalEngine
@@ -27,6 +29,20 @@ def make_trending_candles(count: int) -> list[Candle]:
         )
         price = close
     return candles
+
+
+@pytest.mark.parametrize(("opening", "high", "low", "expected"), [
+    (90, 92, 87, 90),       # Entire candle below the stop.
+    (115, 118, 89, 115),    # Target reached at the open, before the low.
+    (100, 115, 90, 95),     # Unknown intrabar ordering retains stop priority.
+    (100, 108, 98, None),
+])
+def test_protective_exit_respects_opening_price(opening, high, low, expected):
+    engine = BacktestingEngine(StrategySignalEngine(), 0, 0, .05)
+    genome = StrategyGenome(stop_loss_pct=.05, take_profit_pct=.10)
+    candle = make_trending_candles(1)[0].model_copy(
+        update={"open": opening, "high": high, "low": low, "close": opening})
+    assert engine._determine_exit_price(candle, {"entry_price": 100}, genome) == expected
 
 
 def test_backtester_finds_positive_result_on_clean_trend() -> None:
