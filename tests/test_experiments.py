@@ -161,6 +161,18 @@ def test_recovery_finds_old_unfinished_attempt_under_terminal_history(engine):
     assert engine.get(record["attempt_id"])["status"] == "failed"
 
 
+def test_attempt_summaries_match_details_without_reading_result(engine):
+    key = engine.atlas.save_dataset(crypto(hours=24))
+    first = engine.submit(specification({"asset": key}))
+    engine.finish(first["attempt_id"], "completed", result={"points": [1, 2, 3]})
+    second = engine.submit(specification({"asset": key}), reproduce=True)
+    details = [engine.get(r["attempt_id"]) for r in (second, first)]
+    assert engine.list() == details
+    with engine.connection() as db:
+        db.execute("UPDATE attempts SET result='invalid JSON' WHERE id=?", (first["attempt_id"],))
+    assert engine.list(include_result=False) == [{k: v for k, v in row.items() if k != "result"} for row in details]
+
+
 def test_running_cancel_stops_experiment(engine):
     key = engine.atlas.save_dataset(equities())
     record = engine.submit(specification({"asset": key}))

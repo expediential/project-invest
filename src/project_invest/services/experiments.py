@@ -156,13 +156,24 @@ class ExperimentEngine:
             row = db.execute("SELECT a.*, e.spec FROM attempts a JOIN experiments e ON a.experiment=e.id WHERE a.id=?", (attempt_id,)).fetchone()
         if row is None:
             raise KeyError(attempt_id)
-        return {**json.loads(row["payload"]), **json.loads(row["spec"]), "status": row["status"],
-                "result": json.loads(row["result"]) if row["result"] else None, "result_checksum": row["checksum"]}
+        return self._record(row)
 
-    def list(self, limit=100):
+    @staticmethod
+    def _record(row):
+        record = {**json.loads(row["payload"]), **json.loads(row["spec"]), "status": row["status"],
+                  "result_checksum": row["checksum"]}
+        if "result" in row.keys():
+            record["result"] = json.loads(row["result"]) if row["result"] else None
+        return record
+
+    def list(self, limit=100, *, include_result=True):
+        columns = "a.payload, e.spec, a.status, a.checksum"
+        if include_result:
+            columns += ", a.result"
         with self.connection() as db:
-            ids = [row[0] for row in db.execute("SELECT id FROM attempts ORDER BY rowid DESC LIMIT ?", (limit,))]
-        return [self.get(key) for key in ids]
+            rows = db.execute(f"SELECT {columns} FROM attempts a JOIN experiments e ON a.experiment=e.id "
+                              "ORDER BY a.rowid DESC LIMIT ?", (limit,))
+            return [self._record(row) for row in rows]
 
     def update(self, attempt_id, status=None, **fields):
         with self.connection() as db:

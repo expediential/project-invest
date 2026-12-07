@@ -63,8 +63,7 @@ def install_experiment_routes(app, authorize, page_response=None):
 
     @app.get("/api/experiments")
     def listing(request: Request, limit: int = Query(50, ge=1, le=100)):
-        records = engine(request).list(limit)
-        return [{key: value for key, value in record.items() if key != "result"} for record in records]
+        return engine(request).list(limit, include_result=False)
 
     @app.get("/api/experiments/compare")
     def compare(request: Request, left: str, right: str):
