@@ -70,6 +70,34 @@ def test_backtester_finds_positive_result_on_clean_trend() -> None:
     assert result.metrics.total_return >= 0
 
 
+def test_final_close_cannot_generate_fee_only_trade():
+    rows = make_trending_candles(80)
+    genome = StrategyGenome(family=StrategyFamily.TREND_FOLLOWING, short_window=3,
+                            long_window=8, momentum_threshold=0, take_profit_pct=.2)
+    engine = BacktestingEngine(StrategySignalEngine(), 5, 8, .05)
+    last_only = engine.run("TREND", rows, genome, 100000, trade_start_index=len(rows)-1)
+    assert not last_only.trades and last_only.metrics.final_equity == 100000
+    result = engine.run("TREND", rows, genome, 100000, trade_start_index=len(rows)-2)
+    assert len(result.trades) == 1
+    assert result.trades[0].entry_time == rows[-2].timestamp
+    assert result.trades[0].exit_time == rows[-1].timestamp
+
+
+def test_walk_forward_equity_samples_cover_only_evaluated_bars(monkeypatch):
+    rows = make_trending_candles(80)
+    genome = StrategyGenome(family=StrategyFamily.TREND_FOLLOWING, short_window=3,
+                            long_window=8, momentum_threshold=0, take_profit_pct=.2)
+    engine = BacktestingEngine(StrategySignalEngine(), 5, 8, .05)
+    samples = []
+    def capture(curve):
+        samples.extend(curve)
+        return 0
+    monkeypatch.setattr(engine, "_sharpe_ratio", capture)
+    result = engine.run("TREND", rows, genome, 100000, trade_start_index=77)
+    assert len(samples) == 4  # Initial capital and one closing valuation per evaluated bar.
+    assert samples[-1] == result.metrics.final_equity
+
+
 def test_prepared_backtest_matches_per_bar_signal_evaluation():
     ordinary = StrategySignalEngine()
 

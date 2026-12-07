@@ -56,7 +56,7 @@ class BacktestingEngine:
         warmup_start_index = max(0, required_bars - 1)
         entry_start_index = max(warmup_start_index, trade_start_index or warmup_start_index)
 
-        for index in range(warmup_start_index, len(candles)):
+        for index in range(entry_start_index, len(candles)):
             candle = candles[index]
             window = candles[max(0, index + 1 - required_bars): index + 1]
 
@@ -90,7 +90,9 @@ class BacktestingEngine:
                     )
                     position = None
 
-            if position is None and index >= entry_start_index:
+            # A completed candle supports one decision. The final close liquidates
+            # existing positions and offers no holding period for a new position.
+            elif index < len(candles) - 1:
                 signal = signal_for_bar(genome, window, has_position=False)
                 if signal.action == SignalAction.BUY:
                     fill_price = candle.close * (1 + self.slippage_multiplier)
@@ -132,7 +134,7 @@ class BacktestingEngine:
                     return_pct=round(pnl / entry_cost if entry_cost else 0.0, 6),
                 )
             )
-            equity_curve.append(round(cash, 4))
+            equity_curve[-1] = round(cash, 4)
 
         metrics = self._build_metrics(initial_capital, cash, equity_curve, trades)
         return BacktestResult(genome=genome, metrics=metrics, trades=trades)
