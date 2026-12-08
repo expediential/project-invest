@@ -283,6 +283,19 @@ def test_partition_cannot_use_a_label_closing_after_its_boundary():
         asyncio.run(simulate(bars, START, START+timedelta(hours=12), "buy_hold", 5, .01, 0, 0, 365, checkpoint))
 
 
+def test_reproduce_compares_to_selected_attempt_after_a_later_failure(engine):
+    key = engine.atlas.save_dataset(equities())
+    spec = specification({"asset": key})
+    original = engine.submit(spec)["attempt_id"]
+    asyncio.run(engine.run(original))
+    newer = engine.submit(spec, reproduce=True)["attempt_id"]
+    engine.finish(newer, "failed", failure="interrupted before evaluation")
+    repeat = engine.reproduce(original)
+    assert repeat["reproduces_attempt"] == original
+    asyncio.run(engine.run(repeat["attempt_id"]))
+    assert engine.get(repeat["attempt_id"])["reproduced_checksum_match"] is True
+
+
 def test_code_change_refuses_exact_reproduction(engine, monkeypatch):
     key = engine.atlas.save_dataset(equities())
     record = engine.submit(specification({"asset": key}))

@@ -99,7 +99,7 @@ class ExperimentEngine:
         finally:
             db.close()
 
-    def submit(self, spec: ExperimentSpec, reproduce=False):
+    def submit(self, spec: ExperimentSpec, reproduce=False, *, source_attempt_id: str | None = None):
         for fingerprint in spec.datasets.values():
             if self.atlas.dataset(fingerprint) is None:
                 raise ValueError("Dataset not found: " + fingerprint)
@@ -109,8 +109,14 @@ class ExperimentEngine:
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("INSERT OR IGNORE INTO experiments VALUES (?,?,?)", (identity, canonical(saved), utc()))
-            existing = db.execute("SELECT id FROM attempts WHERE experiment=? ORDER BY rowid DESC LIMIT 1", (identity,)).fetchone()
-            if existing and not reproduce:
+            if source_attempt_id is None:
+                existing = db.execute("SELECT id FROM attempts WHERE experiment=? ORDER BY rowid DESC LIMIT 1", (identity,)).fetchone()
+            else:
+                existing = db.execute("SELECT id FROM attempts WHERE id=? AND experiment=?",
+                                      (source_attempt_id, identity)).fetchone()
+                if existing is None:
+                    raise ValueError("Selected attempt does not match the experiment specification and code")
+            if existing and not reproduce and source_attempt_id is None:
                 attempt_id = existing["id"]
             else:
                 attempt_id = uuid4().hex
@@ -126,7 +132,7 @@ class ExperimentEngine:
         record = self.get(attempt_id)
         if record["code_fingerprint"] != code_fingerprint():
             raise ValueError("Research code changed; restore the recorded revision/code before exact reproduction, or submit a new experiment")
-        return self.submit(ExperimentSpec.model_validate(record["specification"]), reproduce=True)
+        return self.submit(ExperimentSpec.model_validate(record["specification"]), source_attempt_id=attempt_id)
 
     def dispatch(self, attempt_id):
         record = self.get(attempt_id)
