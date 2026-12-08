@@ -92,7 +92,7 @@ def test_yahoo_quote_uses_provider_timestamp_and_regular_session(monkeypatch):
     assert provider._history_window("1m", 10000) <= timedelta(days=7)
 
 
-def test_binance_quote_uses_latest_trade_time_without_api_key():
+def test_binance_quote_uses_latest_trade_time_without_api_key(monkeypatch):
     now = utc_now()
     def handle(request):
         assert request.url.path == "/api/v3/aggTrades"
@@ -100,10 +100,36 @@ def test_binance_quote_uses_latest_trade_time_without_api_key():
         assert "x-mbx-apikey" not in request.headers
         return httpx.Response(200, json=[{"a": 901, "p": "100.25", "T": int(now.timestamp()*1000)}])
     provider = BinanceSpotProvider(transport=httpx.MockTransport(handle))
-    provider._instruments["BTC/USDT"] = SimpleNamespace(native_symbol="BTCUSDT", quote_currency="USDT", status="TRADING")
+    async def instrument(_):
+        return SimpleNamespace(native_symbol="BTCUSDT", quote_currency="USDT", status="TRADING")
+    monkeypatch.setattr(provider, "instrument", instrument)
     result = asyncio.run(provider.fetch_quote("BTC/USDT"))
     assert result.price == 100.25 and abs((result.observed_at-now).total_seconds()) < .001
     assert result.aggregate_trade_id == 901
+
+
+def test_binance_rechecks_market_status_before_returning_more_candles(monkeypatch):
+    from project_invest.providers.base import MarketDataProviderError
+    clock = [10.]
+    calls = []
+    provider = BinanceSpotProvider()
+    monkeypatch.setattr("project_invest.providers.binance.monotonic", lambda: clock[0])
+
+    async def instrument(symbol):
+        calls.append(symbol)
+        await asyncio.sleep(0)
+        return SimpleNamespace(status="TRADING" if len(calls) == 1 else "HALT")
+    monkeypatch.setattr(provider, "instrument", instrument)
+
+    async def check():
+        pair = "BTC/USDT"
+        first, second = await asyncio.gather(provider._verified_instrument(pair), provider._verified_instrument(pair))
+        assert first is second and calls == [pair]
+        clock[0] += provider.instrument_ttl_seconds
+        with pytest.raises(MarketDataProviderError, match="not trading"):
+            await provider.fetch_candles(pair, "5m", 2)
+        assert calls == [pair, pair]
+    asyncio.run(check())
 
 
 def test_donchian_uses_prior_highs_and_lows_and_flat_rsi_is_neutral():

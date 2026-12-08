@@ -3,6 +3,7 @@ import asyncio
 import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from time import monotonic
 
 import httpx
 from websockets.asyncio.client import connect
@@ -19,11 +20,14 @@ class BinanceSpotProvider:
     base_url = "https://data-api.binance.vision"
     # Native resolutions used by the automatic crypto paper profile.
     witness_intervals = CHILD_INTERVALS
+    instrument_ttl_seconds = 300
 
     def __init__(self, transport=None, sleep=asyncio.sleep):
         self.transport = transport
         self.sleep = sleep
         self._instruments = {}
+        self._instrument_expiry = {}
+        self._instrument_locks = {}
 
     async def fetch_candles(self, symbol: str, interval: str, lookback_bars: int) -> list[Candle]:
         instrument = await self._verified_instrument(symbol)
@@ -53,8 +57,12 @@ class BinanceSpotProvider:
         return candles
 
     async def _verified_instrument(self, symbol: str) -> Instrument:
-        if symbol not in self._instruments:
-            self._instruments[symbol] = await self.instrument(symbol)
+        if self._instrument_expiry.get(symbol, 0) <= monotonic():
+            lock = self._instrument_locks.setdefault(symbol, asyncio.Lock())
+            async with lock:
+                if self._instrument_expiry.get(symbol, 0) <= monotonic():
+                    self._instruments[symbol] = await self.instrument(symbol)
+                    self._instrument_expiry[symbol] = monotonic() + self.instrument_ttl_seconds
         return self._instruments[symbol]
 
     async def fetch_quote(self, symbol: str) -> MarketQuote:
@@ -76,23 +84,26 @@ class BinanceSpotProvider:
         async def verify(symbol):
             async with slots:
                 try:
-                    await asyncio.wait_for(self._verified_instrument(symbol), timeout=8)
+                    return await asyncio.wait_for(self._verified_instrument(symbol), timeout=8)
                 except (MarketDataProviderError, httpx.HTTPError, TimeoutError):
                     return
 
-        await asyncio.gather(*(verify(symbol) for symbol in symbols if symbol not in self._instruments))
-        pairs = {self._instruments[s].native_symbol: s for s in symbols
-                 if s in self._instruments and self._instruments[s].status == "TRADING"}
+        verified = await asyncio.gather(*(verify(symbol) for symbol in symbols))
+        pairs = {instrument.native_symbol: symbol for symbol, instrument in zip(symbols, verified, strict=True)
+                 if instrument is not None and instrument.status == "TRADING"}
         if not pairs:
             raise MarketDataProviderError("Waiting for verified spot instruments")
         streams = "/".join(native.lower() + "@aggTrade" for native in pairs)
         waiting = set(symbols) - set(pairs.values())
+        recheck_at = min(self._instrument_expiry[s] for s in pairs.values())
         async with connect("wss://data-stream.binance.vision/stream?streams=" + streams,
                            open_timeout=10, close_timeout=2, max_size=65536) as socket:
             while True:
                 packet = json.loads(await asyncio.wait_for(socket.recv(), timeout=60))
-                if any(s in self._instruments and self._instruments[s].status == "TRADING" for s in waiting):
-                    return  # A later REST refresh verified additional subscriptions.
+                now = monotonic()
+                if now >= recheck_at or any(self._instrument_expiry.get(s, 0) > now
+                                            and self._instruments[s].status == "TRADING" for s in waiting):
+                    return  # Rebuild subscriptions from current exchange metadata.
                 trade = packet["data"]
                 native = trade["s"]
                 if (native not in pairs or trade["e"] != "aggTrade"
