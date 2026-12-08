@@ -4,6 +4,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from project_invest.domain.instruments import HistoricalBar, IST, NSECalendar
 
 CALENDAR_VERSION = "NSE-CM-2025-v1"
+EQUITY_PUBLICATION_LAG = timedelta(minutes=15)
 CALENDAR_SOURCES = [f"https://nsearchives.nseindia.com/content/circulars/{ref}.pdf"
                     for ref in ("CMTR65587", "CMTR65729", "CMTR70319")]
 
@@ -34,7 +35,7 @@ def equity_daily_bar(timestamp: datetime, prices: dict, now: datetime) -> dict |
     if session is None:
         raise ValueError("Equity observation falls outside a verified trading session")
     opening, closing = session
-    available = closing + timedelta(minutes=15)
+    available = closing + EQUITY_PUBLICATION_LAG
     if available > now:
         return None
     bar = HistoricalBar(open_time=opening, available_at=available, **prices)

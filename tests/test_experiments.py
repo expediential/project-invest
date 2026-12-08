@@ -129,6 +129,42 @@ def test_strict_chronological_windows(engine):
         ExperimentSpec.model_validate({**original, "train_end": END})
 
 
+@pytest.mark.parametrize("removed", [0, 17, 71, 72])
+def test_crypto_experiment_checks_only_its_requested_candle_grid(engine, removed):
+    data = crypto(hours=73)
+    missing = data["bars"].pop(removed)
+    # A legacy manifest may omit a real gap. A larger snapshot may report an unrelated one.
+    data["missing_open_times"] = [missing["open_time"]] if removed == 72 else []
+    key = engine.atlas.save_dataset(data)
+    spec = ExperimentSpec(hypothesis="Check continuous coverage", kind="buy_hold", datasets={"asset": key},
+                          start=START, train_end=START+timedelta(days=1),
+                          validation_end=START+timedelta(days=2), end=START+timedelta(days=3))
+    attempt = engine.submit(spec)["attempt_id"]
+    if removed < 72:
+        with pytest.raises(ValueError, match="complete sequence"):
+            asyncio.run(engine.run(attempt))
+    else:
+        asyncio.run(engine.run(attempt))
+        result = engine.get(attempt)["result"]
+        assert result["partitions"]["test"]["metrics"]["observations"] == 24
+
+
+@pytest.mark.parametrize(("day", "fails"), [("2025-01-02", False), ("2025-06-02", True)])
+def test_equity_experiment_scopes_missing_sessions_to_window(engine, day, fails):
+    data = equities()
+    data["missing_sessions"] = [day]
+    data["bars"] = [bar for bar in data["bars"] if not bar["open_time"].startswith(day)]
+    key = engine.atlas.save_dataset(data)
+    spec = specification({"asset": key}).model_copy(update={"start": START + timedelta(days=6)})
+    attempt = engine.submit(spec)["attempt_id"]
+    if fails:
+        with pytest.raises(ValueError, match="Missing equity session"):
+            asyncio.run(engine.run(attempt))
+    else:
+        asyncio.run(engine.run(attempt))
+        assert engine.get(attempt)["status"] == "succeeded"
+
+
 def test_no_data_failure_is_durable(engine):
     key = engine.atlas.save_dataset(crypto(hours=0))
     record = engine.submit(specification({"asset": key}))

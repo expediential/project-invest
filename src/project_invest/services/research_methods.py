@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from statistics import fmean, stdev
 
 from project_invest.domain.instruments import HistoricalBar, IST, RESOLUTIONS
-from project_invest.services.market_time import sessions
+from project_invest.services.market_time import EQUITY_PUBLICATION_LAG, sessions, verified_nse_calendar
 
 METHOD_VERSION = "alpha-research-v1"
 
@@ -80,11 +80,28 @@ async def simulate(bars, start, end, kind, lookback, target_vol, fee_bps, slippa
 
 
 async def strategy_report(spec, data, checkpoint):
-    if data.get("missing_open_times") or data.get("missing_sessions"):
-        raise ValueError("Strategy experiment requires a gap-free dataset")
     bars = bars_for(data, spec.start, spec.end)
+    if not bars:
+        raise ValueError("No observations in evaluation window")
     interval = data["specification"]["interval"]
-    periods = 252 if data["instrument"]["asset_class"] == "equity" else 365 * 86400 / RESOLUTIONS[interval]
+    if data["instrument"]["asset_class"] == "equity":
+        calendar = verified_nse_calendar()
+        for missing in data.get("missing_sessions", []):
+            day = datetime.fromisoformat(missing).date()
+            if spec.start.astimezone(IST).date() <= day <= spec.end.astimezone(IST).date():
+                session = calendar.session(day)
+                if session and spec.start <= session[0] and session[1] + EQUITY_PUBLICATION_LAG <= spec.end:
+                    raise ValueError(f"Missing equity session in experiment window: {day}")
+        periods = 252
+    else:
+        seconds = RESOLUTIONS[interval]
+        step = timedelta(seconds=seconds)
+        first = datetime.fromtimestamp(math.ceil(spec.start.timestamp() / seconds) * seconds, spec.start.tzinfo)
+        count = (spec.end - first) // step
+        if len(bars) != count or any(bar.open_time != first + i * step or bar.available_at < bar.open_time + step
+                                     for i, bar in enumerate(bars)):
+            raise ValueError("Experiment window requires a complete sequence of closed crypto candles")
+        periods = 365 * 86400 / seconds
     windows = {"train": (spec.start, spec.train_end), "validation": (spec.train_end, spec.validation_end),
                "test": (spec.validation_end, spec.end)}
     results = {}
