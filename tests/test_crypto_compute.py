@@ -359,7 +359,7 @@ def test_new_tensor_screens_match_signal_engine_entry_scores():
     rows = [b.model_copy(update={"low":b.close-(30 if i%40<20 else 1),
                                  "high":b.close+(1 if i%40<20 else 30)}) for i,b in enumerate(rows)]
     genomes = [g for page in range(6) for g in catalog_genomes(page)
-               if g.family.value in {"aroon","chaikin_money_flow","roc","cci"}]
+               if g.family.value in {"aroon","chaikin_money_flow","roc","cci","breakout"}]
     expected = []
     for genome in genomes:
         pnl, previous = [], 0
@@ -371,6 +371,15 @@ def test_new_tensor_screens_match_signal_engine_entry_scores():
             assert any(pnl)
         expected.append(fmean(pnl)/(pstdev(pnl)+1e-12))
     assert screen_candidates(rows,genomes,3,8,device="cpu") == pytest.approx(expected)
+
+
+def test_breakout_screen_has_no_exposure_without_observed_volume():
+    pytest.importorskip("torch")
+    rows = candles(110)
+    genome = next(g for g in catalog_genomes() if g.family.value == "breakout")
+    assert screen_candidates(rows, [genome], 3, 8, device="cpu")[0] != 0
+    rows = [bar.model_copy(update={"volume": 0}) for bar in rows]
+    assert screen_candidates(rows, [genome], 3, 8, device="cpu") == [0]
 
 
 def test_bollinger_screen_preserves_small_price_variation_and_candidate_order():
@@ -385,7 +394,7 @@ def test_bollinger_screen_preserves_small_price_variation_and_candidate_order():
     previous, returns = 0, []
     for i in range(len(prices)-1):
         window = prices[max(0,i-bollinger.long_window+1):i+1]
-        active = int(i >= max(bollinger.long_window, bollinger.breakout_lookback)
+        active = int(i >= max(bollinger.long_window, 14)
                      and prices[i] < fmean(window) - 2*pstdev(window))
         returns.append(active*(prices[i+1]/prices[i]-1) - abs(active-previous)*.0011)
         previous = active

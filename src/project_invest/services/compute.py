@@ -3,6 +3,8 @@
 import os
 import sys
 
+from project_invest.services.strategy_library import StrategyLibrary
+
 
 def process_pool_limit(workers):
     # ProcessPoolExecutor on Windows reserves handles within its 63-handle wait limit.
@@ -137,6 +139,8 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda"):
     batch_size = max(1, min(256, 2_000_000 // len(candles)))
     bar_index = torch.arange(len(candles), device=device)
     channels = {}
+    prior_volumes, momentum = {}, {}
+    library = StrategyLibrary()
     unfiltered = torch.ones_like(close, dtype=torch.bool)
     cost = (fee_bps + slippage_bps) / 10000
     indices, scores = [], []
@@ -166,8 +170,25 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda"):
                         channels[key] = prior
                 levels = torch.stack([channels[family, w] for w in windows])
                 if family == "breakout":
-                    levels *= close.new_tensor([1 + g.breakout_buffer for g in candidates])[:, None]
-                active = close > levels
+                    for window in set(windows) - prior_volumes.keys():
+                        baseline = torch.zeros_like(volume)
+                        if len(volume) > window:
+                            baseline[window:] = volume[:-1].unfold(0, window, 1).mean(1)
+                        prior_volumes[window] = baseline
+                    for period in {g.short_window for g in candidates} - momentum.keys():
+                        lag = period - 1
+                        change = torch.zeros_like(close)
+                        change[lag:] = close[lag:] / close[:-lag] - 1
+                        momentum[period] = change
+                    baseline = torch.stack([prior_volumes[w] for w in windows])
+                    change = torch.stack([momentum[g.short_window] for g in candidates])
+                    buffer = close.new_tensor([1 + .08 * g.breakout_buffer for g in candidates])
+                    min_volume = close.new_tensor([max(.7, .5 * g.volume_confirmation) for g in candidates])
+                    min_momentum = close.new_tensor([max(0, g.momentum_threshold / 8) for g in candidates])
+                    active = ((close >= levels * buffer[:, None]) & (baseline > 0)
+                              & (volume >= baseline * min_volume[:, None]) & (change >= min_momentum[:, None]))
+                else:
+                    active = close > levels
             elif family in {"trend_following", "macd"}:
                 # MACD screening uses the documented MA-spread proxy.
                 short = torch.stack([rolling_mean(g.short_window) for g in candidates])
@@ -177,9 +198,8 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda"):
             else:
                 raise ValueError(f"Unsupported strategy family for candidate screening: {family}")
 
-            if family not in exact_families:
-                warmup = bar_index.new_tensor([max(g.long_window, g.breakout_lookback) for g in candidates])
-                active &= bar_index >= warmup[:, None]
+            warmup = bar_index.new_tensor([library.required_bars(g) - 1 for g in candidates])
+            active &= bar_index >= warmup[:, None]
             if any(g.entry_filter != "none" for g in candidates):
                 active &= torch.stack([confirmations.get(g.entry_filter, unfiltered) for g in candidates])
             positions = active[:, :-1].to(close.dtype)
