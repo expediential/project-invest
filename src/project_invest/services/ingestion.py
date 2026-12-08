@@ -49,9 +49,14 @@ class MarketDataIngestionService:
                                  or not candles[-1].witness):
             self.last_fetch_errors[key] = "Missing decision-candle cross-check or unexpected market-data identity."
             raise MarketDataIntegrityError(self.last_fetch_errors[key])
-        normalized = self._normalize([bar for bar in candles if bar.symbol == symbol and bar.data_source == provider_name])
         cutoff = datetime.now(timezone.utc) - step
-        normalized = [bar for bar in normalized if bar.timestamp <= cutoff]
+        completed = [bar for bar in candles if bar.symbol == symbol and bar.data_source == provider_name
+                     and bar.timestamp.utcoffset() is not None and bar.timestamp <= cutoff]
+        try:
+            normalized = self._normalize(completed, reject_conflicts=True)
+        except MarketDataIntegrityError as exc:
+            self.last_fetch_errors[key] = str(exc)
+            raise
         if requires_witness and len(normalized) != len(candles):
             self.last_fetch_errors[key] = "Decision series contains an invalid, duplicate or unfinished candle."
             raise MarketDataIntegrityError(self.last_fetch_errors[key])
@@ -71,7 +76,7 @@ class MarketDataIngestionService:
         self._verified_windows[key] = [bar.model_copy(deep=True) for bar in result]
         return provider_name, result
 
-    def _normalize(self, candles: list[Candle]) -> list[Candle]:
+    def _normalize(self, candles: list[Candle], *, reject_conflicts: bool = False) -> list[Candle]:
         deduped: dict[datetime, Candle] = {}
         now = datetime.now(timezone.utc)
         for candle in candles:
@@ -82,6 +87,8 @@ class MarketDataIngestionService:
                     or candle.low > min(candle.open, candle.close)
                     or candle.timestamp.utcoffset() is None or candle.timestamp > now):
                 continue
+            if reject_conflicts and candle.timestamp in deduped and deduped[candle.timestamp] != candle:
+                raise MarketDataIntegrityError(f"Conflicting observations for completed candle at {candle.timestamp.isoformat()}")
             deduped[candle.timestamp] = candle
         return sorted(deduped.values(), key=lambda item: item.timestamp)
 

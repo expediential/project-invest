@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from project_invest.domain.models import Candle
-from project_invest.providers.base import MarketDataProviderError
+from project_invest.providers.base import MarketDataIntegrityError, MarketDataProviderError
 from project_invest.services.ingestion import MarketDataIngestionService
 from project_invest.storage.data_lake import LocalDataLake
 
@@ -83,6 +83,23 @@ def test_forming_bar_is_not_saved_as_completed_and_restart_revalidates(tmp_path)
     restarted = MarketDataIngestionService(provider, storage)
     asyncio.run(restarted.ingest_symbol("TCS.NS", "5m", 1))
     assert provider.calls == 2
+
+
+def test_conflicting_completed_bars_preserve_cache_until_clean_refresh(tmp_path):
+    storage = LocalDataLake(tmp_path)
+    original = _candle("ABC", 7)
+    revised = original.model_copy(update={"volume": original.volume + 1})
+    provider = _ProviderSpy([original, original])
+    service = MarketDataIngestionService(provider, storage)
+    assert asyncio.run(service.ingest_symbol("ABC", "5m", 2))[1] == [original]
+    provider.candles = [original, revised]
+    with pytest.raises(MarketDataIntegrityError, match="Conflicting observations"):
+        asyncio.run(service.ingest_symbol("ABC", "5m", 2))
+    assert storage.load_candles("ABC", "5m", stage="processed") == [original]
+    assert ("ABC", "5m") in service.last_fetch_errors
+    provider.candles = [revised]
+    assert asyncio.run(service.ingest_symbol("ABC", "5m", 2))[1] == [revised]
+    assert not service.last_fetch_errors
 
 
 def test_outage_reads_only_completed_same_source_cache(tmp_path):
