@@ -104,13 +104,34 @@ class LocalResearchJobExecutor:
 
     def _recover_interrupted_jobs(self) -> None:
         for job in self.storage.list_jobs():
-            if job.status != ResearchJobStatus.RUNNING:
+            if job.execution_backend != "local" or job.status != ResearchJobStatus.RUNNING:
+                continue
+            if job.job_type == "experiment" and self.experiments and self._restore_experiment_result(job):
                 continue
             job.status = ResearchJobStatus.FAILED
             job.failure_reason = "Executor stopped before the job completed; manual resubmission is required."
             job.completed_at = _utc_now()
             job.updated_at = job.completed_at
             self.storage.update_job(job)
+
+    def _restore_experiment_result(self, job: ResearchJob) -> bool:
+        # The ledger commits before the queue. A crash between writes still leaves a durable outcome.
+        try:
+            attempt = self.experiments.get(job.job_id)
+        except KeyError:
+            return False
+        status = ResearchJobStatus(attempt["status"])
+        if status not in {ResearchJobStatus.SUCCEEDED, ResearchJobStatus.CANCELLED, ResearchJobStatus.FAILED}:
+            return False
+        job.status = status
+        job.failure_reason = attempt["failure_reason"]
+        job.completed_at = datetime.fromisoformat(attempt["completed_at"])
+        job.updated_at = _utc_now()
+        job.progress = attempt["progress"]
+        if status == ResearchJobStatus.SUCCEEDED:
+            job.result_reference = f"experiment-attempt:{job.job_id}"
+        self.storage.update_job(job)
+        return True
 
     async def _run(self) -> None:
         while not self._stop_event.is_set():

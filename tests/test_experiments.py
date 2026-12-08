@@ -209,6 +209,26 @@ def test_attempt_summaries_match_details_without_reading_result(engine):
     assert engine.list(include_result=False) == [{k: v for k, v in row.items() if k != "result"} for row in details]
 
 
+@pytest.mark.parametrize("status", ["succeeded", "failed", "cancelled"])
+def test_executor_restart_keeps_committed_experiment_outcome(engine, status):
+    key = engine.atlas.save_dataset(crypto(hours=24))
+    attempt = engine.submit(specification({"asset": key}))["attempt_id"]
+    job = engine.jobs.claim_next_job("previous-process")
+    assert job.job_id == attempt
+    engine.finish(attempt, status, result={"observations": 24} if status == "succeeded" else None,
+                  failure=None if status == "succeeded" else "fixture reason")
+    executor = LocalResearchJobExecutor(engine.jobs, object(), experiments=engine)
+    executor.recover_interrupted_jobs()
+    recovered = engine.jobs.get_job(attempt)
+    assert recovered.status.value == status
+    saved = engine.get(attempt)
+    assert recovered.failure_reason == saved["failure_reason"]
+    assert recovered.completed_at == datetime.fromisoformat(saved["completed_at"])
+    if status == "succeeded":
+        assert recovered.result_reference == "experiment-attempt:" + attempt
+        assert recovered.progress == 1
+
+
 def test_running_cancel_stops_experiment(engine):
     key = engine.atlas.save_dataset(equities())
     record = engine.submit(specification({"asset": key}))
