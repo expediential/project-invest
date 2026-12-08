@@ -1,5 +1,5 @@
 import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
@@ -23,6 +23,8 @@ PAIR = "BTC/USDT"
 def fixture_feed(interval, fault=None):
     def respond(request):
         params = request.url.params
+        if request.url.path.endswith("/time"):
+            return httpx.Response(200, json={"serverTime": int(datetime.now(timezone.utc).timestamp()*1000)})
         assert params["symbol"] == "BTCUSDT"
         if request.url.path.endswith("exchangeInfo"):
             return httpx.Response(200, json={"symbols": [{
@@ -50,6 +52,33 @@ def fixture_feed(interval, fault=None):
                 return httpx.Response(503)
         return httpx.Response(200, json=data)
     return BinanceSpotProvider(httpx.MockTransport(respond), lambda _: asyncio.sleep(0))
+
+
+def test_exchange_clock_skew_blocks_candle_reads_and_recovers(monkeypatch):
+    provider = fixture_feed("15m")
+    clock = [100.]
+    offset = [2500]
+    probes = []
+    original = provider._get
+
+    async def get(client, path, params):
+        if path.endswith("/time"):
+            probes.append(path)
+            return {"serverTime": int((datetime.now(timezone.utc).timestamp() + offset[0]) * 1000)}
+        return await original(client, path, params)
+
+    monkeypatch.setattr("project_invest.providers.binance.monotonic", lambda: clock[0])
+    monkeypatch.setattr(provider, "_get", get)
+    async def run():
+        for _ in range(2):
+            with pytest.raises(MarketDataProviderError, match="Sync the host clock"):
+                await provider.fetch_candles(PAIR, "15m", 4)
+        assert len(probes) == 1
+        clock[0] += 61
+        offset[0] = 0
+        rows = await provider.fetch_candles(PAIR, "15m", 4)
+        assert rows[-1].witness and len(probes) == 2
+    asyncio.run(run())
 
 
 @pytest.mark.parametrize("interval,count", [("15m", 3), ("1h", 4)])

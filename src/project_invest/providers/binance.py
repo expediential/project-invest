@@ -28,13 +28,34 @@ class BinanceSpotProvider:
         self._instruments = {}
         self._instrument_expiry = {}
         self._instrument_locks = {}
+        self._clock_sample = None
+        self._clock_lock = asyncio.Lock()
+
+    async def _market_time(self):
+        async with self._clock_lock:
+            if self._clock_sample is None or monotonic() - self._clock_sample[1] >= 60:
+                async with httpx.AsyncClient(base_url=self.base_url, timeout=5, transport=self.transport) as client:
+                    sent = monotonic()
+                    payload = await self._get(client, "/api/v3/time", {})
+                    received = monotonic()
+                stamp = payload.get("serverTime") if isinstance(payload, dict) else None
+                if type(stamp) is not int or stamp <= 0 or received - sent > 5:
+                    raise MarketDataIntegrityError("Could not verify the Binance market clock. Retry on the next cycle.")
+                self._clock_sample = (stamp / 1000, (sent + received) / 2)
+        server, sampled = self._clock_sample
+        market_now = server + monotonic() - sampled
+        offset = market_now - datetime.now(timezone.utc).timestamp()
+        if abs(offset) > 5:
+            raise MarketDataIntegrityError(
+                f"Binance and host clocks differ by {abs(offset):.0f}s. Sync the host clock before paper trading.")
+        return market_now
 
     async def fetch_candles(self, symbol: str, interval: str, lookback_bars: int) -> list[Candle]:
         instrument = await self._verified_instrument(symbol)
         if instrument.status != "TRADING":
             raise MarketDataProviderError("Spot pair is not trading")
         step = RESOLUTIONS[interval]
-        end = datetime.fromtimestamp(int(datetime.now(timezone.utc).timestamp()) // step * step, timezone.utc)
+        end = datetime.fromtimestamp(int(await self._market_time()) // step * step, timezone.utc)
         start = end - timedelta(seconds=step * lookback_bars)
         rows = await self.history(instrument, interval, start, end)
         candles = [Candle(symbol=symbol, timestamp=row.open_time, open=row.open, high=row.high,
