@@ -6,7 +6,7 @@ import asyncio
 import httpx
 import pytest
 
-from project_invest.providers.base import MarketDataProviderError
+from project_invest.providers.base import MarketDataIntegrityError, MarketDataProviderError
 from project_invest.providers.yahoo import YahooFinanceProvider
 
 
@@ -45,8 +45,17 @@ def test_history_checks_identity_and_preserves_reported_zero_volume(monkeypatch)
     rows = asyncio.run(provider.fetch_candles("TCS.NS", "5m", 2))
     assert [(bar.timestamp.timestamp(),bar.volume) for bar in rows] == [(200,0)]
     result["meta"]["symbol"] = "OTHER"
-    with pytest.raises(MarketDataProviderError, match="symbol mismatch"):
+    with pytest.raises(MarketDataIntegrityError, match="symbol mismatch"):
         asyncio.run(provider.fetch_candles("TCS.NS", "5m", 2))
+
+
+@pytest.mark.parametrize("body", [b"<html>unavailable</html>", b"[]", b'{"chart":null}',
+                                  b'{"chart":{"result":[{"meta":{"symbol":null}}]}}'])
+def test_malformed_response_is_an_integrity_failure(monkeypatch, body):
+    client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200, content=body)))
+    monkeypatch.setattr("project_invest.providers.yahoo.httpx.AsyncClient", lambda **kwargs: client)
+    with pytest.raises(MarketDataIntegrityError):
+        asyncio.run(YahooFinanceProvider().fetch_candles("TCS.NS", "5m", 2))
 
 
 @pytest.mark.parametrize("codes", [(429, 200), (429, 429, 429), (404,)])

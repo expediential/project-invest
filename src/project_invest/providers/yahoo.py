@@ -7,7 +7,7 @@ from math import ceil
 import httpx
 
 from project_invest.domain.models import Candle
-from project_invest.providers.base import MarketDataProviderError
+from project_invest.providers.base import MarketDataIntegrityError, MarketDataProviderError
 from project_invest.services.market_quotes import MarketQuote
 
 
@@ -38,16 +38,29 @@ class YahooFinanceProvider:
         self.market_states[symbol] = state
         return state
 
+    @staticmethod
+    def _chart_result(payload, symbol):
+        chart = payload.get("chart")
+        if not isinstance(chart, dict):
+            raise MarketDataIntegrityError("Invalid Yahoo chart response")
+        if chart.get("error"):
+            raise MarketDataProviderError(str(chart["error"]))
+        results = chart.get("result")
+        if not results:
+            raise MarketDataProviderError(f"No Yahoo data returned for {symbol}.")
+        if not isinstance(results, list) or len(results) != 1 or not isinstance(results[0], dict):
+            raise MarketDataIntegrityError("Invalid Yahoo chart results")
+        meta = results[0].get("meta")
+        identity = meta.get("symbol") if isinstance(meta, dict) else None
+        if not isinstance(identity, str) or identity.upper() != symbol.upper():
+            raise MarketDataIntegrityError("Yahoo chart symbol mismatch")
+        return results[0]
+
     async def fetch_quote(self, symbol: str) -> MarketQuote:
         payload = await self._fetch_payload(
             f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}",
             {"interval": "1m", "range": "1d", "includePrePost": "false"})
-        chart = payload.get("chart", {})
-        if chart.get("error") or not chart.get("result"):
-            raise MarketDataProviderError("Yahoo quote unavailable")
-        meta = chart["result"][0].get("meta", {})
-        if meta.get("symbol", "").upper() != symbol.upper():
-            raise MarketDataProviderError("Yahoo quote symbol mismatch")
+        meta = self._chart_result(payload, symbol)["meta"]
         if not meta.get("regularMarketTime") or not meta.get("currency"):
             raise MarketDataProviderError("Yahoo quote timestamp or currency missing")
         return MarketQuote(symbol=symbol, price=meta.get("regularMarketPrice"),
@@ -73,19 +86,8 @@ class YahooFinanceProvider:
 
         payload = await self._fetch_payload(url, params)
 
-        chart = payload.get("chart", {})
-        error = chart.get("error")
-        if error:
-            raise MarketDataProviderError(str(error))
-
-        results = chart.get("result") or []
-        if not results:
-            raise MarketDataProviderError(f"No Yahoo data returned for {symbol}.")
-
-        result = results[0]
-        meta = result.get("meta") or {}
-        if meta.get("symbol", "").upper() != symbol.upper():
-            raise MarketDataProviderError("Yahoo candle symbol mismatch")
+        result = self._chart_result(payload, symbol)
+        meta = result["meta"]
         self._market_state(symbol, meta)
         timestamps = result.get("timestamp") or []
         quote = ((result.get("indicators") or {}).get("quote") or [{}])[0]
@@ -135,7 +137,13 @@ class YahooFinanceProvider:
                     await asyncio.sleep(delay)
                     response = await client.get(url, params=params)
                 response.raise_for_status()
-                return response.json()
+                try:
+                    payload = response.json()
+                except ValueError as exc:
+                    raise MarketDataIntegrityError("Invalid JSON from Yahoo") from exc
+                if not isinstance(payload, dict):
+                    raise MarketDataIntegrityError("Invalid Yahoo response object")
+                return payload
             except httpx.HTTPStatusError as exc:
                 raise MarketDataProviderError(
                     f"Yahoo request failed with status {exc.response.status_code}: {exc.response.text[:200]}"
