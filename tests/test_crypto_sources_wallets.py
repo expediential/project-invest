@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from project_invest.domain.models import utc_now
+from project_invest.providers.base import MarketDataProviderError
 from project_invest.providers.binance import BinanceSpotProvider
 from project_invest.providers.spot_quotes import PublicSpotQuotes
 from project_invest.services.market_quotes import MarketQuote, MarketQuoteFeed
@@ -114,6 +115,18 @@ def quote(source="primary", seconds=0):
         note="test trade",
         observed_at=utc_now() - timedelta(seconds=seconds),
     )
+
+
+def test_quote_failure_explains_future_market_timestamps():
+    async def run():
+        async def primary(symbol):
+            return quote(seconds=-2500)
+        transport = httpx.MockTransport(lambda _: httpx.Response(503))
+        async with httpx.AsyncClient(transport=transport) as client:
+            provider = PublicSpotQuotes(SimpleNamespace(fetch_quote=primary), client, hedge_seconds=0)
+            with pytest.raises(MarketDataProviderError, match="ahead of this host"):
+                await provider.fetch_quote(PAIR)
+    asyncio.run(run())
 
 
 @pytest.mark.parametrize(

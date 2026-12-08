@@ -2,6 +2,8 @@
 
 ## Start locally
 
+If the dashboard says market timestamps are ahead of the host, check the clock on the machine running the workers. On Windows, open **Settings → Time & language → Date & time** and select **Sync now**. On a managed cluster, give the operator the reported offset. Crypto candle requests check the Binance clock and pause when the difference exceeds five seconds. The worker checks again automatically.
+
 From an installed Windows checkout, run `.\run-crypto.cmd`. Keep the terminal open to see paper fills, worker status, the next scheduled check and the local dashboard address. The read-only Cloudflare viewer starts alongside the workers. Open its HTTPS link on your phone or laptop and sign in with the session login shown in the terminal. The host supervises the viewer independently and retries if it exits. Ctrl+C stops the stack. The same host mode is available on Linux with `bash scripts/run-crypto.sh --terminal`.
 
 Automatic compute probes the GPU with a CUDA operation. A working CUDA device screens candidate strategies and CPU workers run independent backtests. On a CPU-only installation, research uses the available CPU allocation. The pool starts at most one worker per candidate, and each worker receives the candle history once per symbol search. Market updates and paper checks follow the configured candle schedule.

@@ -89,6 +89,7 @@ class PublicSpotQuotes:
         tasks = [start(self.primary.fetch_quote)]
         pending = set(tasks)
         delayed = None
+        ahead_by = []
         try:
             while pending:
                 primary_only = len(tasks) == 1
@@ -106,8 +107,10 @@ class PublicSpotQuotes:
                         if (
                             quote.symbol != symbol
                             or quote.currency != symbol.split("/")[1]
-                            or age < -5
                         ):
+                            continue
+                        if age < -5:
+                            ahead_by.append(-age)
                             continue
                         if age <= 120:
                             return quote
@@ -133,6 +136,10 @@ class PublicSpotQuotes:
                     pending.update(backups)
             if delayed is not None:
                 return delayed
+            if ahead_by:
+                raise MarketDataProviderError(
+                    f"No usable spot quote. A market timestamp is {min(ahead_by):.0f}s ahead of this host. "
+                    "Check the host clock and time synchronization.")
             raise MarketDataProviderError(
                 "No valid spot quote from Binance, OKX, Coinbase Exchange or Gate"
             )
