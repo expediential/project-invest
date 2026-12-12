@@ -27,3 +27,11 @@ def test_risk_manager_reduces_position_size_when_needed() -> None:
 
     assert decision.approved is True
     assert 0 < decision.allowed_quantity < 1000
+
+
+def test_lot_rounding_rejects_nonfinite_inputs():
+    import pytest
+    from project_invest.domain.quantity import floor_quantity
+    for value, step in [(float("nan"), 1), (1, float("inf"))]:
+        with pytest.raises(ValueError):
+            floor_quantity(value, step)
