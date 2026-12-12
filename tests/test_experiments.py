@@ -427,3 +427,9 @@ def test_api_auth_comparison_and_failure_states(engine):
         assert client.get("/api/experiments/missing").status_code == 404
         assert "Ledger unavailable" in client.get("/research").text
         assert client.get("/api/research/calendar").json()["covered_years"] == [2025]
+
+
+def test_experiment_duration_includes_partial_days():
+    data = specification({"asset": "0"*64}).model_dump()
+    with pytest.raises(ValueError, match="366 days"):
+        ExperimentSpec.model_validate({**data, "end": START + timedelta(days=366, seconds=1)})

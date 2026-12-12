@@ -8,7 +8,7 @@ import sqlite3
 import subprocess
 import time
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -58,7 +58,7 @@ class ExperimentSpec(BaseModel):
             setattr(self, name, getattr(self, name).astimezone(timezone.utc))
         if not self.start < self.train_end < self.validation_end < self.end:
             raise ValueError("Strictly ordered train/validation/test boundaries required")
-        if (self.end - self.start).days > 366:
+        if self.end - self.start > timedelta(days=366):
             raise ValueError("LOCAL-LITE experiments are bounded to 366 days")
         if set(self.datasets) != ({"equity", "btc", "eth"} if self.kind == "cross_market" else {"asset"}):
             raise ValueError("Dataset roles must match the experiment type")
