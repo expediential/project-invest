@@ -58,3 +58,8 @@ def test_revision_uses_observation_time_to_break_publication_ties(tmp_path):
     first = {"published_at": "2025-01-01T00:00:00Z", "observed_at": "2025-01-01T00:00:00Z", "score": .1, "intensity": 1}
     later = {**first, "score": .8, "observed_at": "2025-01-03T00:00:00Z"}
     assert LocalSentimentProvider(tmp_path)._snapshot_as_of([first, later], datetime(2025, 1, 4, tzinfo=timezone.utc)).score == .8
+
+
+def test_nan_sentiment_cannot_become_a_directional_signal(tmp_path):
+    row = {"published_at": "2025-01-01T00:00:00Z", "observed_at": "2025-01-01T00:00:00Z", "score": "NaN", "intensity": 1}
+    assert LocalSentimentProvider(tmp_path)._snapshot_as_of([row], datetime.now(timezone.utc)).intensity == 0

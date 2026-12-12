@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 import json
+from math import isfinite
 
 POSITIVE_WORDS = {
     "beat",
@@ -96,7 +97,8 @@ class LocalSentimentProvider(SentimentProvider):
                 intensity = float(raw["intensity"])
             except (KeyError, TypeError, ValueError):
                 continue
-            eligible.append((published_at, score, intensity, observed_at))
+            if isfinite(score) and isfinite(intensity):
+                eligible.append((published_at, score, intensity, observed_at))
         if not eligible:
             return SentimentSnapshot(score=0.0, intensity=0.0)
         latest_published, score, intensity, observed_at = max(eligible, key=lambda item: (item[0], item[3]))
