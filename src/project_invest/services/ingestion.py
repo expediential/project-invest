@@ -30,7 +30,15 @@ class MarketDataIngestionService:
         verified = self._verified_windows.get(key, [])
         if (key not in self.last_fetch_errors and len(verified) >= lookback_bars
                 and self._cache_is_fresh(verified, interval)):
-            return "cache", [bar.model_copy(deep=True) for bar in verified[-lookback_bars:]]
+            if requires_witness:
+                try:
+                    await self.primary_provider.verified_market_time()
+                except MarketDataProviderError as exc:
+                    self.last_fetch_errors[key] = str(exc)[:200]
+                    raise
+                # The clock probe may cross a candle boundary.
+            if not requires_witness or self._cache_is_fresh(verified, interval):
+                return "cache", [bar.model_copy(deep=True) for bar in verified[-lookback_bars:]]
 
         cached_candles = self._load_cached_candles(symbol, interval, provider_name, utc_now() - step)
 

@@ -32,7 +32,7 @@ class BinanceSpotProvider:
         self._clock_sample = None
         self._clock_lock = asyncio.Lock()
 
-    async def _market_time(self):
+    async def verified_market_time(self):
         async with self._clock_lock:
             if self._clock_sample is None or monotonic() - self._clock_sample[1] >= 60:
                 async with httpx.AsyncClient(base_url=self.base_url, timeout=5, transport=self.transport) as client:
@@ -56,7 +56,7 @@ class BinanceSpotProvider:
         if instrument.status != "TRADING":
             raise MarketDataProviderError("Spot pair is not trading")
         step = RESOLUTIONS[interval]
-        end = datetime.fromtimestamp(int(await self._market_time()) // step * step, timezone.utc)
+        end = datetime.fromtimestamp(int(await self.verified_market_time()) // step * step, timezone.utc)
         start = end - timedelta(seconds=step * lookback_bars)
         rows = await self.history(instrument, interval, start, end)
         candles = [Candle(symbol=symbol, timestamp=row.open_time, open=row.open, high=row.high,

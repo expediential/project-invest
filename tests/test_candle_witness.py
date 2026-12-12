@@ -54,6 +54,20 @@ def fixture_feed(interval, fault=None):
     return BinanceSpotProvider(httpx.MockTransport(respond), lambda _: asyncio.sleep(0))
 
 
+def test_verified_cache_rechecks_market_time_before_reuse(tmp_path, monkeypatch):
+    provider = fixture_feed("15m")
+    service = MarketDataIngestionService(provider, LocalDataLake(tmp_path))
+    async def scenario():
+        await service.ingest_symbol(PAIR, "15m", 4)
+        async def unavailable():
+            raise MarketDataProviderError("Clock sample unavailable")
+        monkeypatch.setattr(provider, "verified_market_time", unavailable)
+        with pytest.raises(MarketDataProviderError, match="Clock sample unavailable"):
+            await service.ingest_symbol(PAIR, "15m", 4)
+        assert service.last_fetch_errors[(PAIR, "15m")] == "Clock sample unavailable"
+    asyncio.run(scenario())
+
+
 def test_exchange_clock_skew_blocks_candle_reads_and_recovers(monkeypatch):
     provider = fixture_feed("15m")
     clock = [100.]
