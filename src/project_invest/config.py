@@ -36,11 +36,11 @@ class Settings(BaseSettings):
     market_universes: Annotated[list[str], NoDecode] = Field(default_factory=lambda: ["NSE"])
     execution_markets: Annotated[list[str], NoDecode] = Field(default_factory=lambda: ["NSE"])
     research_interval: str = "1d"
-    lookback_bars: int = 365
+    lookback_bars: int = Field(default=365, gt=0)
     trading_interval: str = "5m"
-    trading_lookback_bars: int = 240
+    trading_lookback_bars: int = Field(default=240, gt=0)
     confirmation_intervals: Annotated[list[str], NoDecode] = Field(default_factory=lambda: ["30m", "1h"])
-    confirmation_lookback_bars: int = 240
+    confirmation_lookback_bars: int = Field(default=240, gt=0)
     confirmation_short_window: int = 10
     confirmation_long_window: int = 30
     confirmation_min_trend_strength: float = 0.0016

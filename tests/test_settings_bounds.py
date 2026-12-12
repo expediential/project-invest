@@ -10,6 +10,9 @@ from project_invest.config import Settings
     {"starting_capital": 0},
     {"order_slippage_bps": 10000},
     {"fee_bps": 10001},
+    {"lookback_bars": 0},
+    {"confirmation_lookback_bars": -1},
+    {"trading_lookback_bars": 0},
     # Additional configuration boundaries.
 ])
 def test_invalid_runtime_settings_fail_at_startup(overrides):
