@@ -232,8 +232,16 @@ class ExperimentEngine:
                     raise ValueError("Dataset exceeds LOCAL-LITE 10,000-bar limit")
             if spec.kind == "cross_market":
                 for role, suffix in (("btc", "BTC/USDT"), ("eth", "ETH/USDT")):
-                    if datasets[role]["instrument"]["instrument_id"] != "BINANCE:SPOT:" + suffix:
+                    instrument = datasets[role]["instrument"]
+                    if (instrument["instrument_id"] != "BINANCE:SPOT:" + suffix
+                            or instrument.get("asset_class") != "crypto_spot"
+                            or instrument.get("provider") != "binance_public_spot"):
                         raise ValueError("Cross-market roles must use Binance BTC/USDT and ETH/USDT")
+                equity = datasets["equity"]["instrument"]
+                if (equity.get("asset_class") != "equity" or equity.get("provider") != "yahoo"
+                        or not equity["instrument_id"].startswith("NSE:EQUITY:")
+                        or datasets["equity"]["specification"]["interval"] != "1d"):
+                    raise ValueError("Cross-market equity role requires an NSE daily equity dataset")
                 if datasets["equity"].get("calendar_version") != "NSE-CM-2025-v1":
                     raise ValueError("Verified equity calendar snapshot required")
                 result = await cross_report(spec, datasets, checkpoint)

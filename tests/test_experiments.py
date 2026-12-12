@@ -490,3 +490,14 @@ def test_instrument_code_participates_in_fingerprint(monkeypatch):
     before = code_fingerprint()
     monkeypatch.setattr(Path, "read_bytes", lambda path: original(path) + (b"# change" if path.name == "instruments.py" else b""))
     assert before != code_fingerprint()
+
+
+def test_cross_rejects_crypto_disguised_as_equity(engine):
+    data = {"equity": equities(), "btc": crypto(hours=144), "eth": crypto("ETH/USDT", hours=144)}
+    spec = specification({role: "0"*64 for role in data}, "cross_market")
+    spec = spec.model_copy(update={"end": START + timedelta(days=5)})
+    data["equity"]["instrument"] = data["btc"]["instrument"]
+    keys = {role: engine.atlas.save_dataset(payload) for role, payload in data.items()}
+    attempt = engine.submit(specification(keys, "cross_market"))
+    with pytest.raises(ValueError, match="NSE daily equity"):
+        asyncio.run(engine.run(attempt["attempt_id"]))
