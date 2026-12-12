@@ -47,3 +47,8 @@ def test_undated_headline_is_display_only(tmp_path):
     feed = LocalSentimentProvider(tmp_path)
     assert feed.get_snapshot("ABC").score > 0
     assert feed.get_snapshot("ABC", datetime(2020, 1, 1, tzinfo=timezone.utc)).intensity == 0
+
+
+def test_future_publication_cannot_influence_a_past_decision(tmp_path):
+    rows = [{"published_at": "2025-03-02T00:00:00Z", "observed_at": "2025-01-02T00:00:00Z", "score": 1, "intensity": 1}]
+    assert LocalSentimentProvider(tmp_path)._snapshot_as_of(rows, datetime(2025, 2, 1, tzinfo=timezone.utc)).intensity == 0

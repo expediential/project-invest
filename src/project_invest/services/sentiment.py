@@ -89,7 +89,7 @@ class LocalSentimentProvider(SentimentProvider):
                 continue
             published_at = self._parse_timestamp(raw.get("published_at"))
             observed_at = self._parse_timestamp(raw.get("observed_at"))
-            if published_at is None or observed_at is None or observed_at > as_of:
+            if published_at is None or observed_at is None or not published_at <= observed_at <= as_of:
                 continue
             try:
                 score = float(raw["score"])
