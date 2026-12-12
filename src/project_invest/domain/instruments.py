@@ -3,7 +3,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 RESOLUTIONS = {"1m": 60, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1d": 86400}
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -36,6 +36,13 @@ class HistoricalBar(BaseModel):
     low: float = Field(gt=0)
     close: float = Field(gt=0)
     volume: float = Field(ge=0)
+
+    @field_validator("open", "high", "low", "close", "volume", mode="before")
+    @classmethod
+    def reject_boolean_measurement(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("Boolean OHLCV measurement")
+        return value
 
     @model_validator(mode="after")
     def valid_ohlc(self):

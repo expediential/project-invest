@@ -589,3 +589,11 @@ def test_constant_training_features_explain_inconclusive_event_comparison(monkey
     result = asyncio.run(methods.cross_report(spec, {}, lambda: asyncio.sleep(0)))
     assert result["event_study"]["training_nonevent_n"] == 0
     assert "Training threshold yields only one event group" in result["rejection_reasons"]
+
+
+def test_historical_measurements_do_not_coerce_boolean_feed_values():
+    bar = crypto(hours=1)["bars"][0]
+    for field in ("open", "high", "low", "close", "volume"):
+        with pytest.raises(ValueError, match="Boolean OHLCV"):
+            HistoricalBar.model_validate({**bar, field: True})
+    assert HistoricalBar.model_validate({**bar, "volume": "12.5"}).volume == 12.5
