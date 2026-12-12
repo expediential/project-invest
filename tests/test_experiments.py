@@ -433,3 +433,9 @@ def test_experiment_duration_includes_partial_days():
     data = specification({"asset": "0"*64}).model_dump()
     with pytest.raises(ValueError, match="366 days"):
         ExperimentSpec.model_validate({**data, "end": START + timedelta(days=366, seconds=1)})
+
+
+def test_constant_equity_has_measured_zero_volatility():
+    from project_invest.services.research_methods import metrics
+    result = metrics([1.0]*31, 0, [], 252)
+    assert result["annualized_volatility"] == 0 and result["sharpe"] is None

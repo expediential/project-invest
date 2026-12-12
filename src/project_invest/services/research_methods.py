@@ -27,7 +27,7 @@ def metrics(curve, costs, exposure, periods):
         drawdown = max(drawdown, 1 - value / peak)
     return {"total_return": curve[-1] / curve[0] - 1, "max_drawdown": drawdown,
             "sharpe": fmean(returns) / vol * math.sqrt(periods) if vol and len(returns) >= 30 else None,
-            "annualized_volatility": vol * math.sqrt(periods) if vol and len(returns) >= 30 else None,
+            "annualized_volatility": vol * math.sqrt(periods) if vol is not None and len(returns) >= 30 else None,
             "transaction_cost_fraction": costs, "mean_exposure": fmean(exposure) if exposure else None,
             "observations": len(returns), "annualization_periods": periods}
 
