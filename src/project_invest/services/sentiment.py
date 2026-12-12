@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 import json
+import re
 from math import isfinite
 
 POSITIVE_WORDS = {
@@ -138,12 +139,7 @@ class LocalSentimentProvider(SentimentProvider):
             return 0.0
         score = 0.0
         for headline in headlines:
-            lowered = headline.lower()
-            for word in POSITIVE_WORDS:
-                if word in lowered:
-                    score += 1.0
-            for word in NEGATIVE_WORDS:
-                if word in lowered:
-                    score -= 1.0
+            words = set(re.findall(r"[a-z]+", headline.lower()))
+            score += len(words & POSITIVE_WORDS) - len(words & NEGATIVE_WORDS)
         normalized = score / max(len(headlines), 1)
         return max(-1.0, min(1.0, normalized))

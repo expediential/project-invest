@@ -69,3 +69,9 @@ def test_current_view_uses_latest_available_observation(tmp_path):
     row = {"published_at": "2020-01-01T00:00:00Z", "observed_at": "2020-01-02T00:00:00Z", "score": -.5, "intensity": .8}
     (tmp_path / "ABC.json").write_text(json.dumps({"observations": [row]}))
     assert LocalSentimentProvider(tmp_path).get_snapshot("ABC").score == -.5
+
+
+def test_headline_words_do_not_match_unrelated_substrings(tmp_path):
+    provider = LocalSentimentProvider(tmp_path)
+    assert provider._score_headlines(["Heartbeat mission recording"]) == 0.0
+    assert provider._score_headlines(["Strong profit!"]) == 1.0
