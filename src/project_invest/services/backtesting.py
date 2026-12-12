@@ -147,7 +147,8 @@ class BacktestingEngine:
         initial_capital: float,
     ) -> BacktestMetrics:
         genome = self.signal_engine.normalize_genome(genome)
-        bounds = self._walk_forward_bounds(len(candles), self.signal_engine.required_bars(genome))
+        required = self.signal_engine.required_bars(genome)
+        bounds = self._walk_forward_bounds(self._development_count(len(candles), required), required)
         if bounds is None:
             return self._empty_metrics(initial_capital)
         required_bars, test_size, initial_train_size, validation_end = bounds
@@ -157,9 +158,8 @@ class BacktestingEngine:
 
         while train_end < validation_end:
             test_end = min(validation_end, train_end + test_size)
-            out_of_sample_bars = test_end - train_end
-            if out_of_sample_bars < max(10, min(required_bars, 20)):
-                break
+            if validation_end - test_end < max(10, min(required_bars, 20)):
+                test_end = validation_end
 
             warmup_start = max(0, train_end - required_bars)
             segment = candles[warmup_start:test_end]
@@ -178,8 +178,9 @@ class BacktestingEngine:
 
         test_size = max(required_bars, bar_count // 6, 30)
         initial_train_size = max(required_bars * 3, bar_count // 2, 90)
-        holdout_size = max(test_size, bar_count // 5, 20)
-        validation_end = bar_count - holdout_size
+        # bar_count already excludes the final holdout. All remaining development
+        # bars after the initial training window are eligible for validation.
+        validation_end = bar_count
         initial_train_size = min(initial_train_size, validation_end - max(test_size, 15))
         if initial_train_size <= required_bars:
             return None

@@ -472,6 +472,27 @@ def test_each_family_keeps_its_best_trial_across_generations(tmp_path, monkeypat
     container.close()
 
 
+def test_evolution_validates_through_the_last_development_bar(tmp_path, monkeypatch):
+    container = configured(tmp_path)
+    try:
+        engine = container.evolution_engine
+        rows = candles(1216)
+        genome = catalog_genomes()[0]
+        seen = []
+        simulate = engine.backtester.run
+        def record(symbol, bars, genome, initial_capital, **kwargs):
+            if kwargs.get("trade_start_index") is not None:
+                seen.extend(b.timestamp for b in bars[kwargs["trade_start_index"]:])
+            return simulate(symbol, bars, genome, initial_capital, **kwargs)
+        monkeypatch.setattr(engine.backtester, "run", record)
+        engine._evaluate("BTC/USDT", rows, genome)
+        start = engine.backtester.initial_training_count(len(rows), genome)
+        stop = len(engine.backtester.development_slice(rows, genome))
+        assert seen == [b.timestamp for b in rows[start:stop]]
+    finally:
+        container.close()
+
+
 def test_gpu_screen_never_sees_validation_or_final_holdout(tmp_path, monkeypatch):
     container = configured(tmp_path, compute_mode="cuda")
     engine = container.evolution_engine

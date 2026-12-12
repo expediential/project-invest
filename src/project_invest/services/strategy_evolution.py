@@ -226,7 +226,7 @@ class StrategyEvolutionEngine:
         full_backtest = self.backtester.run(symbol, development_candles, genome, self.initial_capital)
         validation_metrics = self.backtester.run_walk_forward(
             symbol,
-            development_candles,
+            candles,
             full_backtest.genome,
             self.initial_capital,
         )
