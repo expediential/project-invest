@@ -439,3 +439,12 @@ def test_constant_equity_has_measured_zero_volatility():
     from project_invest.services.research_methods import metrics
     result = metrics([1.0]*31, 0, [], 252)
     assert result["annualized_volatility"] == 0 and result["sharpe"] is None
+
+
+def test_cross_final_partial_day():
+    data = {"equity": equities(), "btc": crypto(hours=144), "eth": crypto("ETH/USDT", hours=144)}
+    spec = specification({role: "0"*64 for role in data}, "cross_market")
+    spec = spec.model_copy(update={"end": START + timedelta(days=5)})
+    spec = spec.model_copy(update={"end": START + timedelta(days=2, hours=13)})
+    rows, _ = build_cross_rows(spec, data)
+    assert datetime.fromisoformat(rows[-1]["decision_time"]).date() == date(2025, 1, 3)

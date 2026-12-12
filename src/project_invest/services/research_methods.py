@@ -154,7 +154,9 @@ def build_cross_rows(spec, datasets):
     equity = datasets["equity"]
     eq = bars_for(equity, spec.start, spec.end)
     by_day = {b.open_time.astimezone(IST).date(): b for b in eq}
-    expected = list(sessions(spec.start.astimezone(IST).date(), spec.end.astimezone(IST).date()))
+    end_day = (spec.end - timedelta.resolution).date() + timedelta(days=1)
+    expected = [(day, session) for day, session in sessions(spec.start.astimezone(IST).date(), end_day)
+                if spec.start <= session[0] and session[1] + EQUITY_PUBLICATION_LAG <= spec.end]
     crypto = {name: bars_for(datasets[name], spec.start, spec.end) for name in ("btc", "eth")}
     opens = {name: [b.open_time for b in bars] for name, bars in crypto.items()}
     action_days = set(equity.get("corporate_action_dates", []))
