@@ -194,11 +194,11 @@ def build_cross_rows(spec, datasets):
             returns = [math.log(b.close / b.open) for b in selected]
             features[name + "_rv"] = math.sqrt(fmean([r*r for r in returns]))
             features[name + "_return"] = selected[-1].close / selected[0].open - 1
-            stamps.append((selected[-1].available_at + timedelta(seconds=60)).isoformat())
+            stamps.append(max(b.available_at for b in selected) + timedelta(seconds=60))
         if len(features) != 4:
             omitted.append({"date": str(day), "reason": "Incomplete overnight crypto window"})
             continue
-        rows.append({"decision_time": decision.isoformat(), "feature_available_at": max(stamps),
+        rows.append({"decision_time": decision.isoformat(), "feature_available_at": max(stamps).isoformat(),
                      "target_available_at": target.available_at.isoformat(), **features,
                      "gap": target.open / previous.close - 1,
                      "absolute_gap": abs(target.open / previous.close - 1)})

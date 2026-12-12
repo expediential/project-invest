@@ -470,3 +470,13 @@ def test_cross_rejects_early_crypto_close():
     rows, omitted = build_cross_rows(spec, data)
     assert all(not row["decision_time"].startswith("2025-01-02") for row in rows)
     assert any(row["date"] == "2025-01-02" and "crypto" in row["reason"] for row in omitted)
+
+
+def test_cross_feature_stamp_uses_delayed_earlier_bar():
+    data = {"equity": equities(), "btc": crypto(hours=144), "eth": crypto("ETH/USDT", hours=144)}
+    spec = specification({role: "0"*64 for role in data}, "cross_market")
+    spec = spec.model_copy(update={"end": START + timedelta(days=5)})
+    observed = START + timedelta(days=1, hours=3, minutes=35)
+    data["eth"]["bars"][14]["available_at"] = observed.isoformat()
+    rows, _ = build_cross_rows(spec, data)
+    assert datetime.fromisoformat(rows[0]["feature_available_at"]) == observed + timedelta(minutes=1)
