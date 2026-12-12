@@ -21,7 +21,7 @@ class MultiTimeframeGate:
         long_window: int = 30,
         min_trend_strength: float = 0.0015,
     ) -> None:
-        self.intervals = [interval for interval in intervals if interval]
+        self.intervals = list(dict.fromkeys(interval for interval in intervals if interval))
         self.short_window = max(3, short_window)
         self.long_window = max(self.short_window + 2, long_window)
         self.min_trend_strength = max(0.0, min_trend_strength)

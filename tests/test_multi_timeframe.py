@@ -77,3 +77,7 @@ def test_multitimeframe_gate_softens_mixed_buy_instead_of_blocking() -> None:
     assert gated_signal.action == SignalAction.BUY
     assert gated_signal.confidence < signal.confidence
     assert "reduced confidence" in gated_signal.reason
+
+
+def test_duplicate_interval_does_not_get_a_second_vote():
+    assert MultiTimeframeGate(["1h", "30m", "1h"]).intervals == ["1h", "30m"]
