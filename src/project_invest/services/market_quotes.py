@@ -105,7 +105,7 @@ class MarketQuoteFeed:
         self.quotes[symbol] = quote
         self.errors.pop(symbol, None)
         points = self.history[symbol]
-        if previous and previous.source != quote.source:
+        if previous and (previous.source != quote.source or previous.currency != quote.currency):
             points.clear()
         point = (int(quote.observed_at.timestamp() * 1000), quote.price)
         if points and points[-1][0] // 1000 == point[0] // 1000:

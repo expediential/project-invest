@@ -252,3 +252,11 @@ def test_dashboard_symbol_routes_read_stored_stock_and_crypto_data(tmp_path, mon
                 assert response.status_code == 200
                 assert [item["symbol"] for item in response.json()] == [symbol]
     assert "algorithms" in client.get("/api/strategies/catalog").json()
+
+
+def test_currency_change_cannot_mix_price_units_in_history():
+    feed = MarketQuoteFeed(None, ["ABC"])
+    first = quote(currency="USD")
+    feed._record("ABC", first)
+    feed._record("ABC", quote(currency="EUR", observed_at=first.observed_at + timedelta(seconds=1)))
+    assert len(feed.history["ABC"]) == 1
