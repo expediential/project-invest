@@ -67,3 +67,15 @@ def test_stale_running_job_is_reported_and_cosmos_stays_unconfigured(tmp_path) -
 
     assert summary["stale_job_ids"] == [job.job_id]
     assert backend.status(job.job_id)["state"] == "unavailable"
+
+
+def test_research_request_rejects_accidentally_unscoped_work():
+    from project_invest.api.schemas import ResearchJobRequest, ResearchRunRequest
+    import pytest
+
+    for schema in (ResearchRunRequest, ResearchJobRequest):
+        assert schema().symbols is None
+        assert schema(symbols=[" BTC/USDT "]).symbols == ["BTC/USDT"]
+        for payload in ({"symbol": "BTC/USDT"}, {"symbols": []}, {"symbols": [" "]}):
+            with pytest.raises(ValueError):
+                schema(**payload)
