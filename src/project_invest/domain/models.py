@@ -256,6 +256,7 @@ class EvolutionReport(BaseModel):
     champion: StrategyEvaluation
     leaderboard: list[StrategyEvaluation] = Field(default_factory=list)
     family_finalists: list[StrategyEvaluation] = Field(default_factory=list)
+    promotion_finalists: list[StrategyEvaluation] = Field(default_factory=list)
     catalog_trials: list[StrategyEvaluation] = Field(default_factory=list)
     latest_signal: TradeSignal
     market_regime: MarketRegime | None = None
@@ -264,7 +265,7 @@ class EvolutionReport(BaseModel):
 
     def selection_candidates(self) -> list[StrategyEvaluation]:
         by_id = {}
-        for evaluation in (self.champion, *self.leaderboard, *self.family_finalists, *self.catalog_trials):
+        for evaluation in (self.champion, *self.leaderboard, *self.family_finalists, *self.catalog_trials, *self.promotion_finalists):
             by_id.setdefault(evaluation.genome.strategy_id, evaluation)
         return list(by_id.values())
 

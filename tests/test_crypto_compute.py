@@ -67,6 +67,32 @@ def configured(tmp_path, **kwargs):
     )
 
 
+def test_eligible_strategy_survives_higher_scoring_ineligible_family_members(tmp_path, monkeypatch):
+    from project_invest.domain.models import BacktestMetrics, EvolutionReport, StrategyEvaluation
+
+    container = configured(tmp_path)
+    try:
+        engine = container.evolution_engine
+        population = [StrategyGenome(strategy_id=f"candidate-{i}") for i in range(7)]
+        metrics = BacktestMetrics(trades=50, win_rate=.7, profit_factor=2, total_return=.08,
+                                  sharpe_ratio=1.2, max_drawdown=.03, final_equity=10800)
+        def evaluate(symbol, bars, genome):
+            index = population.index(genome)
+            validation = metrics if index == 6 else metrics.model_copy(update={"trades": 0})
+            return StrategyEvaluation(genome=genome, metrics=metrics, validation_metrics=validation,
+                                      robustness_score=0, score=10-index)
+        monkeypatch.setattr(engine, "_evaluate", evaluate)
+        report = engine._evolve_population("BTC/USDT", candles(), population, False, None, 1, [])
+        assert report.champion.genome == population[0]
+        assert all(item.genome != population[6] for item in report.leaderboard + report.family_finalists + report.catalog_trials)
+        restored = EvolutionReport.model_validate_json(report.model_dump_json())
+        admitted = [item.genome for item in restored.selection_candidates() if container.promotion_gate.assess(item).approved]
+        assert admitted == [population[6]]
+        assert EvolutionReport.model_validate(report.model_dump(exclude={"promotion_finalists"})).promotion_finalists == []
+    finally:
+        container.close()
+
+
 def test_fractional_crypto_fill_close_and_cash_reconcile(tmp_path):
     container = configured(tmp_path)
     genome = StrategyGenome(strategy_id="crypto-demo")

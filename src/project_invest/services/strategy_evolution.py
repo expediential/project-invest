@@ -21,6 +21,7 @@ from project_invest.domain.models import (
 from project_invest.services.backtesting import BacktestingEngine
 from project_invest.services.strategy_signals import StrategySignalEngine
 from project_invest.services.strategy_catalog import catalog_genomes
+from project_invest.services.strategy_promotion import StrategyPromotionGate
 from project_invest.services.compute import process_pool_limit
 
 
@@ -57,6 +58,7 @@ class StrategyEvolutionEngine:
         initial_capital: float,
         processes: int = 1,
         compute_mode: str = "cpu",
+        promotion_gate: StrategyPromotionGate | None = None,
     ) -> None:
         self.backtester = backtester
         self.signal_engine = signal_engine
@@ -66,6 +68,7 @@ class StrategyEvolutionEngine:
         self.random = random.Random(seed)
         self.processes = processes
         self.compute_mode = compute_mode
+        self.promotion_gate = promotion_gate
 
     def evolve(
         self,
@@ -131,6 +134,7 @@ class StrategyEvolutionEngine:
     def _evolve_population(self, symbol, candles, population, has_position, executor, catalog_size, pending):
         retained = []
         family_best = {}
+        eligible_best = {}
         catalog_trials = []
         family_order = list(dict.fromkeys(genome.family for genome in population))
         self.random.shuffle(family_order)
@@ -150,6 +154,9 @@ class StrategyEvolutionEngine:
                 family = candidate.genome.family
                 if family not in family_best or candidate.score > family_best[family].score:
                     family_best[family] = candidate
+                if self.promotion_gate and (family not in eligible_best or candidate.score > eligible_best[family].score):
+                    if self.promotion_gate.assess(candidate).approved:
+                        eligible_best[family] = candidate
 
             if generation + 1 == self.generations:
                 break
@@ -183,6 +190,7 @@ class StrategyEvolutionEngine:
             champion=champion,
             leaderboard=evaluations[:5],
             family_finalists=sorted(family_best.values(), key=lambda item: item.score, reverse=True),
+            promotion_finalists=list(eligible_best.values()),
             catalog_trials=catalog_trials,
             latest_signal=latest_signal,
         )

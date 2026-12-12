@@ -101,16 +101,6 @@ def build_container(active_settings: Settings | None = None) -> ServiceContainer
         quantity_step=current_settings.paper_quantity_step,
         periods_per_year=365*86400/RESOLUTIONS[current_settings.research_interval] if current_settings.market_data_provider == 'binance' else 252,
     )
-    evolution_engine = StrategyEvolutionEngine(
-        backtester=backtester,
-        signal_engine=signal_engine,
-        population_size=current_settings.population_size,
-        generations=current_settings.generations,
-        seed=current_settings.evolution_seed,
-        initial_capital=current_settings.starting_capital,
-        processes=current_settings.research_processes,
-        compute_mode=current_settings.compute_mode,
-    )
     promotion_gate = StrategyPromotionGate(
         PromotionThresholds(
             min_validation_sharpe=current_settings.min_validation_sharpe,
@@ -123,6 +113,17 @@ def build_container(active_settings: Settings | None = None) -> ServiceContainer
             max_validation_return_gap=current_settings.max_validation_return_gap,
             max_validation_sharpe_gap=current_settings.max_validation_sharpe_gap,
         )
+    )
+    evolution_engine = StrategyEvolutionEngine(
+        backtester=backtester,
+        signal_engine=signal_engine,
+        population_size=current_settings.population_size,
+        generations=current_settings.generations,
+        seed=current_settings.evolution_seed,
+        initial_capital=current_settings.starting_capital,
+        processes=current_settings.research_processes,
+        compute_mode=current_settings.compute_mode,
+        promotion_gate=promotion_gate,
     )
     strategy_registry = StrategyRegistryService()
     trade_memory = TradeMemoryService(storage)
