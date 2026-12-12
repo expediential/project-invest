@@ -63,3 +63,9 @@ def test_revision_uses_observation_time_to_break_publication_ties(tmp_path):
 def test_nan_sentiment_cannot_become_a_directional_signal(tmp_path):
     row = {"published_at": "2025-01-01T00:00:00Z", "observed_at": "2025-01-01T00:00:00Z", "score": "NaN", "intensity": 1}
     assert LocalSentimentProvider(tmp_path)._snapshot_as_of([row], datetime.now(timezone.utc)).intensity == 0
+
+
+def test_current_view_uses_latest_available_observation(tmp_path):
+    row = {"published_at": "2020-01-01T00:00:00Z", "observed_at": "2020-01-02T00:00:00Z", "score": -.5, "intensity": .8}
+    (tmp_path / "ABC.json").write_text(json.dumps({"observations": [row]}))
+    assert LocalSentimentProvider(tmp_path).get_snapshot("ABC").score == -.5

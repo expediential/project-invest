@@ -83,7 +83,7 @@ class LocalSentimentProvider(SentimentProvider):
 
     def _snapshot_as_of(self, observations: list[object], as_of: datetime | None) -> SentimentSnapshot:
         if as_of is None:
-            return SentimentSnapshot(score=0.0, intensity=0.0)
+            as_of = datetime.now(timezone.utc)
         eligible: list[tuple[datetime, float, float, datetime]] = []
         for raw in observations:
             if not isinstance(raw, dict):
