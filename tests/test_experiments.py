@@ -557,3 +557,10 @@ def test_interval_return_distribution_uses_adjacent_valuations():
     observed = metrics([1, 1.1, .88, .88], 0, [], 252)
     assert [observed[k] for k in ("worst_interval_return", "median_interval_return", "best_interval_return")] == pytest.approx([-.2, 0, .1])
     assert metrics([1], 0, [], 252)["median_interval_return"] is None
+
+
+def test_turnover_counts_entry_and_terminal_sale():
+    bar = HistoricalBar(open_time=START, available_at=START + timedelta(hours=1),
+                        open=100, close=120, low=100, high=120, volume=1)
+    result = asyncio.run(simulate([bar], START, END, "buy_hold", 5, .01, 0, 0, 8760, lambda: asyncio.sleep(0)))
+    assert result["metrics"]["traded_notional_per_initial_capital"] == pytest.approx(2.2)

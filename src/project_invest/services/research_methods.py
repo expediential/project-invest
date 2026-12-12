@@ -42,7 +42,7 @@ def metrics(curve, costs, exposure, periods):
 
 
 async def simulate(bars, start, end, kind, lookback, target_vol, fee_bps, slippage_bps, periods, checkpoint):
-    cash, quantity, costs = 1.0, 0.0, 0.0
+    cash, quantity, costs, traded_notional = 1.0, 0.0, 0.0, 0.0
     curve, exposure, points = [1.0], [], []
     fee, slip = fee_bps / 10000, slippage_bps / 10000
     for index, bar in enumerate(bars):
@@ -74,6 +74,8 @@ async def simulate(bars, start, end, kind, lookback, target_vol, fee_bps, slippa
             fill = bar.open * (1 - slip)
             cash -= change * fill * (1 - fee)
             costs += -change * (bar.open - fill + fill * fee)
+        if change:
+            traded_notional += abs(change) * fill
         quantity += change
         value = cash + quantity * bar.close
         curve.append(value)
@@ -87,7 +89,9 @@ async def simulate(bars, start, end, kind, lookback, target_vol, fee_bps, slippa
     costs += exit_cost
     curve[-1] -= exit_cost
     points[-1]["equity"] = curve[-1]
-    return {"metrics": metrics(curve, costs, exposure, periods), "equity_curve": points}
+    summary = metrics(curve, costs, exposure, periods)
+    summary["traded_notional_per_initial_capital"] = traded_notional + quantity * last_close * (1 - slip)
+    return {"metrics": summary, "equity_curve": points}
 
 
 def _check_equity_sessions(spec, data, bars):
