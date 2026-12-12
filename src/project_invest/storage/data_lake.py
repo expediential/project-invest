@@ -5,7 +5,7 @@ import os
 import re
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 from pydantic import TypeAdapter, ValidationError
 from project_invest.storage.operation_lock import file_operation_lock
 
@@ -273,14 +273,21 @@ class LocalDataLake:
 
     def save_latest_report(self, report: ResearchCycleReport, stream: str = "research") -> None:
         latest_path = self._report_latest_path(stream)
-        historical_name = report.finished_at.strftime("%Y%m%dT%H%M%S")
+        historical_name = report.assign_archive_id().hex
         historical_path = self._report_historical_path(stream, historical_name)
         payload = report.model_dump(mode="json")
         with self._acquire_lock(latest_path):
+            self._write_json(historical_path, payload)
             self._write_json(latest_path, payload)
             if stream == "research":
                 self._write_json(self.root / "reports" / "latest.json", payload)
-            self._write_json(historical_path, payload)
+
+    def load_archived_report(self, report_id: UUID, stream: str = "research") -> ResearchCycleReport | None:
+        path = self._report_historical_path(stream, report_id.hex)
+        try:
+            return ResearchCycleReport.model_validate_json(path.read_bytes())
+        except FileNotFoundError:
+            return None
 
     def load_latest_report(self, stream: str = "research") -> ResearchCycleReport | None:
         path = self._report_latest_path(stream)

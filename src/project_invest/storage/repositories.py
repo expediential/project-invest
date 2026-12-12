@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import ContextManager, Protocol
+from uuid import UUID
 
 from project_invest.domain.models import (
     Candle,
@@ -62,6 +63,9 @@ class TradeRepository(Protocol):
 
 
 class ReportRepository(TradeRepository, Protocol):
+    def load_archived_report(self, report_id: UUID, stream: str = "research") -> ResearchCycleReport | None:
+        """Load a saved cycle by the identifier returned with its report."""
+
     def exclusive_operation(self, name: str) -> ContextManager[None]:
         """Reject a concurrent owner; release ownership when the process exits."""
 

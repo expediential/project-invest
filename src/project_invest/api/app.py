@@ -7,6 +7,7 @@ import sqlite3
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
+from uuid import UUID
 
 import httpx
 from fastapi import FastAPI, HTTPException, Path, Query, Request, Response
@@ -680,6 +681,14 @@ async def latest_report(request: Request):
     report = container.storage.load_latest_report(stream="research")
     if report is None:
         raise HTTPException(status_code=404, detail="No research report available yet.")
+    return report
+
+
+@app.get("/api/research/reports/{report_id}")
+def archived_research_report(report_id: UUID, request: Request):
+    report = get_container(request).storage.load_archived_report(report_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="Research report not found.")
     return report
 
 

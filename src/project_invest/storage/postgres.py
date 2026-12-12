@@ -4,6 +4,7 @@ import re
 from contextlib import contextmanager
 import hashlib
 from typing import Any
+from uuid import UUID
 from project_invest.storage.operation_lock import OperationBusyError
 
 from project_invest.domain.models import (
@@ -319,37 +320,34 @@ class PostgresResearchStorage:
         return list(reversed(trades))
 
     def save_latest_report(self, report: ResearchCycleReport, stream: str = "research") -> None:
+        historical_key = report.assign_archive_id().hex
         payload = report.model_dump(mode="json")
-        historical_key = report.finished_at.strftime("%Y%m%dT%H%M%S")
         latest_key = f"latest:{stream}"
         historical_stream_key = f"{stream}:{historical_key}"
         self._upsert_json(
             f"""
             INSERT INTO {self.schema}.research_reports (report_key, payload, created_at)
-            VALUES (%s, %s, NOW())
+            VALUES (%s, %s, NOW()), (%s, %s, NOW())
             ON CONFLICT (report_key)
             DO UPDATE SET payload = EXCLUDED.payload
             """,
-            (latest_key, payload),
-        )
-        self._upsert_json(
-            f"""
-            INSERT INTO {self.schema}.research_reports (report_key, payload, created_at)
-            VALUES (%s, %s, NOW())
-            ON CONFLICT (report_key)
-            DO UPDATE SET payload = EXCLUDED.payload
-            """,
-            (historical_stream_key, payload),
+            (historical_stream_key, payload, latest_key, payload),
         )
 
     def load_latest_report(self, stream: str = "research") -> ResearchCycleReport | None:
+        return self._report_by_key(f"latest:{stream}")
+
+    def load_archived_report(self, report_id: UUID, stream: str = "research") -> ResearchCycleReport | None:
+        return self._report_by_key(f"{stream}:{report_id.hex}")
+
+    def _report_by_key(self, key: str) -> ResearchCycleReport | None:
         row = self._fetch_one(
             f"""
             SELECT payload
             FROM {self.schema}.research_reports
             WHERE report_key = %s
             """,
-            (f"latest:{stream}",),
+            (key,),
         )
         if row is None:
             return None

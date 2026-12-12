@@ -5,7 +5,7 @@ from project_invest.domain.candle_witness import CandleWitness
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
@@ -516,6 +516,7 @@ class CatalogObservation(BaseModel):
 class ResearchCycleReport(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    report_id: UUID | None = None
     started_at: datetime
     finished_at: datetime
     provider: str
@@ -528,3 +529,8 @@ class ResearchCycleReport(BaseModel):
     catalog_rounds: dict[str, int] = Field(default_factory=dict)
     catalog_observations: dict[str, dict[str, CatalogObservation]] = Field(default_factory=dict)
     decision_evidence_error: str | None = None
+
+    def assign_archive_id(self) -> UUID:
+        if self.report_id is None:
+            self.report_id = uuid4()
+        return self.report_id

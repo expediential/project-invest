@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from uuid import UUID
+
 from project_invest.domain.models import (
     Candle,
     ExecutionOrder,
@@ -89,6 +91,9 @@ class CachedResearchStorage:
 
     def load_latest_report(self, stream: str = "research") -> ResearchCycleReport | None:
         return self.durable_storage.load_latest_report(stream=stream)
+
+    def load_archived_report(self, report_id: UUID, stream: str = "research") -> ResearchCycleReport | None:
+        return self.durable_storage.load_archived_report(report_id, stream=stream)
 
     def append_event(self, event: ResearchEvent) -> None:
         self.durable_storage.append_event(event)

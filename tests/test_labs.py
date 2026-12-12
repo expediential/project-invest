@@ -44,6 +44,31 @@ def test_research_lab_cycle_runs_with_sentiment_memory_enabled(tmp_path: Path) -
     assert report.results[0].symbol == "RELIANCE.NS"
 
 
+def test_queued_research_archive_survives_replacement_of_latest_report(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from project_invest.api.app import app
+    from project_invest.services.job_queue import LocalResearchJobExecutor
+
+    container = build_container(_settings(tmp_path))
+    try:
+        executor = LocalResearchJobExecutor(container.storage, container.research_lab)
+        job = executor.submit_research(["RELIANCE.NS"])
+        asyncio.run(executor._execute(container.storage.claim_next_job(executor.worker_id)))
+        original = container.storage.load_latest_report()
+        reference = container.storage.get_job(job.job_id).result_reference
+        assert reference == f"research-report:{original.report_id}"
+        replacement = original.model_copy(update={"report_id": None, "provider": "later"})
+        container.storage.save_latest_report(replacement)
+        assert original.report_id != replacement.report_id
+        monkeypatch.setattr(app.state, "container", container, raising=False)
+        client = TestClient(app)
+        assert client.get(f"/api/research/reports/{original.report_id}").json() == original.model_dump(mode="json")
+        assert client.get("/api/research/latest").json()["report_id"] == str(replacement.report_id)
+        assert client.get("/api/research/reports/00000000-0000-0000-0000-000000000000").status_code == 404
+    finally:
+        container.close()
+
+
 def test_trading_lab_cycle_runs_with_sentiment_memory_enabled(tmp_path: Path) -> None:
     container = build_container(_settings(tmp_path))
     try:

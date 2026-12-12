@@ -58,7 +58,7 @@ POST /api/trading/run, `trade-once`, trading worker
 | Features | research/trading labs; features API cache miss | JSON files or one JSONB row per symbol/interval | latest sentiment applied to all historical rows |
 | Portfolio | `PaperBroker.get_portfolio`, buy, sell | one JSON file / one JSONB row | no transaction with trade/event/memory records |
 | Orders | `PaperBroker` filled orders only | JSON history / JSONB rows | append not atomic with portfolio save |
-| Reports | both labs | JSON latest + timestamped history / JSONB keys | timestamp key has second precision; collisions overwrite historical report |
+| Reports | both labs | Latest report and UUID-keyed archive in JSON or JSONB | New research jobs include the saved UUID in their result reference. Retrieve the report with `GET /api/research/reports/{report_id}`. |
 | Events | both labs | JSON history / JSONB rows | full-history structures and no query indexes |
 | Trade memory | both labs through `TradeMemoryService` | JSON history / JSONB rows | only filled orders are represented |
 | Active strategy | labs | per-symbol JSON / JSONB row | deleted when no existing position; no reconciliation protocol |

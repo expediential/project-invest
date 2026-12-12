@@ -183,7 +183,9 @@ class LocalResearchJobExecutor:
                     lab.run_cycle(symbols or None, execute_trades=False),
                     timeout=self.job_timeout_seconds,
                 )
-                reference = f"research-report:{getattr(report, 'report_id', job.job_id)}"
+                if report.report_id is None:
+                    raise ValueError("Research cycle returned without a saved report ID")
+                reference = f"research-report:{report.report_id}"
             current = self.storage.get_job(job.job_id) or job
             now = _utc_now()
             current.heartbeat_at = now
