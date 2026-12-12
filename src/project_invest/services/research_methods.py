@@ -3,7 +3,7 @@ import math
 import random
 from bisect import bisect_left
 from datetime import datetime, timedelta
-from statistics import fmean, stdev
+from statistics import fmean, median, stdev
 
 from project_invest.domain.instruments import HistoricalBar, IST, RESOLUTIONS
 from project_invest.services.market_time import EQUITY_PUBLICATION_LAG, sessions
@@ -36,6 +36,8 @@ def metrics(curve, costs, exposure, periods):
             "ending_drawdown": 1 - curve[-1] / peak, "longest_underwater_intervals": longest_underwater,
             "annualized_downside_deviation": downside * math.sqrt(periods) if downside is not None else None,
             "sortino": fmean(returns) / downside * math.sqrt(periods) if downside else None,
+            "median_interval_return": median(returns) if returns else None,
+            "worst_interval_return": min(returns, default=None), "best_interval_return": max(returns, default=None),
             "observations": len(returns), "annualization_periods": periods}
 
 

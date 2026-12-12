@@ -549,3 +549,11 @@ def test_downside_risk_counts_flat_and_positive_periods_in_denominator():
     assert observed["sortino"] == pytest.approx(-1)
     assert metrics([1.0] * 31, 0, [], 30)["sortino"] is None
     assert metrics([1, .9], 0, [], 30)["annualized_downside_deviation"] is None
+
+
+def test_interval_return_distribution_uses_adjacent_valuations():
+    from project_invest.services.research_methods import metrics
+
+    observed = metrics([1, 1.1, .88, .88], 0, [], 252)
+    assert [observed[k] for k in ("worst_interval_return", "median_interval_return", "best_interval_return")] == pytest.approx([-.2, 0, .1])
+    assert metrics([1], 0, [], 252)["median_interval_return"] is None
