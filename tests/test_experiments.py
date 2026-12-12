@@ -597,3 +597,11 @@ def test_historical_measurements_do_not_coerce_boolean_feed_values():
         with pytest.raises(ValueError, match="Boolean OHLCV"):
             HistoricalBar.model_validate({**bar, field: True})
     assert HistoricalBar.model_validate({**bar, "volume": "12.5"}).volume == 12.5
+
+
+def test_research_page_exposes_holdout_comparison_in_percentage_points():
+    from project_invest.api.research_ui import research_page
+
+    page = research_page("experiments")
+    assert "Return above buy-and-hold" in page and "Return lost at double costs" in page
+    assert "comparison.excess_return_over_buy_hold" in page and " + ' pp'" in page

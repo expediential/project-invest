@@ -111,7 +111,15 @@ function show(record) {
     const notes = [record.status,record.failure_reason,result?.validation?.replaceAll('_',' '),result?.conclusion?.replaceAll('_',' '),...(result?.rejection_reasons || [])];
     el('result-summary').textContent = notes.filter(Boolean).join(' · ');
     if (test) {
-      stats('result-stats',[['Final test return',percent(test.metrics.total_return)],['Largest decline',percent(test.metrics.max_drawdown)],['Measured intervals',test.metrics.observations]]);
+      const cards = [['Final test return',percent(test.metrics.total_return)],['Largest decline',percent(test.metrics.max_drawdown)],
+        ['Measured intervals',test.metrics.observations]];
+      const comparison = result.holdout_comparison;
+      if (comparison) {
+        const points = value => Number.isFinite(value) ? (100 * value).toFixed(2) + ' pp' : 'Unavailable';
+        cards.push(['Return above buy-and-hold',points(comparison.excess_return_over_buy_hold)],
+          ['Return lost at double costs',points(comparison.return_lost_to_doubled_costs)]);
+      }
+      stats('result-stats',cards);
       plot(test.equity_curve.map(p => ({time:Date.parse(p.time),value:p.equity})),'Final test portfolio value (starting value 1)',v => number.format(v));
     } else if (result?.rows) {
       stats('result-stats',Object.entries(result.sample_sizes || {}).map(([key,n]) => [key+' sessions',n]));
