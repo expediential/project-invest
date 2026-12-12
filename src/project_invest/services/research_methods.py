@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from statistics import fmean, stdev
 
 from project_invest.domain.instruments import HistoricalBar, IST, RESOLUTIONS
-from project_invest.services.market_time import EQUITY_PUBLICATION_LAG, sessions, verified_nse_calendar
+from project_invest.services.market_time import EQUITY_PUBLICATION_LAG, sessions
 
 METHOD_VERSION = "alpha-research-v1"
 
@@ -79,19 +79,34 @@ async def simulate(bars, start, end, kind, lookback, target_vol, fee_bps, slippa
     return {"metrics": metrics(curve, costs, exposure, periods), "equity_curve": points}
 
 
+def _check_equity_sessions(spec, data, bars):
+    if data["specification"]["interval"] != "1d":
+        raise ValueError("Equity strategy experiments require daily sessions")
+    remaining = {bar.open_time: bar for bar in bars}
+    declared_missing = set(data.get("missing_sessions", []))
+    # Specs are in UTC. Every session in the verified calendar opens and closes
+    # on its named UTC date, including the special Saturday and Muhurat sessions.
+    end_day = (spec.end - timedelta.resolution).date() + timedelta(days=1)
+    for day, (opening, closing) in sessions(spec.start.astimezone(IST).date(), end_day):
+        earliest = closing + EQUITY_PUBLICATION_LAG
+        if opening < spec.start or earliest > spec.end:
+            continue
+        bar = remaining.pop(opening, None)
+        if bar is None or day.isoformat() in declared_missing:
+            raise ValueError(f"Missing equity session in experiment window: {day}")
+        if bar.available_at < earliest:
+            raise ValueError(f"Equity bar available before session publication: {day}")
+    if remaining:
+        raise ValueError("Unexpected equity observation outside the verified daily session grid")
+
+
 async def strategy_report(spec, data, checkpoint):
     bars = bars_for(data, spec.start, spec.end)
     if not bars:
         raise ValueError("No observations in evaluation window")
     interval = data["specification"]["interval"]
     if data["instrument"]["asset_class"] == "equity":
-        calendar = verified_nse_calendar()
-        for missing in data.get("missing_sessions", []):
-            day = datetime.fromisoformat(missing).date()
-            if spec.start.astimezone(IST).date() <= day <= spec.end.astimezone(IST).date():
-                session = calendar.session(day)
-                if session and spec.start <= session[0] and session[1] + EQUITY_PUBLICATION_LAG <= spec.end:
-                    raise ValueError(f"Missing equity session in experiment window: {day}")
+        _check_equity_sessions(spec, data, bars)
         periods = 252
     else:
         seconds = RESOLUTIONS[interval]

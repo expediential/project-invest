@@ -165,6 +165,44 @@ def test_equity_experiment_scopes_missing_sessions_to_window(engine, day, fails)
         assert engine.get(attempt)["status"] == "succeeded"
 
 
+@pytest.mark.parametrize(("missing_day", "end", "must_fail"), [
+    ("2025-01-01", END, True),
+    ("2025-10-21", END, True),  # Special trading hours.
+    ("2025-12-31", datetime(2025, 12, 31, 10, 15, tzinfo=UTC), True),
+    ("2025-12-31", datetime(2025, 12, 31, 10, 14, tzinfo=UTC), False),
+])
+def test_equity_experiment_detects_unlisted_missing_sessions(engine, missing_day, end, must_fail):
+    data = equities()
+    data["bars"] = [bar for bar in data["bars"] if not bar["open_time"].startswith(missing_day)]
+    key = engine.atlas.save_dataset(data)
+    spec = specification({"asset": key}).model_copy(update={"end": end})
+    attempt = engine.submit(spec)["attempt_id"]
+    if must_fail:
+        with pytest.raises(ValueError, match=f"Missing equity session.*{missing_day}"):
+            asyncio.run(engine.run(attempt))
+    else:
+        asyncio.run(engine.run(attempt))
+        assert engine.get(attempt)["status"] == "succeeded"
+
+
+@pytest.mark.parametrize(("fault", "reason"), [
+    ("early_close", "before session publication"),
+    ("holiday", "outside the verified daily session grid"),
+])
+def test_equity_experiment_rejects_mistimed_daily_observations(engine, fault, reason):
+    data = equities()
+    if fault == "early_close":
+        data["bars"][0]["available_at"] = "2025-01-01T10:14:59Z"
+    else:
+        data["bars"].append({**data["bars"][-1], "open_time": "2025-12-25T03:45:00Z",
+                             "available_at": "2025-12-25T10:15:00Z"})
+        data["bars"].sort(key=lambda bar: bar["open_time"])
+    key = engine.atlas.save_dataset(data)
+    attempt = engine.submit(specification({"asset": key}))["attempt_id"]
+    with pytest.raises(ValueError, match=reason):
+        asyncio.run(engine.run(attempt))
+
+
 def test_no_data_failure_is_durable(engine):
     key = engine.atlas.save_dataset(crypto(hours=0))
     record = engine.submit(specification({"asset": key}))
