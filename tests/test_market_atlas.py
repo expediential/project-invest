@@ -180,3 +180,12 @@ def test_authenticated_submission_executes_without_research_or_orders(tmp_path):
         assert len(data["bars"]) == 4 and data["state"] == "stale"
         assert any(x["instrument_id"] == "NSE:EQUITY:TCS.NS" for x in client.get("/api/atlas/instruments").json())
         assert client.get("/atlas").status_code == 200
+
+
+def test_snapshot_requests_reject_misspelled_instrument_fields():
+    from project_invest.api.experiments import EquitySnapshotRequest
+
+    with pytest.raises(ValueError, match="extra_forbidden"):
+        IngestionSpec(pairs="ETH/USDT", start=dt(START), end=dt(START + 3600000))
+    with pytest.raises(ValueError, match="extra_forbidden"):
+        EquitySnapshotRequest(symbol="TCS.NS", interval="1h", start=date(2025, 1, 1), end=date(2025, 1, 3))

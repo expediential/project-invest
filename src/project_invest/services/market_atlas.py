@@ -13,7 +13,7 @@ from project_invest.domain.instruments import HistoricalBar, Instrument, RESOLUT
 from project_invest.providers.binance import BinanceSpotProvider
 
 
-class IngestionSpec(BaseModel):
+class IngestionSpec(BaseModel, extra="forbid"):
     pair: str = "BTC/USDT"
     interval: str = "1h"
     start: AwareDatetime

@@ -10,7 +10,7 @@ from project_invest.services.experiments import ExperimentSpec
 from project_invest.services.market_time import CALENDAR_SOURCES, CALENDAR_VERSION, sessions
 
 
-class EquitySnapshotRequest(BaseModel):
+class EquitySnapshotRequest(BaseModel, extra="forbid"):
     symbol: str = Field(pattern=r"^[A-Z0-9&.-]{1,30}\.NS$")
     start: date
     end: date
