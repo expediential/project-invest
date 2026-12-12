@@ -172,9 +172,12 @@ class WalletWatch:
         data = response.json()
         if (
             not isinstance(data, dict)
-            or data.get("id") != 1
+            or type(data.get("id")) is not int
+            or data["id"] != 1
+            or "error" in data
             or data.get("jsonrpc") != "2.0"
-            or not re.fullmatch(r"0x[0-9a-fA-F]{1,64}", data["result"])
+            or not isinstance(data.get("result"), str)
+            or not re.fullmatch(r"0x(?:0|[1-9a-fA-F][0-9a-fA-F]{0,63})", data["result"])
         ):
             raise ValueError("Invalid finalized balance")
         return {"balance": _units(int(data["result"], 16), 18)}

@@ -323,3 +323,14 @@ def test_bitcoin_recovers_using_blockcypher_and_reuses_last_good_provider(tmp_pa
             assert seen[3:] == ["api.blockcypher.com"]
 
     asyncio.run(run())
+
+
+def test_wallet_denies_ambiguous_finalized_balance_replies(tmp_path):
+    async def run():
+        for overrides in ({"id": True}, {"error": {"code": -1}}, {"result": "0x00"}, {"result": None}):
+            payload = {"jsonrpc": "2.0", "id": 1, "result": "0x1", **overrides}
+            transport = httpx.MockTransport(lambda request: httpx.Response(200, json=payload))
+            async with httpx.AsyncClient(transport=transport) as client:
+                with pytest.raises(ValueError, match="Invalid finalized"):
+                    await WalletWatch(tmp_path, client)._ethereum("https://rpc.test", "0x" + "1" * 40)
+    asyncio.run(run())
