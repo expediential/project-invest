@@ -479,12 +479,12 @@ def test_evolution_validates_through_the_last_development_bar(tmp_path, monkeypa
         rows = candles(1216)
         genome = catalog_genomes()[0]
         seen = []
-        simulate = engine.backtester.run
-        def record(symbol, bars, genome, initial_capital, **kwargs):
+        simulate = engine.backtester._simulate
+        def record(symbol, bars, genome, cash, curve, trades, *args, **kwargs):
             if kwargs.get("trade_start_index") is not None:
                 seen.extend(b.timestamp for b in bars[kwargs["trade_start_index"]:])
-            return simulate(symbol, bars, genome, initial_capital, **kwargs)
-        monkeypatch.setattr(engine.backtester, "run", record)
+            return simulate(symbol, bars, genome, cash, curve, trades, *args, **kwargs)
+        monkeypatch.setattr(engine.backtester, "_simulate", record)
         engine._evaluate("BTC/USDT", rows, genome)
         start = engine.backtester.initial_training_count(len(rows), genome)
         stop = len(engine.backtester.development_slice(rows, genome))

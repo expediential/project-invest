@@ -40,18 +40,25 @@ class BacktestingEngine:
         trade_start_index: int | None = None,
     ) -> BacktestResult:
         genome = self.signal_engine.normalize_genome(genome)
+        equity_curve = [initial_capital]
+        trades: list[BacktestTrade] = []
+        cash = self._simulate(symbol, candles, genome, initial_capital, equity_curve, trades, trade_start_index)
+        metrics = self._build_metrics(initial_capital, cash, equity_curve, trades)
+        return BacktestResult(genome=genome, metrics=metrics, trades=trades)
+
+    def _simulate(
+        self, symbol: str, candles: list[Candle], genome: StrategyGenome, cash: float,
+        equity_curve: list[float], trades: list[BacktestTrade], trade_start_index: int | None = None,
+    ) -> float:
         required_bars = self.signal_engine.required_bars(genome)
         if len(candles) < required_bars:
-            return BacktestResult(genome=genome, metrics=self._empty_metrics(initial_capital))
+            return cash
 
         # Custom signal engines retain their public evaluation hook.
         signal_for_bar = self.signal_engine.generate_signal
         if getattr(signal_for_bar, "__func__", None) is StrategySignalEngine.generate_signal:
             signal_for_bar = self.signal_engine.signal_for_window
 
-        cash = initial_capital
-        equity_curve = [initial_capital]
-        trades: list[BacktestTrade] = []
         position: dict[str, object] | None = None
         warmup_start_index = max(0, required_bars - 1)
         entry_start_index = max(warmup_start_index, trade_start_index or warmup_start_index)
@@ -136,8 +143,7 @@ class BacktestingEngine:
             )
             equity_curve[-1] = round(cash, 4)
 
-        metrics = self._build_metrics(initial_capital, cash, equity_curve, trades)
-        return BacktestResult(genome=genome, metrics=metrics, trades=trades)
+        return cash
 
     def run_walk_forward(
         self,
@@ -153,7 +159,9 @@ class BacktestingEngine:
             return self._empty_metrics(initial_capital)
         required_bars, test_size, initial_train_size, validation_end = bounds
 
-        fold_metrics: list[BacktestMetrics] = []
+        cash = initial_capital
+        equity_curve = [cash]
+        trades: list[BacktestTrade] = []
         train_end = initial_train_size
 
         while train_end < validation_end:
@@ -163,12 +171,11 @@ class BacktestingEngine:
 
             warmup_start = max(0, train_end - required_bars)
             segment = candles[warmup_start:test_end]
-            result = self.run(symbol, segment, genome, initial_capital,
-                trade_start_index=train_end - warmup_start)
-            fold_metrics.append(result.metrics)
+            cash = self._simulate(symbol, segment, genome, cash, equity_curve, trades,
+                                  trade_start_index=train_end - warmup_start)
             train_end = test_end
 
-        return self._aggregate_metrics(initial_capital, fold_metrics) if fold_metrics else self._empty_metrics(initial_capital)
+        return self._build_metrics(initial_capital, cash, equity_curve, trades)
 
     @staticmethod
     def _walk_forward_bounds(bar_count, required_bars):
@@ -308,38 +315,4 @@ class BacktestingEngine:
             profit_factor=0.0,
             trades=0,
             final_equity=round(initial_capital, 4),
-        )
-
-    def _aggregate_metrics(
-        self,
-        initial_capital: float,
-        fold_metrics: list[BacktestMetrics],
-    ) -> BacktestMetrics:
-        compounded_equity = initial_capital
-        for metrics in fold_metrics:
-            compounded_equity *= 1 + metrics.total_return
-
-        total_trades = sum(metrics.trades for metrics in fold_metrics)
-        traded_folds = [metrics for metrics in fold_metrics if metrics.trades > 0]
-        weight_basis = sum(metrics.trades for metrics in traded_folds)
-
-        if weight_basis > 0:
-            win_rate = sum(metrics.win_rate * metrics.trades for metrics in traded_folds) / weight_basis
-            profit_factor = sum(metrics.profit_factor * metrics.trades for metrics in traded_folds) / weight_basis
-        else:
-            win_rate = fmean(metrics.win_rate for metrics in fold_metrics)
-            profit_factor = fmean(metrics.profit_factor for metrics in fold_metrics)
-
-        total_return = (compounded_equity / initial_capital) - 1 if initial_capital else 0.0
-        sharpe_ratio = fmean(metrics.sharpe_ratio for metrics in fold_metrics)
-        max_drawdown = max(metrics.max_drawdown for metrics in fold_metrics)
-
-        return BacktestMetrics(
-            total_return=round(total_return, 6),
-            sharpe_ratio=round(sharpe_ratio, 6),
-            max_drawdown=round(max_drawdown, 6),
-            win_rate=round(win_rate, 6),
-            profit_factor=round(profit_factor, 6),
-            trades=total_trades,
-            final_equity=round(compounded_equity, 4),
         )

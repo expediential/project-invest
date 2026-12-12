@@ -116,6 +116,33 @@ def test_prepared_backtest_matches_per_bar_signal_evaluation():
     assert reference.signal_engine.calls > len(rows)
 
 
+def test_validation_measures_one_cash_account_across_fold_boundaries(monkeypatch):
+    from statistics import fmean, stdev
+    from project_invest.domain.models import BacktestTrade
+
+    engine = BacktestingEngine(StrategySignalEngine(), 0, 0, .05, periods_per_year=1)
+    monkeypatch.setattr(engine, "_walk_forward_bounds", lambda *_: (1, 10, 3, 23))
+    starting_cash = []
+    def simulate(symbol, bars, genome, cash, equity_curve, trades, trade_start_index):
+        starting_cash.append(cash)
+        pnls = (20, -10) if len(starting_cash) == 1 else (-11, 1)
+        for bar, pnl in zip(bars[trade_start_index:], pnls):
+            cash += pnl
+            equity_curve.append(cash)
+            trades.append(BacktestTrade(symbol=symbol, strategy_id=genome.strategy_id, entry_time=bar.timestamp,
+                                        exit_time=bar.timestamp, entry_price=100, exit_price=100+pnl,
+                                        quantity=1, pnl=pnl, return_pct=pnl/100))
+        return cash
+    monkeypatch.setattr(engine, "_simulate", simulate)
+    metrics = engine.run_walk_forward("TREND", make_trending_candles(100), StrategyGenome(), 100)
+    returns = [.2, 110/120-1, 99/110-1, 100/99-1]
+    assert starting_cash == [100, 110]
+    assert metrics.final_equity == 100 and metrics.trades == 4
+    assert metrics.win_rate == .5 and metrics.profit_factor == 1
+    assert metrics.max_drawdown == pytest.approx(1-99/120)
+    assert metrics.sharpe_ratio == pytest.approx(fmean(returns)/stdev(returns), abs=1e-6)
+
+
 def test_walk_forward_validation_preserves_positive_trend_edge() -> None:
     signal_engine = StrategySignalEngine()
     backtester = BacktestingEngine(
