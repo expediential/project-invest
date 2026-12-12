@@ -63,7 +63,7 @@ class Settings(BaseSettings):
     local_lite_cpu_threshold_percent: float = 85.0
     local_lite_memory_threshold_percent: float = 85.0
 
-    starting_capital: float = 100000.0
+    starting_capital: float = Field(default=100000.0, gt=0)
     max_risk_per_trade: float = 0.01
     live_max_risk_per_trade: float = 0.005
     max_daily_loss: float = 0.03
