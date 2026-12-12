@@ -480,3 +480,13 @@ def test_cross_feature_stamp_uses_delayed_earlier_bar():
     data["eth"]["bars"][14]["available_at"] = observed.isoformat()
     rows, _ = build_cross_rows(spec, data)
     assert datetime.fromisoformat(rows[0]["feature_available_at"]) == observed + timedelta(minutes=1)
+
+
+def test_instrument_code_participates_in_fingerprint(monkeypatch):
+    from pathlib import Path
+    from project_invest.services.experiments import code_fingerprint
+
+    original = Path.read_bytes
+    before = code_fingerprint()
+    monkeypatch.setattr(Path, "read_bytes", lambda path: original(path) + (b"# change" if path.name == "instruments.py" else b""))
+    assert before != code_fingerprint()

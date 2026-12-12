@@ -33,7 +33,7 @@ def utc():
 
 def code_fingerprint():
     return hashlib.sha256(b"".join((Path(__file__).parent / name).read_bytes().replace(b"\r\n", b"\n")
-        for name in ("experiments.py", "research_methods.py", "market_time.py"))).hexdigest()
+        for name in ("experiments.py", "research_methods.py", "market_time.py", "../domain/instruments.py"))).hexdigest()
 
 
 class ExperimentSpec(BaseModel):
