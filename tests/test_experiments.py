@@ -501,3 +501,7 @@ def test_cross_rejects_crypto_disguised_as_equity(engine):
     attempt = engine.submit(specification(keys, "cross_market"))
     with pytest.raises(ValueError, match="NSE daily equity"):
         asyncio.run(engine.run(attempt["attempt_id"]))
+
+
+def test_correlation_survives_small_return_units():
+    assert correlation([1e-150, 2e-150, 3e-150], [3e-150, 2e-150, 1e-150]) == pytest.approx(-1)

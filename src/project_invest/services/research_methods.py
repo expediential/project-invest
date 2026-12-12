@@ -208,9 +208,15 @@ def build_cross_rows(spec, datasets):
 def correlation(x, y):
     if len(x) < 3:
         return None
+    if len(x) != len(y):
+        raise ValueError("Correlation requires paired observations")
     mx, my = fmean(x), fmean(y)
-    denom = math.sqrt(sum((v-mx)**2 for v in x) * sum((v-my)**2 for v in y))
-    return sum((a-mx)*(b-my) for a, b in zip(x, y)) / denom if denom else None
+    dx, dy = [v - mx for v in x], [v - my for v in y]
+    nx, ny = math.hypot(*dx), math.hypot(*dy)
+    if not nx or not ny:
+        return None
+    estimate = math.fsum((a / nx) * (b / ny) for a, b in zip(dx, dy))
+    return max(-1.0, min(1.0, estimate))
 
 
 def quantile(values, fraction):
