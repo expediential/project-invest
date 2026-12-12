@@ -75,3 +75,13 @@ def test_headline_words_do_not_match_unrelated_substrings(tmp_path):
     provider = LocalSentimentProvider(tmp_path)
     assert provider._score_headlines(["Heartbeat mission recording"]) == 0.0
     assert provider._score_headlines(["Strong profit!"]) == 1.0
+
+
+def test_headline_intensity_counts_real_text_entries(tmp_path):
+    path = tmp_path / "TEST.json"
+    provider = LocalSentimentProvider(tmp_path)
+    path.write_text(json.dumps({"headlines": "profit"}))
+    assert provider.get_snapshot("TEST").intensity == 0
+    path.write_text(json.dumps({"headlines": [None, " ", "profit"]}))
+    snapshot = provider.get_snapshot("TEST")
+    assert snapshot.score == 1 and snapshot.intensity == .05

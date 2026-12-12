@@ -74,7 +74,9 @@ class LocalSentimentProvider(SentimentProvider):
         if "score" in payload and "intensity" in payload:
             return SentimentSnapshot(score=float(payload.get("score", 0.0)), intensity=float(payload.get("intensity", 0.0)))
 
-        headlines = payload.get("headlines", [])
+        raw_headlines = payload.get("headlines")
+        headlines = ([text for text in raw_headlines if isinstance(text, str) and text.strip()]
+                     if isinstance(raw_headlines, list) else [])
         if not headlines:
             return SentimentSnapshot(score=0.0, intensity=0.0)
 
