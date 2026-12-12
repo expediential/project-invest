@@ -59,7 +59,7 @@ class Settings(BaseSettings):
     job_executor_enabled: bool = True
     job_executor_poll_seconds: int = 2
     local_lite_concurrency: int = 1
-    local_lite_job_timeout_seconds: int = 1800
+    local_lite_job_timeout_seconds: int = Field(default=1800, gt=0)
     local_lite_cpu_threshold_percent: float = 85.0
     local_lite_memory_threshold_percent: float = 85.0
 

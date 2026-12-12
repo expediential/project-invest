@@ -21,6 +21,7 @@ from project_invest.config import Settings
     {"max_validation_drawdown": -0.1},
     {"sentiment_memory_min_records": 0},
     {"sentiment_memory_lookback": -1},
+    {"local_lite_job_timeout_seconds": 0},
     # Additional configuration boundaries.
 ])
 def test_invalid_runtime_settings_fail_at_startup(overrides):
