@@ -85,3 +85,14 @@ def test_headline_intensity_counts_real_text_entries(tmp_path):
     path.write_text(json.dumps({"headlines": [None, " ", "profit"]}))
     snapshot = provider.get_snapshot("TEST")
     assert snapshot.score == 1 and snapshot.intensity == .05
+
+
+def test_legacy_scores_are_finite_and_bounded(tmp_path):
+    path = tmp_path / "TEST.json"
+    provider = LocalSentimentProvider(tmp_path)
+    for value in ("garbled", "nan", None):
+        path.write_text(json.dumps({"score": value, "intensity": .7}))
+        assert provider.get_snapshot("TEST").intensity == 0
+    path.write_text(json.dumps({"score": -12, "intensity": 2}))
+    snapshot = provider.get_snapshot("TEST")
+    assert (snapshot.score, snapshot.intensity) == (-1, 1)

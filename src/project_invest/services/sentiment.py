@@ -72,7 +72,13 @@ class LocalSentimentProvider(SentimentProvider):
         if as_of is not None:
             return SentimentSnapshot(score=0.0, intensity=0.0)
         if "score" in payload and "intensity" in payload:
-            return SentimentSnapshot(score=float(payload.get("score", 0.0)), intensity=float(payload.get("intensity", 0.0)))
+            try:
+                score, intensity = float(payload["score"]), float(payload["intensity"])
+            except (TypeError, ValueError, OverflowError):
+                return SentimentSnapshot(score=0.0, intensity=0.0)
+            if not isfinite(score) or not isfinite(intensity):
+                return SentimentSnapshot(score=0.0, intensity=0.0)
+            return SentimentSnapshot(score=max(-1.0, min(1.0, score)), intensity=max(0.0, min(1.0, intensity)))
 
         raw_headlines = payload.get("headlines")
         headlines = ([text for text in raw_headlines if isinstance(text, str) and text.strip()]
