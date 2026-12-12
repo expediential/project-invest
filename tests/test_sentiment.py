@@ -40,3 +40,10 @@ def test_local_sentiment_provider_excludes_future_or_unavailable_observations(tm
 
     assert snapshot.score == 0.2
     assert snapshot.intensity == 0.4
+
+
+def test_undated_headline_is_display_only(tmp_path):
+    (tmp_path / "ABC.json").write_text(json.dumps({"headlines": ["strong profit growth"]}))
+    feed = LocalSentimentProvider(tmp_path)
+    assert feed.get_snapshot("ABC").score > 0
+    assert feed.get_snapshot("ABC", datetime(2020, 1, 1, tzinfo=timezone.utc)).intensity == 0

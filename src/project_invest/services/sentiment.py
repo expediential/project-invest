@@ -67,7 +67,9 @@ class LocalSentimentProvider(SentimentProvider):
         # Legacy static payloads have no trustworthy availability timestamp.
         # They may be inspected for a current dashboard view but are never used
         # to reconstruct historical feature rows or backtests.
-        if "score" in payload and "intensity" in payload and as_of is None:
+        if as_of is not None:
+            return SentimentSnapshot(score=0.0, intensity=0.0)
+        if "score" in payload and "intensity" in payload:
             return SentimentSnapshot(score=float(payload.get("score", 0.0)), intensity=float(payload.get("intensity", 0.0)))
 
         headlines = payload.get("headlines", [])
