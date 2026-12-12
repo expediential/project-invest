@@ -448,3 +448,14 @@ def test_cross_final_partial_day():
     spec = spec.model_copy(update={"end": START + timedelta(days=2, hours=13)})
     rows, _ = build_cross_rows(spec, data)
     assert datetime.fromisoformat(rows[-1]["decision_time"]).date() == date(2025, 1, 3)
+
+
+def test_cross_rejects_shifted_equity_open():
+    data = {"equity": equities(), "btc": crypto(hours=144), "eth": crypto("ETH/USDT", hours=144)}
+    spec = specification({role: "0"*64 for role in data}, "cross_market")
+    spec = spec.model_copy(update={"end": START + timedelta(days=5)})
+    row = data["equity"]["bars"][1]
+    row["open_time"] = (datetime.fromisoformat(row["open_time"].replace("Z", "+00:00")) + timedelta(minutes=3)).isoformat()
+    rows, omitted = build_cross_rows(spec, data)
+    assert not rows
+    assert any("verified session timing" in entry["reason"] for entry in omitted)

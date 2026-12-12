@@ -162,12 +162,17 @@ def build_cross_rows(spec, datasets):
     action_days = set(equity.get("corporate_action_dates", []))
     rows, omitted = [], []
     for index in range(1, len(expected)):
-        day, (decision, _) = expected[index]
-        previous_day, (_, closed) = expected[index - 1]
+        day, (decision, closing) = expected[index]
+        previous_day, (opening, closed) = expected[index - 1]
         if day not in by_day or previous_day not in by_day or str(day) in action_days:
             omitted.append({"date": str(day), "reason": "Missing adjacent session or corporate action"})
             continue
         target, previous = by_day[day], by_day[previous_day]
+        if (previous.open_time != opening or target.open_time != decision
+                or previous.available_at < closed + EQUITY_PUBLICATION_LAG
+                or target.available_at < closing + EQUITY_PUBLICATION_LAG):
+            omitted.append({"date": str(day), "reason": "Equity observation outside verified session timing"})
+            continue
         if previous.available_at >= decision:
             omitted.append({"date": str(day), "reason": "Previous close unavailable at decision"})
             continue
