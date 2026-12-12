@@ -2,7 +2,7 @@
 
 ## Start locally
 
-The crypto launcher samples Binance and Coinbase over HTTPS and prints the verified difference from the PC clock. The API, research worker and paper worker share that UTC reference. The launcher refreshes it every five minutes and retries every 30 seconds after a failed verification. This runs with ordinary user permissions. If a worker reports a clock mismatch, candle processing waits for agreement within five seconds. A standalone worker uses system UTC unless it runs under the crypto launcher.
+The crypto launcher checks Binance time against Coinbase over HTTPS, using Kraken if Coinbase is unavailable or disagrees, and prints the verified difference from the PC clock. The API, research worker and paper worker share that UTC reference. The launcher refreshes it every five minutes and retries every 30 seconds after a failed verification. This runs with ordinary user permissions. If a worker reports a clock mismatch, candle processing waits for agreement within five seconds. A standalone worker uses system UTC unless it runs under the crypto launcher.
 
 The paper worker checks for entries every minute. When a completed crypto research run finds zero validated strategies across the checked pairs, the research worker tries another catalog rotation after the next confirmation candle closes. With the default profile that is the next hourly close. Once a candidate qualifies, the normal six-hour research interval applies. Closed paper trades can wake research sooner.
 

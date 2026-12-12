@@ -17,6 +17,8 @@ def test_independent_clocks_must_agree_before_correcting_time():
         def reply(request):
             if request.url.host == "data-api.binance.vision":
                 return httpx.Response(200, json={"serverTime": 1800000000000})
+            if request.url.host == "api.kraken.com":
+                return httpx.Response(200, json={"error": [], "result": {"unixtime": other}}, headers=headers)
             return httpx.Response(200, json={"epoch": other}, headers=headers)
         return asyncio.run(market_clock.verified_epoch(httpx.MockTransport(reply)))
 
@@ -27,6 +29,22 @@ def test_independent_clocks_must_agree_before_correcting_time():
         sample(1800000000, {"Age": "20"})
     with pytest.raises(ValueError, match="Unusable"):
         sample(True)
+
+
+@pytest.mark.parametrize("coinbase", [503, 200])
+def test_independent_clock_fails_over_on_outage_or_disagreement(coinbase):
+    calls = []
+    def reply(request):
+        host = request.url.host
+        calls.append(host)
+        if host == "data-api.binance.vision":
+            return httpx.Response(200, json={"serverTime": 1800000000000})
+        if host == "api.exchange.coinbase.com":
+            return httpx.Response(coinbase, json={"epoch": 1800001680})
+        return httpx.Response(200, json={"error": [], "result": {"unixtime": 1800000000}})
+    epoch = asyncio.run(market_clock.verified_epoch(httpx.MockTransport(reply)))
+    assert epoch + monotonic() == pytest.approx(1800000000, abs=1, rel=0)
+    assert calls[-1] == "api.kraken.com"
 
 
 @pytest.mark.parametrize("offset", [-1681, 1681])
