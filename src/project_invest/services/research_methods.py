@@ -186,7 +186,9 @@ def build_cross_rows(spec, datasets):
             selected = bars[bisect_left(opens[name], datetime.fromtimestamp(left, closed.tzinfo)):
                             bisect_left(opens[name], datetime.fromtimestamp(right, closed.tzinfo))]
             if expected_count < 3 or len(selected) != expected_count or any(
-                b.open_time.timestamp() != left + i * seconds or b.available_at + timedelta(seconds=60) >= decision
+                b.open_time.timestamp() != left + i * seconds
+                or b.available_at < b.open_time + timedelta(seconds=seconds)
+                or b.available_at + timedelta(seconds=60) >= decision
                 for i, b in enumerate(selected)):
                 break
             returns = [math.log(b.close / b.open) for b in selected]

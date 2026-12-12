@@ -459,3 +459,14 @@ def test_cross_rejects_shifted_equity_open():
     rows, omitted = build_cross_rows(spec, data)
     assert not rows
     assert any("verified session timing" in entry["reason"] for entry in omitted)
+
+
+def test_cross_rejects_early_crypto_close():
+    data = {"equity": equities(), "btc": crypto(hours=144), "eth": crypto("ETH/USDT", hours=144)}
+    spec = specification({role: "0"*64 for role in data}, "cross_market")
+    spec = spec.model_copy(update={"end": START + timedelta(days=5)})
+    bar = data["btc"]["bars"][14]
+    bar["available_at"] = (START + timedelta(hours=14, minutes=1)).isoformat()
+    rows, omitted = build_cross_rows(spec, data)
+    assert all(not row["decision_time"].startswith("2025-01-02") for row in rows)
+    assert any(row["date"] == "2025-01-02" and "crypto" in row["reason"] for row in omitted)
