@@ -575,3 +575,17 @@ def test_holdout_comparison_uses_matching_windows(engine):
     expected = result["baseline"]["metrics"]["total_return"] - result["cost_sensitivity"]["metrics"]["total_return"]
     assert comparison["return_lost_to_doubled_costs"] == pytest.approx(expected)
     assert expected > 0
+
+
+def test_constant_training_features_explain_inconclusive_event_comparison(monkeypatch):
+    from project_invest.services import research_methods as methods
+
+    spec = specification({role: "0"*64 for role in ("btc", "eth", "equity")}, "cross_market")
+    rows = [{"decision_time": (start + timedelta(days=i)).isoformat(),
+             "target_available_at": (start + timedelta(days=i, hours=1)).isoformat(),
+             "absolute_gap": .01, "btc_rv": .02, "eth_rv": .02, "btc_return": 0, "eth_return": 0}
+            for start in (START, spec.train_end, spec.validation_end) for i in range(31)]
+    monkeypatch.setattr(methods, "build_cross_rows", lambda *_: (rows, []))
+    result = asyncio.run(methods.cross_report(spec, {}, lambda: asyncio.sleep(0)))
+    assert result["event_study"]["training_nonevent_n"] == 0
+    assert "Training threshold yields only one event group" in result["rejection_reasons"]

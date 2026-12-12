@@ -270,6 +270,8 @@ async def cross_report(spec, datasets, checkpoint):
     threshold = quantile([row["btc_rv"] for row in train], spec.event_quantile)
     event_train = [r["absolute_gap"] for r in train if r["btc_rv"] >= threshold]
     normal_train = [r["absolute_gap"] for r in train if r["btc_rv"] < threshold]
+    if not event_train or not normal_train:
+        reasons.append("Training threshold yields only one event group")
     base = fmean(r["absolute_gap"] for r in train)
     predictions = [fmean(event_train) if r["btc_rv"] >= threshold and event_train else
                    fmean(normal_train) if normal_train else base for r in test]
@@ -277,6 +279,7 @@ async def cross_report(spec, datasets, checkpoint):
     normal_test = [r["absolute_gap"] for r in test if r["btc_rv"] < threshold]
     report["event_study"] = {"training_threshold": threshold, "quantile": spec.event_quantile,
         "uncertainty": "Event-group means are descriptive; no separate event-effect significance claim. Small event groups are unstable.",
+        "training_event_n": len(event_train), "training_nonevent_n": len(normal_train),
         "event_n": len(event_test), "nonevent_n": len(normal_test),
         "event_mean_absolute_gap": fmean(event_test) if event_test else None,
         "nonevent_mean_absolute_gap": fmean(normal_test) if normal_test else None,
