@@ -76,7 +76,7 @@ class MultiTimeframeGate:
                 return (
                     signal.model_copy(
                         update={
-                            "confidence": round(max(0.12, signal.confidence * 0.55), 4),
+                            "confidence": round(signal.confidence * 0.55, 4),
                             "reason": f"Multi-timeframe check is mixed; buy allowed with reduced confidence despite weakness on {blockers}.",
                         }
                     ),

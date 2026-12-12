@@ -81,3 +81,11 @@ def test_multitimeframe_gate_softens_mixed_buy_instead_of_blocking() -> None:
 
 def test_duplicate_interval_does_not_get_a_second_vote():
     assert MultiTimeframeGate(["1h", "30m", "1h"]).intervals == ["1h", "30m"]
+
+
+def test_mixed_confirmation_only_reduces_weak_confidence(monkeypatch):
+    gate = MultiTimeframeGate(["1h", "30m"])
+    directions = iter([("down", -.002), ("up", .002)])
+    monkeypatch.setattr(gate, "_trend_direction", lambda candles: next(directions))
+    signal = TradeSignal(symbol="ABC", action=SignalAction.BUY, confidence=.08, reason="test", strategy_id="test")
+    assert 0 < gate.apply(signal, {})[0].confidence < signal.confidence
