@@ -112,10 +112,8 @@ class MarketDataIngestionService:
         return step <= datetime.now(timezone.utc) - last_timestamp < step * 2
 
     def _interval_to_timedelta(self, interval: str) -> timedelta:
-        if interval.endswith("m") and interval[:-1].isdigit():
-            return timedelta(minutes=max(1, int(interval[:-1])))
-        if interval.endswith("h") and interval[:-1].isdigit():
-            return timedelta(hours=max(1, int(interval[:-1])))
-        if interval.endswith("d") and interval[:-1].isdigit():
-            return timedelta(days=max(1, int(interval[:-1])))
-        return timedelta(minutes=5)
+        units = {"m": 60, "h": 3600, "d": 86400}
+        magnitude, unit = interval[:-1], interval[-1:]
+        if unit not in units or not magnitude.isascii() or not magnitude.isdecimal() or int(magnitude) <= 0:
+            raise ValueError("Use a positive minute, hour, or day candle interval")
+        return timedelta(seconds=int(magnitude) * units[unit])

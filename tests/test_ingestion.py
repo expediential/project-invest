@@ -136,3 +136,11 @@ def test_fetch_error_is_cleared_after_successful_refresh(tmp_path):
     asyncio.run(service.ingest_symbol("TCS.NS", "5m", 1))
     assert not service.last_fetch_errors
     assert provider.calls == 2
+
+
+def test_invalid_interval_never_reuses_five_minute_freshness(tmp_path):
+    service = MarketDataIngestionService(_ProviderSpy(), LocalDataLake(tmp_path))
+    for bad in ("0m", "5x", "", "-2h"):
+        with pytest.raises(ValueError, match="interval"):
+            asyncio.run(service.ingest_symbol("TEST", bad, 5))
+    assert service._interval_to_timedelta("4h") == timedelta(hours=4)
