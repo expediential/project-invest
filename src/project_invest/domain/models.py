@@ -1,17 +1,14 @@
 from __future__ import annotations
 
-from project_invest.domain.candle_witness import CandleWitness
-
-from datetime import datetime, timezone
+from datetime import datetime
 from enum import Enum
 from typing import Literal
 from uuid import UUID, uuid4
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
-
-def utc_now() -> datetime:
-    return datetime.now(timezone.utc)
+from project_invest.domain.candle_witness import CandleWitness
+from project_invest.domain.clock import utc_now as utc_now
 
 
 class SignalAction(str, Enum):

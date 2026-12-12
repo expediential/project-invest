@@ -5,7 +5,7 @@ import os
 import secrets
 import sqlite3
 from contextlib import AsyncExitStack, asynccontextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from typing import Annotated
 from uuid import UUID
 
@@ -13,6 +13,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, Path, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 
+from project_invest.domain.clock import utc_now as _utc_now
 from project_invest.api.dashboard import render_dashboard
 from project_invest.api.home import render_home
 from project_invest.api.schemas import ResearchJobRequest, ResearchRunRequest
@@ -41,10 +42,6 @@ from project_invest.services.wallet_watch import WalletWatch, WatchAddress
 from project_invest.api.atlas import install_atlas_routes
 from project_invest.services.experiments import ExperimentEngine
 from project_invest.api.experiments import install_experiment_routes
-
-
-def _utc_now() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def _load_runtime_statuses(container: ServiceContainer) -> tuple[dict[str, object], str | None]:

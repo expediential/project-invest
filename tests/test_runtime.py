@@ -62,6 +62,12 @@ def test_run_api_with_public_tunnel_starts_and_stops_tunnel(monkeypatch) -> None
 
 @pytest.mark.parametrize("terminal", [False, True])
 def test_launch_stack_starts_separate_api_and_worker_processes(monkeypatch, tmp_path: Path, terminal) -> None:
+    from project_invest.services import market_clock
+
+    async def sample_epoch():
+        return runtime.time.time() - runtime.time.monotonic() + 1681
+
+    monkeypatch.setattr(market_clock, "verified_epoch", sample_epoch)
     spawned: list[list[str]] = []
     spawned_envs: list[dict[str, str] | None] = []
 
@@ -107,6 +113,7 @@ def test_launch_stack_starts_separate_api_and_worker_processes(monkeypatch, tmp_
     assert spawned[2][-2:] == ["--mode", "trading"]
     assert spawned_envs[0]["PROJECT_INVEST_RESEARCH_LOOP_ENABLED"] == "false"
     assert spawned_envs[0]["PROJECT_INVEST_TRADING_LOOP_ENABLED"] == "false"
+    assert len({env["PROJECT_INVEST_RUN_CLOCK_FILE"] for env in spawned_envs}) == 1
 
 
 def test_crypto_windows_command_selects_automatic_compute(monkeypatch):

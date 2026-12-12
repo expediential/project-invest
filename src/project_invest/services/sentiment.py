@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from project_invest.domain.clock import utc_now
 import json
 import re
 from math import isfinite
@@ -92,7 +93,7 @@ class LocalSentimentProvider(SentimentProvider):
 
     def _snapshot_as_of(self, observations: list[object], as_of: datetime | None) -> SentimentSnapshot:
         if as_of is None:
-            as_of = datetime.now(timezone.utc)
+            as_of = utc_now()
         eligible: list[tuple[datetime, float, float, datetime]] = []
         for raw in observations:
             if not isinstance(raw, dict):

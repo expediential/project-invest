@@ -2,7 +2,7 @@
 
 ## Start locally
 
-If the dashboard says market timestamps are ahead of the host, check the clock on the machine running the workers. On Windows, open **Settings → Time & language → Date & time** and select **Sync now**. On a managed cluster, give the operator the reported offset. Crypto candle requests check the Binance clock and pause when the difference exceeds five seconds. The worker checks again automatically.
+The crypto launcher samples Binance and Coinbase over HTTPS and prints the verified difference from the PC clock. The API, research worker and paper worker share that UTC reference. The launcher refreshes it every five minutes and retries every 30 seconds after a failed verification. This runs with ordinary user permissions. If a worker reports a clock mismatch, candle processing waits for agreement within five seconds. A standalone worker uses system UTC unless it runs under the crypto launcher.
 
 From an installed Windows checkout, run `.\run-crypto.cmd`. Keep the terminal open to see paper fills, worker status, the next scheduled check and the local dashboard address. The read-only Cloudflare viewer starts alongside the workers. Open its HTTPS link on your phone or laptop and sign in with the session login shown in the terminal. The host supervises the viewer independently and retries if it exits. Ctrl+C stops the stack. The same host mode is available on Linux with `bash scripts/run-crypto.sh --terminal`.
 

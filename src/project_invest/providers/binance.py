@@ -8,6 +8,7 @@ from time import monotonic
 import httpx
 from websockets.asyncio.client import connect
 
+from project_invest.domain.clock import utc_now
 from project_invest.domain.candle_witness import CHILD_INTERVALS, reconcile_binance_candle
 from project_invest.domain.instruments import HistoricalBar, Instrument, RESOLUTIONS
 from project_invest.providers.base import MarketDataIntegrityError, MarketDataProviderError
@@ -44,7 +45,7 @@ class BinanceSpotProvider:
                 self._clock_sample = (stamp / 1000, (sent + received) / 2)
         server, sampled = self._clock_sample
         market_now = server + monotonic() - sampled
-        offset = market_now - datetime.now(timezone.utc).timestamp()
+        offset = market_now - utc_now().timestamp()
         if abs(offset) > 5:
             raise MarketDataIntegrityError(
                 f"Binance and host clocks differ by {abs(offset):.0f}s. Sync the host clock before paper trading.")
@@ -188,7 +189,7 @@ class BinanceSpotProvider:
                       now: datetime | None = None) -> list[HistoricalBar]:
         step = RESOLUTIONS[interval] * 1000
         cursor, stop = int(start.timestamp() * 1000), int(end.timestamp() * 1000)
-        cutoff = int((now or datetime.now(timezone.utc)).timestamp() * 1000)
+        cutoff = int((now or utc_now()).timestamp() * 1000)
         bars = {}
         async with httpx.AsyncClient(base_url=self.base_url, timeout=15, transport=self.transport) as client:
             while cursor < min(stop, cutoff):

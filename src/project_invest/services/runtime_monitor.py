@@ -6,11 +6,9 @@ import shutil
 import subprocess
 import time
 from collections import deque
-from datetime import datetime, timezone
+from datetime import datetime
 
-
-def _utc_now() -> datetime:
-    return datetime.now(timezone.utc)
+from project_invest.domain.clock import utc_now as _utc_now
 
 
 class RuntimeMonitor:

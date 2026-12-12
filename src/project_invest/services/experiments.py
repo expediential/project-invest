@@ -8,13 +8,14 @@ import sqlite3
 import subprocess
 import time
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta, timezone
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
+from project_invest.domain.clock import utc_now
 from project_invest.domain.models import ResearchJob, ResearchJobStatus
 from project_invest.services.research_methods import METHOD_VERSION, cross_report, strategy_report
 
@@ -28,7 +29,7 @@ def digest(value):
 
 
 def utc():
-    return datetime.now(timezone.utc).isoformat()
+    return utc_now().isoformat()
 
 
 def code_fingerprint():

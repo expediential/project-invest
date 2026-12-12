@@ -1,8 +1,7 @@
-from datetime import datetime, timezone
-
 from fastapi import HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 
+from project_invest.domain.clock import utc_now
 from project_invest.api.research_ui import research_page
 from project_invest.domain.instruments import Instrument, RESOLUTIONS
 from project_invest.domain.models import ResearchJob
@@ -48,7 +47,7 @@ def install_atlas_routes(app, require_access, page_response=None):
         gaps = sum(max(0, int((b.open_time - a.open_time).total_seconds()) // RESOLUTIONS[interval] - 1)
                    for a, b in zip(bars, bars[1:]))
         return {"instrument": instrument, "state": "unavailable" if latest is None else
-                ("stale" if (datetime.now(timezone.utc) - latest).total_seconds() > 2 * RESOLUTIONS[interval] else "fresh"),
+                ("stale" if (utc_now() - latest).total_seconds() > 2 * RESOLUTIONS[interval] else "fresh"),
                 "bars": bars, "missing_intervals_between_bars": gaps,
                 "warning": "Completed historical spot candles; freshness is not a live quote. Values remain in their native quote currency."}
 

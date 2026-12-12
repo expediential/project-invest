@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from math import isfinite
 
+from project_invest.domain.clock import utc_now
 from project_invest.domain.models import Candle
 from project_invest.providers.base import MarketDataIntegrityError, MarketDataProvider, MarketDataProviderError
 from project_invest.storage.repositories import CandleRepository
@@ -31,7 +32,7 @@ class MarketDataIngestionService:
                 and self._cache_is_fresh(verified, interval)):
             return "cache", [bar.model_copy(deep=True) for bar in verified[-lookback_bars:]]
 
-        cached_candles = self._load_cached_candles(symbol, interval, provider_name, datetime.now(timezone.utc) - step)
+        cached_candles = self._load_cached_candles(symbol, interval, provider_name, utc_now() - step)
 
         try:
             candles = await self.primary_provider.fetch_candles(symbol, interval, lookback_bars)
@@ -49,7 +50,7 @@ class MarketDataIngestionService:
                                  or not candles[-1].witness):
             self.last_fetch_errors[key] = "Missing decision-candle cross-check or unexpected market-data identity."
             raise MarketDataIntegrityError(self.last_fetch_errors[key])
-        cutoff = datetime.now(timezone.utc) - step
+        cutoff = utc_now() - step
         completed = [bar for bar in candles if bar.symbol == symbol and bar.data_source == provider_name
                      and bar.timestamp.utcoffset() is not None and bar.timestamp <= cutoff]
         try:
@@ -78,7 +79,7 @@ class MarketDataIngestionService:
 
     def _normalize(self, candles: list[Candle], *, reject_conflicts: bool = False) -> list[Candle]:
         deduped: dict[datetime, Candle] = {}
-        now = datetime.now(timezone.utc)
+        now = utc_now()
         for candle in candles:
             values = (candle.open, candle.high, candle.low, candle.close, candle.volume)
             if ("volume" not in candle.model_fields_set or not all(isfinite(value) for value in values)
@@ -109,7 +110,7 @@ class MarketDataIngestionService:
         step = self._interval_to_timedelta(interval)
         # Timestamps denote bar OPEN. A completed bar is current until the next
         # bar closes, then must be fetched again (including its final OHLCV).
-        return step <= datetime.now(timezone.utc) - last_timestamp < step * 2
+        return step <= utc_now() - last_timestamp < step * 2
 
     def _interval_to_timedelta(self, interval: str) -> timedelta:
         units = {"m": 60, "h": 3600, "d": 86400}

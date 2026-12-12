@@ -2,15 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import copy
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from uuid import uuid4
 
+from project_invest.domain.clock import utc_now as _utc_now
 from project_invest.domain.models import ResearchJob, ResearchJobStatus
 from project_invest.storage.repositories import ResearchJobRepository
-
-
-def _utc_now() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 class LocalResearchJobExecutor:

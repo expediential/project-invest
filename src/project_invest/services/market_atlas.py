@@ -9,6 +9,7 @@ from pathlib import Path
 
 from pydantic import AwareDatetime, BaseModel, model_validator
 
+from project_invest.domain.clock import utc_now
 from project_invest.domain.instruments import HistoricalBar, Instrument, RESOLUTIONS
 from project_invest.providers.binance import BinanceSpotProvider
 
@@ -100,7 +101,7 @@ class MarketAtlas:
         spec = IngestionSpec.model_validate(specification)
         identity = f"BINANCE:SPOT:{spec.pair}"
         step = RESOLUTIONS[spec.interval]
-        now = int(datetime.now(timezone.utc).timestamp())
+        now = int(utc_now().timestamp())
         start = int(spec.start.timestamp())
         stop = min(int(spec.end.timestamp()), now // step * step)
         if stop <= start:

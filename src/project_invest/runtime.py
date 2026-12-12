@@ -20,6 +20,7 @@ from project_invest.config import Settings, settings
 from project_invest.storage.factory import build_storage
 from project_invest.services.runtime_supervisor import ManagedProcess
 from project_invest.profiles import profile_environment
+from project_invest.services.market_clock import shared_market_clock
 from project_invest.container import build_container
 from project_invest.services.universe import resolve_symbols
 from project_invest.services.worker import (
@@ -214,7 +215,6 @@ def launch_stack(
     if not configured.data_root.is_absolute():
         configured.data_root = project_root / configured.data_root
     storage = build_storage(configured)
-    launcher_status = _WorkerStatusReporter(storage, "launcher")
     managed = []
     console = None
     if terminal and sys.stdout.isatty():
@@ -256,10 +256,11 @@ def launch_stack(
         )
 
     try:
-        with storage.exclusive_operation("runtime-stack"):
+        with storage.exclusive_operation("runtime-stack"), shared_market_clock(runtime_env, profile == "crypto"):
             _assert_port_available(host, port)
             from project_invest.domain.models import RuntimeComponentState
 
+            launcher_status = _WorkerStatusReporter(storage, "launcher")
             launcher_status.publish(RuntimeComponentState.RUNNING)
             heartbeat_due = time.monotonic()
             managed = [
