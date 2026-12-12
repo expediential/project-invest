@@ -8,7 +8,7 @@ Project Invest is an experimental, paper-only quantitative research workspace. I
 
 > **Status:** early research software. Paper fills, costs, and performance are simulated. No broker adapter or live trading is supported.
 
-## What works today
+## What works today - 
 
 ### Start automatic crypto paper trading
 
