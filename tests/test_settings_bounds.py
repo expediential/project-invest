@@ -23,6 +23,7 @@ from project_invest.config import Settings
     {"sentiment_memory_lookback": -1},
     {"local_lite_job_timeout_seconds": 0},
     {"storage_backend": "postgress"},
+    {"base_currency": "ÜSD"},
     # Additional configuration boundaries.
 ])
 def test_invalid_runtime_settings_fail_at_startup(overrides):

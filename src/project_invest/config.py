@@ -198,7 +198,7 @@ class Settings(BaseSettings):
         if not isinstance(value, str):
             raise ValueError("base_currency must be a three-letter ISO currency code.")
         normalized = value.strip().upper()
-        if normalized != "USDT" and (len(normalized) != 3 or not normalized.isalpha()):
+        if normalized != "USDT" and (len(normalized) != 3 or not normalized.isascii() or not normalized.isalpha()):
             raise ValueError("base_currency must be a three-letter ISO currency code.")
         return normalized
 
