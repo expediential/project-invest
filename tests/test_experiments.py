@@ -529,3 +529,12 @@ def test_dataset_picker_applies_limit_after_excluding_empty_snapshots(engine):
     empty = engine.atlas.save_dataset(crypto(hours=0))
     assert [row["fingerprint"] for row in engine.atlas.datasets(limit=1)] == [good]
     assert engine.atlas.dataset(empty)["bars"] == []
+
+
+def test_drawdown_duration_resets_on_recovery():
+    from project_invest.services.research_methods import metrics
+
+    result = metrics([1, .8, .9, 1, 1.2, .9], 0, [], 252)
+    assert result["longest_underwater_intervals"] == 2
+    assert result["ending_drawdown"] == pytest.approx(.25)
+    assert result["max_drawdown"] == pytest.approx(.25)

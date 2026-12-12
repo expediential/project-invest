@@ -22,13 +22,17 @@ def metrics(curve, costs, exposure, periods):
     returns = [b / a - 1 for a, b in zip(curve, curve[1:])]
     vol = stdev(returns) if len(returns) > 1 else None
     peak, drawdown = curve[0], 0.0
+    underwater = longest_underwater = 0
     for value in curve:
         peak = max(peak, value)
+        underwater = underwater + 1 if value < peak else 0
+        longest_underwater = max(longest_underwater, underwater)
         drawdown = max(drawdown, 1 - value / peak)
     return {"total_return": curve[-1] / curve[0] - 1, "max_drawdown": drawdown,
             "sharpe": fmean(returns) / vol * math.sqrt(periods) if vol and len(returns) >= 30 else None,
             "annualized_volatility": vol * math.sqrt(periods) if vol is not None and len(returns) >= 30 else None,
             "transaction_cost_fraction": costs, "mean_exposure": fmean(exposure) if exposure else None,
+            "ending_drawdown": 1 - curve[-1] / peak, "longest_underwater_intervals": longest_underwater,
             "observations": len(returns), "annualization_periods": periods}
 
 
