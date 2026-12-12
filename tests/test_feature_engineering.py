@@ -59,3 +59,10 @@ def test_feature_rows_only_use_sentiment_available_at_each_timestamp(tmp_path) -
     assert rows[8].sentiment_score == 0.0
     assert rows[9].sentiment_score == 0.9
 
+
+def test_flat_and_rising_feature_rsi_are_distinct():
+    from project_invest.services.feature_engineering import FeatureEngineeringEngine
+    engine = FeatureEngineeringEngine()
+    assert engine._rsi_series([20.] * 16, 14)[-1] == 50
+    assert engine._rsi_series(list(range(16)), 14)[-1] == 100
+

@@ -74,7 +74,7 @@ class FeatureEngineeringEngine:
             average_loss = sum(losses) / window if losses else 0.0
 
             if average_loss == 0:
-                rsi_values.append(100.0)
+                rsi_values.append(100.0 if average_gain else 50.0)
                 continue
 
             relative_strength = average_gain / average_loss
