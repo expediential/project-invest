@@ -6,6 +6,7 @@ from contextlib import suppress
 from datetime import timedelta
 from time import monotonic
 
+from project_invest.domain.instruments import RESOLUTIONS
 from project_invest.domain.models import (
     OrderStatus,
     ResearchCycleReport,
@@ -166,6 +167,9 @@ class _BackgroundWorker:
             return await self.lab.run_cycle(self.symbols, execute_trades=False)
         return await self.lab.run_cycle(self.symbols)
 
+    def _success_schedule(self, report):
+        return self.interval_seconds, "scheduled"
+
     async def _run(self):
         heartbeat = asyncio.create_task(self._heartbeats())
         failures = 0
@@ -191,7 +195,7 @@ class _BackgroundWorker:
                     failures = 0
                     self.last_error = None
                     self._status.succeeded(monotonic() - started)
-                    delay = self.interval_seconds
+                    delay, next_reason = self._success_schedule(report)
                 except Exception as exc:
                     failures += 1
                     self.last_error = str(exc)
@@ -199,6 +203,7 @@ class _BackgroundWorker:
                     delay = min(
                         self.interval_seconds, 60, 5 * 2 ** min(failures - 1, 4)
                     )
+                    next_reason = "retry"
                     print(f"{self.component}: {exc}; retrying in {delay}s", flush=True)
                 else:
                     if isinstance(report, ResearchCycleReport):
@@ -209,7 +214,7 @@ class _BackgroundWorker:
                     self._status.status.state,
                     next_cycle_at=utc_now() + timedelta(seconds=delay),
                 )
-                reason = "retry" if failures else "scheduled"
+                reason = next_reason
                 while not self._stop_event.is_set() and monotonic() < due:
                     try:
                         await asyncio.wait_for(
@@ -238,6 +243,23 @@ class _BackgroundWorker:
 
 
 class BackgroundResearchWorker(_BackgroundWorker):
+    def _success_schedule(self, report):
+        regular = super()._success_schedule(report)
+        if not getattr(report, "results", None) or self.lab.ingestion.primary_provider.name != "binance_public_spot":
+            return regular
+        if any(self.lab.promotion_gate.assess(candidate).approved
+               for result in report.results for candidate in result.evolution.selection_candidates()):
+            return regular
+        confirmations = self.lab.multi_timeframe_gate
+        intervals = [report.interval, *(confirmations.intervals if confirmations else [])]
+        step = max(RESOLUTIONS[interval] for interval in intervals)
+        # Rotate the research catalog after a new decision and confirmation bar can both be available.
+        delay = step - utc_now().timestamp() % step + 2
+        if delay >= self.interval_seconds:
+            return regular
+        print(f"Research | No validated entry yet. Checking the next candle window in {delay:.0f}s.", flush=True)
+        return delay, "new_validation_window"
+
     def __init__(
         self,
         research_lab,

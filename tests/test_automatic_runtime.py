@@ -49,6 +49,26 @@ async def until(predicate):
     await asyncio.wait_for(wait(), timeout=3)
 
 
+def test_crypto_without_validated_entries_researches_the_next_closed_window(monkeypatch):
+    from datetime import datetime, timezone
+
+    now = datetime(2026, 12, 12, 10, 45, tzinfo=timezone.utc)
+    monkeypatch.setattr("project_invest.services.worker.utc_now", lambda: now)
+    assessment = SimpleNamespace(approved=False)
+    lab = SimpleNamespace(ingestion=SimpleNamespace(primary_provider=SimpleNamespace(name="binance_public_spot")),
+                          promotion_gate=SimpleNamespace(assess=lambda candidate: assessment),
+                          multi_timeframe_gate=SimpleNamespace(intervals=["1h"]))
+    report = SimpleNamespace(interval="15m", results=[SimpleNamespace(
+        evolution=SimpleNamespace(selection_candidates=lambda: [object()]))])
+    worker = BackgroundResearchWorker(lab, 21600, ["BTC/USDT"])
+    assert worker._success_schedule(report) == (902, "new_validation_window")
+    assessment.approved = True
+    assert worker._success_schedule(report) == (21600, "scheduled")
+    assessment.approved = False
+    worker.interval_seconds = 60
+    assert worker._success_schedule(report) == (60, "scheduled")
+
+
 def test_idle_heartbeats_and_closed_trade_wakes_research_once():
     async def exercise():
         store = WorkerStore()
