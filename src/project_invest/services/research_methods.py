@@ -221,7 +221,9 @@ def correlation(x, y):
 
 def quantile(values, fraction):
     ordered = sorted(values)
-    return ordered[min(len(ordered)-1, int((len(ordered)-1) * fraction))]
+    rank = (len(ordered) - 1) * fraction
+    lower, upper = math.floor(rank), math.ceil(rank)
+    return ordered[lower] + (rank - lower) * (ordered[upper] - ordered[lower])
 
 
 async def cross_report(spec, datasets, checkpoint):

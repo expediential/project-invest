@@ -505,3 +505,9 @@ def test_cross_rejects_crypto_disguised_as_equity(engine):
 
 def test_correlation_survives_small_return_units():
     assert correlation([1e-150, 2e-150, 3e-150], [3e-150, 2e-150, 1e-150]) == pytest.approx(-1)
+
+
+def test_empirical_quantile_interpolates_and_keeps_endpoints():
+    from project_invest.services.research_methods import quantile
+
+    assert [quantile([100, 0], p) for p in (0, .8, 1)] == pytest.approx([0, 80, 100])
