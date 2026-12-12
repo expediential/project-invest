@@ -115,6 +115,7 @@ class Settings(BaseSettings):
         env_file=".env",
         env_prefix="PROJECT_INVEST_",
         extra="ignore",
+        allow_inf_nan=False,
     )
 
     @field_validator("research_symbols", mode="before")
