@@ -16,6 +16,7 @@ from project_invest.config import Settings
     {"max_daily_loss": 1.1},
     {"max_drawdown": -0.1},
     {"confirmation_short_window": 30, "confirmation_long_window": 10},
+    {"regime_low_vol_threshold": 0.1, "regime_high_vol_threshold": 0.01},
     # Additional configuration boundaries.
 ])
 def test_invalid_runtime_settings_fail_at_startup(overrides):

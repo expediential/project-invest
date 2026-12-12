@@ -239,6 +239,8 @@ class Settings(BaseSettings):
             raise ValueError("Execution fees and slippage must be in [0, 10000) basis points.")
         if not 0 < self.confirmation_short_window < self.confirmation_long_window:
             raise ValueError("Confirmation windows must be positive with the short window below the long window.")
+        if not 0 <= self.regime_low_vol_threshold < self.regime_high_vol_threshold:
+            raise ValueError("Regime volatility bands must be nonnegative and strictly ordered.")
         if self.local_lite_concurrency != 1:
             raise ValueError("LOCAL-LITE supports exactly one local research job at a time.")
         if self.runtime_monitor_interval_seconds < 2 or self.job_executor_poll_seconds < 1:
