@@ -42,7 +42,9 @@ async def simulate(bars, start, end, kind, lookback, target_vol, fee_bps, slippa
         if index % 32 == 0:
             await checkpoint()
         # Only fully available preceding bars enter the decision. No same-open knowledge.
-        history = [b for b in bars[max(0, index-lookback-2):index] if b.available_at < bar.open_time][-lookback:]
+        history = []
+        if kind != "buy_hold":
+            history = [b for b in bars[max(0, index-lookback-2):index] if b.available_at < bar.open_time][-lookback:]
         weight = 1.0 if kind == "buy_hold" else 0.0
         if len(history) == lookback:
             closes = [b.close for b in history]

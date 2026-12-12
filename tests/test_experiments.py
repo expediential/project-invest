@@ -511,3 +511,14 @@ def test_empirical_quantile_interpolates_and_keeps_endpoints():
     from project_invest.services.research_methods import quantile
 
     assert [quantile([100, 0], p) for p in (0, .8, 1)] == pytest.approx([0, 80, 100])
+
+
+def test_passive_benchmark_avoids_history_slicing():
+    class BenchmarkBars(list):
+        def __getitem__(self, key):
+            assert not isinstance(key, slice)
+            return super().__getitem__(key)
+
+    bars = BenchmarkBars(HistoricalBar.model_validate(bar) for bar in crypto(hours=12)["bars"])
+    result = asyncio.run(simulate(bars, START, END, "buy_hold", 4, .01, 0, 0, 8760, lambda: asyncio.sleep(0)))
+    assert result["metrics"]["total_return"] == pytest.approx(bars[-1].close / bars[0].open - 1)
