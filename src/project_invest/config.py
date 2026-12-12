@@ -108,8 +108,8 @@ class Settings(BaseSettings):
     sentiment_confidence_penalty: float = 0.24
     sentiment_reversal_block_threshold: float = 0.42
     sentiment_memory_enabled: bool = True
-    sentiment_memory_lookback: int = 500
-    sentiment_memory_min_records: int = 4
+    sentiment_memory_lookback: int = Field(default=500, gt=0)
+    sentiment_memory_min_records: int = Field(default=4, gt=0)
 
     model_config = SettingsConfigDict(
         env_file=".env",

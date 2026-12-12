@@ -19,6 +19,8 @@ from project_invest.config import Settings
     {"regime_low_vol_threshold": 0.1, "regime_high_vol_threshold": 0.01},
     {"min_validation_win_rate": 1.01},
     {"max_validation_drawdown": -0.1},
+    {"sentiment_memory_min_records": 0},
+    {"sentiment_memory_lookback": -1},
     # Additional configuration boundaries.
 ])
 def test_invalid_runtime_settings_fail_at_startup(overrides):
