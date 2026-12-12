@@ -58,6 +58,37 @@ def test_malformed_response_is_an_integrity_failure(monkeypatch, body):
         asyncio.run(YahooFinanceProvider().fetch_candles("TCS.NS", "5m", 2))
 
 
+@pytest.mark.parametrize(("field", "value"), [
+    ("volume", []), ("volume", [False]), ("volume", [-1]), ("high", ["NaN"]), ("low", [12]),
+])
+def test_corrupt_candle_batch_does_not_update_session_state(monkeypatch, field, value):
+    provider = YahooFinanceProvider()
+    provider.market_states["ABC"] = "closed"
+    columns = {"open": [10], "close": [10], "high": [11], "low": [9], "volume": [0], field: value}
+    async def payload(*args):
+        return {"chart": {"result": [{"meta": {"symbol": "ABC"}, "timestamp": [100],
+                                     "indicators": {"quote": [columns]}}]}}
+    monkeypatch.setattr(provider, "_fetch_payload", payload)
+    with pytest.raises(MarketDataIntegrityError):
+        asyncio.run(provider.fetch_candles("ABC", "5m", 1))
+    assert provider.market_states["ABC"] == "closed"
+
+
+@pytest.mark.parametrize("metadata", [
+    {"currentTradingPeriod": []}, {"currentTradingPeriod": {"regular": {"start": 200, "end": 100}}},
+    {"regularMarketPrice": True}, {"regularMarketTime": "invalid"},
+])
+def test_invalid_quote_metadata_is_reported_as_a_provider_error(monkeypatch, metadata):
+    provider = YahooFinanceProvider()
+    async def payload(*args):
+        meta = {"symbol": "ABC", "regularMarketPrice": 10, "regularMarketTime": 100, "currency": "INR", **metadata}
+        return {"chart": {"result": [{"meta": meta}]}}
+    monkeypatch.setattr(provider, "_fetch_payload", payload)
+    with pytest.raises(MarketDataIntegrityError):
+        asyncio.run(provider.fetch_quote("ABC"))
+    assert "ABC" not in provider.market_states
+
+
 @pytest.mark.parametrize("codes", [(429, 200), (429, 429, 429), (404,)])
 def test_quote_retries_only_rate_limits_and_reports_terminal_status(monkeypatch, codes):
     responses = iter(codes)

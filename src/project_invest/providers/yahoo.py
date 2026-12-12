@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timedelta, timezone
-from math import ceil
+from math import ceil, isfinite
 
 import httpx
 
@@ -29,14 +29,24 @@ class YahooFinanceProvider:
             "Referer": "https://finance.yahoo.com/",
         }
 
-    def _market_state(self, symbol, meta):
-        regular = (meta.get("currentTradingPeriod") or {}).get("regular") or {}
-        now = datetime.now(timezone.utc).timestamp()
-        state = "unknown"
-        if regular.get("start") is not None and regular.get("end") is not None:
-            state = "open" if regular["start"] <= now < regular["end"] else "closed"
-        self.market_states[symbol] = state
-        return state
+    @staticmethod
+    def _market_state(meta):
+        periods = meta.get("currentTradingPeriod")
+        if periods is None:
+            return "unknown"
+        if not isinstance(periods, dict):
+            raise MarketDataIntegrityError("Invalid Yahoo trading periods")
+        regular = periods.get("regular")
+        if regular is None:
+            return "unknown"
+        if not isinstance(regular, dict):
+            raise MarketDataIntegrityError("Invalid Yahoo regular session")
+        start, end = regular.get("start"), regular.get("end")
+        if start is None and end is None:
+            return "unknown"
+        if type(start) not in (int, float) or type(end) not in (int, float) or not 0 < start < end < float("inf"):
+            raise MarketDataIntegrityError("Invalid Yahoo regular-session timestamps")
+        return "open" if start <= datetime.now(timezone.utc).timestamp() < end else "closed"
 
     @staticmethod
     def _chart_result(payload, symbol):
@@ -61,13 +71,22 @@ class YahooFinanceProvider:
             f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}",
             {"interval": "1m", "range": "1d", "includePrePost": "false"})
         meta = self._chart_result(payload, symbol)["meta"]
-        if not meta.get("regularMarketTime") or not meta.get("currency"):
-            raise MarketDataProviderError("Yahoo quote timestamp or currency missing")
-        return MarketQuote(symbol=symbol, price=meta.get("regularMarketPrice"),
-            currency=meta["currency"], source=self.name,
-            observed_at=datetime.fromtimestamp(meta["regularMarketTime"], timezone.utc),
-            market_state=self._market_state(symbol, meta),
-            note="Yahoo regular-session quote; exchange/provider delays may apply.")
+        stamp = meta.get("regularMarketTime")
+        currency = meta.get("currency")
+        if type(stamp) not in (int, float) or stamp <= 0 or not isinstance(currency, str) or not currency.strip():
+            raise MarketDataIntegrityError("Invalid Yahoo quote timestamp or currency")
+        state = self._market_state(meta)
+        price = meta.get("regularMarketPrice")
+        if isinstance(price, bool):
+            raise MarketDataIntegrityError("Invalid Yahoo regular-market price")
+        try:
+            quote = MarketQuote(symbol=symbol, price=price, currency=currency, source=self.name,
+                observed_at=datetime.fromtimestamp(stamp, timezone.utc), market_state=state,
+                note="Yahoo regular-session quote; exchange/provider delays may apply.")
+        except (ValueError, OverflowError, OSError) as exc:
+            raise MarketDataIntegrityError("Invalid Yahoo regular-market quote") from exc
+        self.market_states[symbol] = state
+        return quote
 
     async def fetch_candles(self, symbol: str, interval: str, lookback_bars: int) -> list[Candle]:
         now = datetime.now(timezone.utc)
@@ -88,26 +107,33 @@ class YahooFinanceProvider:
 
         result = self._chart_result(payload, symbol)
         meta = result["meta"]
-        self._market_state(symbol, meta)
-        timestamps = result.get("timestamp") or []
-        quote = ((result.get("indicators") or {}).get("quote") or [{}])[0]
-        opens = quote.get("open") or []
-        highs = quote.get("high") or []
-        lows = quote.get("low") or []
-        closes = quote.get("close") or []
-        volumes = quote.get("volume") or []
+        state = self._market_state(meta)
+        timestamps = result.get("timestamp")
+        if timestamps is None or timestamps == []:
+            raise MarketDataProviderError(f"Yahoo returned no candle timestamps for {symbol}.")
+        indicators = result.get("indicators")
+        quotes = indicators.get("quote") if isinstance(indicators, dict) else None
+        if not isinstance(timestamps, list) or not isinstance(quotes, list) or len(quotes) != 1 or not isinstance(quotes[0], dict):
+            raise MarketDataIntegrityError("Invalid Yahoo candle series")
+        columns = [quotes[0].get(key) for key in ("open", "high", "low", "close", "volume")]
+        if any(not isinstance(column, list) or len(column) != len(timestamps) for column in columns):
+            raise MarketDataIntegrityError("Yahoo candle columns must align with the timestamps")
 
         candles: list[Candle] = []
-        for index, ts in enumerate(timestamps):
-            try:
-                open_price = float(opens[index])
-                high_price = float(highs[index])
-                low_price = float(lows[index])
-                close_price = float(closes[index])
-                volume = float(volumes[index])
-                timestamp = datetime.fromtimestamp(ts, tz=timezone.utc)
-            except (IndexError, TypeError, ValueError, OSError, OverflowError):
+        for ts, *prices in zip(timestamps, *columns, strict=True):
+            if ts is None or None in prices:
                 continue
+            if type(ts) not in (int, float) or any(isinstance(value, bool) for value in prices):
+                raise MarketDataIntegrityError("Invalid Yahoo candle timestamp or value")
+            try:
+                open_price, high_price, low_price, close_price, volume = map(float, prices)
+                timestamp = datetime.fromtimestamp(ts, tz=timezone.utc)
+            except (TypeError, ValueError, OSError, OverflowError) as exc:
+                raise MarketDataIntegrityError("Invalid Yahoo candle timestamp or value") from exc
+            if (not all(isfinite(v) for v in (open_price, high_price, low_price, close_price, volume))
+                    or low_price <= 0 or volume < 0 or low_price > min(open_price, close_price)
+                    or high_price < max(open_price, close_price)):
+                raise MarketDataIntegrityError("Invalid Yahoo candle prices or volume")
 
             candles.append(
                 Candle(
@@ -125,6 +151,7 @@ class YahooFinanceProvider:
         if not candles:
             raise MarketDataProviderError(f"Yahoo returned only empty bars for {symbol}.")
 
+        self.market_states[symbol] = state
         return candles[-lookback_bars:]
 
     async def _fetch_payload(self, url: str, params: dict[str, str | int]) -> dict[str, object]:
