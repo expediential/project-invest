@@ -90,7 +90,8 @@ class MarketAtlas:
                 SELECT fingerprint, json_extract(payload, '$.instrument'), json_extract(payload, '$.specification'),
                        json_array_length(payload, '$.bars'), json_extract(payload, '$.bars[0].open_time'),
                        json_extract(payload, '$.bars[#-1].available_at')
-                FROM datasets ORDER BY rowid DESC LIMIT ?""", (limit,)).fetchall()
+                FROM datasets WHERE json_array_length(payload, '$.bars') > 0
+                ORDER BY rowid DESC LIMIT ?""", (limit,)).fetchall()
         return [{"fingerprint": key, "instrument": json.loads(instrument), "specification": json.loads(spec),
                  "bar_count": count, "first_open": first, "last_available": last}
                 for key, instrument, spec, count, first, last in rows]

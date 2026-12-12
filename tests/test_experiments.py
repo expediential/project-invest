@@ -522,3 +522,10 @@ def test_passive_benchmark_avoids_history_slicing():
     bars = BenchmarkBars(HistoricalBar.model_validate(bar) for bar in crypto(hours=12)["bars"])
     result = asyncio.run(simulate(bars, START, END, "buy_hold", 4, .01, 0, 0, 8760, lambda: asyncio.sleep(0)))
     assert result["metrics"]["total_return"] == pytest.approx(bars[-1].close / bars[0].open - 1)
+
+
+def test_dataset_picker_applies_limit_after_excluding_empty_snapshots(engine):
+    good = engine.atlas.save_dataset(crypto(hours=2))
+    empty = engine.atlas.save_dataset(crypto(hours=0))
+    assert [row["fingerprint"] for row in engine.atlas.datasets(limit=1)] == [good]
+    assert engine.atlas.dataset(empty)["bars"] == []
