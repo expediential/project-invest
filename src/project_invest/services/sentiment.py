@@ -99,7 +99,7 @@ class LocalSentimentProvider(SentimentProvider):
             eligible.append((published_at, score, intensity, observed_at))
         if not eligible:
             return SentimentSnapshot(score=0.0, intensity=0.0)
-        latest_published, score, intensity, observed_at = max(eligible, key=lambda item: item[0])
+        latest_published, score, intensity, observed_at = max(eligible, key=lambda item: (item[0], item[3]))
         return SentimentSnapshot(
             score=max(-1.0, min(1.0, score)),
             intensity=max(0.0, min(1.0, intensity)),

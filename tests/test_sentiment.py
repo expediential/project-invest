@@ -52,3 +52,9 @@ def test_undated_headline_is_display_only(tmp_path):
 def test_future_publication_cannot_influence_a_past_decision(tmp_path):
     rows = [{"published_at": "2025-03-02T00:00:00Z", "observed_at": "2025-01-02T00:00:00Z", "score": 1, "intensity": 1}]
     assert LocalSentimentProvider(tmp_path)._snapshot_as_of(rows, datetime(2025, 2, 1, tzinfo=timezone.utc)).intensity == 0
+
+
+def test_revision_uses_observation_time_to_break_publication_ties(tmp_path):
+    first = {"published_at": "2025-01-01T00:00:00Z", "observed_at": "2025-01-01T00:00:00Z", "score": .1, "intensity": 1}
+    later = {**first, "score": .8, "observed_at": "2025-01-03T00:00:00Z"}
+    assert LocalSentimentProvider(tmp_path)._snapshot_as_of([first, later], datetime(2025, 1, 4, tzinfo=timezone.utc)).score == .8
