@@ -235,8 +235,8 @@ class Settings(BaseSettings):
             )
         if self.max_risk_per_trade <= 0 or self.max_risk_per_trade > 1:
             raise ValueError("max_risk_per_trade must be greater than 0 and no more than 1.")
-        if self.order_slippage_bps < 0 or self.fee_bps < 0:
-            raise ValueError("order_slippage_bps and fee_bps must be non-negative.")
+        if not (0 <= self.order_slippage_bps < 10000 and 0 <= self.fee_bps < 10000):
+            raise ValueError("Execution fees and slippage must be in [0, 10000) basis points.")
         if self.local_lite_concurrency != 1:
             raise ValueError("LOCAL-LITE supports exactly one local research job at a time.")
         if self.runtime_monitor_interval_seconds < 2 or self.job_executor_poll_seconds < 1:

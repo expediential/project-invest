@@ -8,6 +8,8 @@ from project_invest.config import Settings
     {"fee_bps": float("nan")},
     {"starting_capital": float("inf")},
     {"starting_capital": 0},
+    {"order_slippage_bps": 10000},
+    {"fee_bps": 10001},
     # Additional configuration boundaries.
 ])
 def test_invalid_runtime_settings_fail_at_startup(overrides):
