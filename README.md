@@ -8,7 +8,7 @@ Project Invest is an experimental, paper-only quantitative research workspace. I
 
 > **Status:** early research software. Paper fills, costs, and performance are simulated. No broker adapter or live trading is supported.
 
-## What works today - 
+## What works today
 
 ### Start automatic crypto paper trading
 
@@ -17,6 +17,14 @@ Project Invest is an experimental, paper-only quantitative research workspace. I
 | Run `.\run-crypto.cmd` and leave the terminal open | Starts automatic crypto paper trading, research and a read-only Cloudflare viewer. The terminal shows worker states, fills, reasons for waiting, and the phone link and login once Cloudflare registers. The full local dashboard is at `http://127.0.0.1:8000`. Ctrl+C stops the stack. |
 | Run `phone-crypto.cmd` in a second terminal for same-Wi-Fi access | Open the printed private HTTPS address on your phone. Compare the certificate's SHA-256 fingerprint with the one in the terminal before signing in as `viewer` with the printed password. The PC and phone must be able to reach each other. |
 | Run `.\run-crypto.cmd --no-viewer` for local-only use | You can start sharing later with `share-crypto.cmd` and close that separate session independently. |
+
+To check whether the bot is working, open **Paper-trading activity** and compare **Last completed check** with **Next paper check**. Under **Latest decisions**, each instrument has its own outcome.
+
+| What you see | What the worker did |
+| --- | --- |
+| `DATA UNAVAILABLE` | The worker could not verify an input for that pair. The terminal gives the reason. For a clock error, look for the launcher's verified UTC offset and the next automatic retry. |
+| `HOLD / SKIPPED` | The worker checked the pair. The reason distinguishes a failed validation threshold from a validated strategy waiting for an entry. If no checked pair has a validated candidate, the default crypto profile schedules another search after the next hourly close. |
+| `PAPER FILL` | The paper account recorded a simulated purchase or sale. The terminal shows the quantity, price and trade ID. A completed round trip wakes research. |
 
 Both viewers accept `--host-port PORT` if you changed the host port. The local viewer generates a self-signed certificate and password for each session, so the browser may show a certificate warning. If your mobile browser cannot show the fingerprint, use the Cloudflare viewer for browser-trusted HTTPS. On an existing private VPN, use `phone-crypto.cmd --address <PC-VPN-IPv4>` and open the printed URL from a device on that VPN.
 
