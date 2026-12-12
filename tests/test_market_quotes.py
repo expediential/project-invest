@@ -260,3 +260,10 @@ def test_currency_change_cannot_mix_price_units_in_history():
     feed._record("ABC", first)
     feed._record("ABC", quote(currency="EUR", observed_at=first.observed_at + timedelta(seconds=1)))
     assert len(feed.history["ABC"]) == 1
+
+
+def test_trade_sequence_identifiers_cannot_be_coerced():
+    for malformed in (True, 2.0, "2", -1):
+        with pytest.raises(ValueError):
+            quote(aggregate_trade_id=malformed)
+    assert quote(aggregate_trade_id=0).aggregate_trade_id == 0

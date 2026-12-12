@@ -20,7 +20,7 @@ class MarketQuote(BaseModel):
     note: str
     transport: Literal["poll", "stream"] = "poll"
 
-    aggregate_trade_id: int | None = Field(default=None, ge=0)
+    aggregate_trade_id: int | None = Field(default=None, ge=0, strict=True)
 
 
 class MarketQuoteFeed:
