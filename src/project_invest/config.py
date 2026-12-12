@@ -190,7 +190,7 @@ class Settings(BaseSettings):
             normalized = value.strip().lower()
             if normalized in {"local", "postgres"}:
                 return normalized
-        return "local"
+        raise ValueError("storage_backend must be local or postgres")
 
     @field_validator("base_currency", mode="before")
     @classmethod
