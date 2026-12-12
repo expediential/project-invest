@@ -538,3 +538,14 @@ def test_drawdown_duration_resets_on_recovery():
     assert result["longest_underwater_intervals"] == 2
     assert result["ending_drawdown"] == pytest.approx(.25)
     assert result["max_drawdown"] == pytest.approx(.25)
+
+
+def test_downside_risk_counts_flat_and_positive_periods_in_denominator():
+    from project_invest.services.research_methods import metrics
+
+    curve = [1.0] * 30 + [.9]
+    observed = metrics(curve, 0, [], 30)
+    assert observed["annualized_downside_deviation"] == pytest.approx(.1)
+    assert observed["sortino"] == pytest.approx(-1)
+    assert metrics([1.0] * 31, 0, [], 30)["sortino"] is None
+    assert metrics([1, .9], 0, [], 30)["annualized_downside_deviation"] is None
