@@ -564,3 +564,14 @@ def test_turnover_counts_entry_and_terminal_sale():
                         open=100, close=120, low=100, high=120, volume=1)
     result = asyncio.run(simulate([bar], START, END, "buy_hold", 5, .01, 0, 0, 8760, lambda: asyncio.sleep(0)))
     assert result["metrics"]["traded_notional_per_initial_capital"] == pytest.approx(2.2)
+
+
+def test_holdout_comparison_uses_matching_windows(engine):
+    attempt = engine.submit(specification({"asset": engine.atlas.save_dataset(equities())}, "buy_hold"))
+    asyncio.run(engine.run(attempt["attempt_id"]))
+    result = engine.get(attempt["attempt_id"])["result"]
+    comparison = result["holdout_comparison"]
+    assert comparison["excess_return_over_buy_hold"] == 0
+    expected = result["baseline"]["metrics"]["total_return"] - result["cost_sensitivity"]["metrics"]["total_return"]
+    assert comparison["return_lost_to_doubled_costs"] == pytest.approx(expected)
+    assert expected > 0

@@ -155,7 +155,10 @@ async def strategy_report(spec, data, checkpoint):
         reasons.append("Nonpositive holdout return under doubled costs")
     if any(fold["metrics"]["total_return"] <= 0 for fold in folds):
         reasons.append("Not positive across both forward validation folds")
-    return {"method_version": METHOD_VERSION, "partitions": results, "baseline": baseline,
+    test_return = results["test"]["metrics"]["total_return"]
+    comparison = {"excess_return_over_buy_hold": test_return - baseline["metrics"]["total_return"],
+                  "return_lost_to_doubled_costs": test_return - sensitivity["metrics"]["total_return"]}
+    return {"method_version": METHOD_VERSION, "partitions": results, "baseline": baseline, "holdout_comparison": comparison,
             "cost_sensitivity": sensitivity, "walk_forward_validation": folds,
             "candidate_count": 1, "validation": "rejected" if reasons else "manual_review",
             "rejection_reasons": reasons, "conclusion": "No automatic promotion; results describe simulation only.",
