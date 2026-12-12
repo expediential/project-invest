@@ -13,6 +13,8 @@ from project_invest.config import Settings
     {"lookback_bars": 0},
     {"confirmation_lookback_bars": -1},
     {"trading_lookback_bars": 0},
+    {"max_daily_loss": 1.1},
+    {"max_drawdown": -0.1},
     # Additional configuration boundaries.
 ])
 def test_invalid_runtime_settings_fail_at_startup(overrides):

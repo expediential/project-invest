@@ -66,11 +66,11 @@ class Settings(BaseSettings):
     starting_capital: float = Field(default=100000.0, gt=0)
     max_risk_per_trade: float = 0.01
     live_max_risk_per_trade: float = 0.005
-    max_daily_loss: float = 0.03
+    max_daily_loss: float = Field(default=0.03, ge=0, le=1)
     max_positions: int = 12
     max_gross_exposure: float = 0.4
     max_position_pct: float = 0.08
-    max_drawdown: float = 0.15
+    max_drawdown: float = Field(default=0.15, ge=0, le=1)
 
     order_slippage_bps: float = 8.0
     fee_bps: float = 3.0
