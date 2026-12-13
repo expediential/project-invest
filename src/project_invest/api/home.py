@@ -26,7 +26,11 @@ html[data-view="viewer"] .host-only{display:none!important}:root{color-scheme:da
 .tape-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:20px 0 6px}.tape-head select{background:#211d29;color:var(--text);padding:7px;border:1px solid var(--border);border-radius:6px}.tape-head strong{font:600 14px monospace}#tape{width:100%;display:block;background:#18171c;border-radius:8px}#tape text{fill:#bcb8c5;font:12px monospace}.family-bar{display:inline-block;height:5px;border-radius:4px;vertical-align:middle;margin-right:8px}.risk-stats{display:flex;gap:2rem;flex-wrap:wrap;margin:12px 0}.risk-stats span,.scrub{font-size:12px;color:var(--muted)}.risk-stats strong{display:block;color:var(--text);font-size:19px;font-variant-numeric:tabular-nums}.risk-stats span:last-child strong{color:#ffb29c}#chart{display:block;width:100%;background:#17161b;border-radius:8px}#chart text{fill:#ccc6d4;font:12px monospace}.scrub{display:flex;align-items:center;gap:12px;margin-top:10px}.scrub input{width:55%;accent-color:var(--purple)}#risk-readout{display:block;font-size:12px;margin:5px 0}.card select{background:#211d29;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px}.tape-head{flex-wrap:wrap}</style><div class="shell"><header><a href="/" class="brand"><span>↗</span> __TITLE__ <span class="pill">Paper mode</span></a><nav aria-label="Main navigation"><a href="/" class="active">Overview</a><a href="__MARKETS__">Markets</a><a href="__RESEARCH__">Research & results</a><a href="__TERMINAL__">Trade details</a></nav>__AUTH__</header>
 <main><div class="intro"><div><h1>Automatic paper trading</h1><p>The host checks completed candles, records simulated buys and sells, and tests strategies after positions close.</p></div><button id="refresh">Refresh overview ↻</button></div>
 <div class="grid"><div><div class="metrics"><article class="card metric"><div class="label">Paper portfolio value</div><strong id="equity">—</strong><small id="portfolio-note">Reading saved portfolio…</small></article><article class="card metric"><div class="label">Total simulated profit / loss</div><strong id="pnl">—</strong><small>After recorded costs · not real money</small></article><article class="card metric"><div class="label">Cash available</div><strong id="cash">—</strong><small id="exposure">Exposure unavailable</small></article></div>
-<section class="card" id="market-prices" aria-label="Updating market prices"><div class="card-head"><h2>Market prices</h2><span class="pill" id="quote-state">Connecting…</span></div><p id="quote-note">Connecting to your configured market provider…</p><div class="scroll"><table><thead><tr><th>Instrument</th><th>Latest price</th><th>Market time</th><th>Feed status</th></tr></thead><tbody id="quotes"></tbody></table></div><div class="tape-head"><label>Price history <select id="tape-symbol"></select></label><label>Show <select id="tape-window"><option value="0">All samples</option><option value="60">Last minute</option><option value="300">Last 5 minutes</option></select></label><strong id="tape-return"></strong></div><svg id="tape" role="img" aria-label="Observed market price by time" viewBox="0 0 640 156"></svg><p id="tape-caption"></p><p id="quote-updated" role="status"></p></section>
+<section class="card" id="market-prices" aria-label="Updating market prices"><div class="card-head"><h2>Market prices</h2><span class="pill" id="quote-state">Connecting…</span></div><p id="quote-note">Connecting to your configured market provider…</p><div class="scroll"><table><thead><tr><th>Instrument</th><th>Latest price</th><th>Market time</th><th>Feed status</th></tr></thead><tbody id="quotes"></tbody></table></div><div class="tape-head"><label>Price history <select id="tape-symbol"></select></label><label>Show <select id="tape-window"><option value="0">All samples</option><option value="60">Last minute</option><option value="300">Last 5 minutes</option></select></label><strong id="tape-return"></strong></div><svg id="tape" role="img" aria-label="Observed market price by time" viewBox="0 0 640 156"></svg><p id="tape-caption"></p><p id="quote-updated" role="status"></p>
+<form id="target-form" hidden><h3>Will it reach my price?</h3><p>See how often this pair moved the same percentage up or down within your time limit over the past week.</p>
+<div class="tape-head"><label>Target price (USDT)<input type="number" id="target-price" required step="any" inputmode="decimal" placeholder="Enter price"></label>
+<label>Within <select id="target-minutes"><option value="5">5 minutes</option><option value="15" selected>15 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option></select></label>
+<button class="primary" type="submit">Check target</button></div><div id="target-out" role="status" aria-live="polite"></div></form></section>
 <section class="card"><div class="card-head"><h2>Portfolio history</h2><label>Measure <select id="risk-view"><option value="equity">Paper equity</option><option value="drawdown">Drawdown</option></select></label></div><div class="risk-stats"><span>Latest equity <strong id="risk-equity">—</strong></span><span>Worst observed decline <strong id="risk-loss">—</strong></span></div><svg id="chart" viewBox="0 0 640 180" role="img" aria-label="Portfolio history by observation time"></svg><label class="scrub">Inspect observation <input id="risk-point" type="range" min="0" max="0" value="0" disabled></label><output id="risk-readout" for="risk-point"></output><p id="chart-note">Loading history…</p></section>
 <section class="card bottom" id="latest-decisions"><div class="card-head"><h2>Latest decisions</h2><a href="__DETAILS__">View details ↗</a></div><p>A HOLD is a decision to wait. The reason shows which check or condition prevented a trade.</p><div class="scroll"><table><thead><tr><th>Time</th><th>Instrument</th><th>Decision</th><th>Execution</th><th>Why</th></tr></thead><tbody id="decisions"></tbody></table></div><p id="decision-note"></p></section></div>
 <aside class="aside"><article class="card callout"><h2>Strategy research</h2><p>Automatic research ranks strategies on historical data. A strategy still needs a current signal and risk approval to trade.</p><a class="link-button" href="__RESEARCH__">View research →</a></article>
@@ -223,9 +227,44 @@ function updateTape(data){
     select.replaceChildren(...quoteRows.map(q=>new Option(q.symbol,q.symbol)));
     if(quoteRows.some(q=>q.symbol===previous))select.value=previous;
   }
-  drawTape();
+  drawTape();syncTarget();
 }
-el('tape-symbol').onchange=drawTape;el('tape-window').onchange=drawTape;
+let targetVersion=0, targetSymbol='';
+function resetTarget(){
+  targetVersion++;
+  el('target-out').textContent='';
+  el('target-form').querySelector('button').disabled=false;
+}
+function syncTarget(){
+  const symbol=el('tape-symbol').value;
+  if(symbol!==targetSymbol){
+    targetSymbol=symbol;resetTarget();el('target-price').value='';
+  }
+  el('target-form').hidden=!['BTC/USDT','ETH/USDT','SOL/USDT'].includes(symbol);
+}
+el('target-price').oninput=resetTarget;
+el('target-minutes').onchange=resetTarget;
+el('target-form').onsubmit=async event=>{
+  event.preventDefault();
+  const target=el('target-price').valueAsNumber, out=el('target-out');
+  if(!(Number.isFinite(target)&&target>0)){out.textContent='Enter a price greater than zero.';return;}
+  const version=++targetVersion, button=el('target-form').querySelector('button');
+  const query=new URLSearchParams({symbol:targetSymbol,target:String(target),minutes:el('target-minutes').value});
+  button.disabled=true;out.textContent='Checking completed price windows…';
+  try{
+    const d=await api('/api/market/target-frequency?'+query,undefined,28000);
+    if(version!==targetVersion)return;
+    const pct=x=>(100*x).toFixed(1)+'%';
+    out.replaceChildren(row('Reached within '+d.horizon_minutes+' min',pct(d.touch_frequency)),
+      row('Did not reach',pct(d.miss_frequency)),row('Historical windows',d.touches+' of '+d.samples+' reached'));
+    const note=document.createElement('p');
+    note.textContent=d.symbol+' from '+num(d.reference_price)+' USDT ('+d.reference_source+', '+stamp(d.reference_at)+'). '+
+      'Binance five-minute highs and lows, '+stamp(d.history_start)+' – '+stamp(d.history_end)+'. Historical frequency; future market conditions can differ.';
+    out.append(note);
+  }catch(error){if(version===targetVersion)out.textContent='Estimate unavailable. '+error.message;}
+  finally{if(version===targetVersion)button.disabled=false;}
+};
+el('tape-symbol').onchange=()=>{drawTape();syncTarget();};el('tape-window').onchange=drawTape;
 let quotesBusy=false;
 function renderQuoteTable(){
   const labels={closed:'Session closed',delayed:'Provider delayed',disconnected:'Disconnected · last known price',unavailable:'Waiting for provider'};

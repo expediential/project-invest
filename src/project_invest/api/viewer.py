@@ -9,11 +9,12 @@ from typing import Annotated
 
 import httpx
 import uvicorn
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
 from project_invest.api.home import render_home
+from project_invest.api.schemas import TargetQuery
 
 
 # Only the reads used by the overview. Queries and credentials from the browser
@@ -33,10 +34,12 @@ READS = {
 }
 
 
-async def _host_data(client, path):
+async def _host_data(client, path, params=None):
     try:
-        response = await client.get(path, params=READS[path], headers={"X-Invest-Viewer": "crypto-v1"},
-                                    timeout=25 if path == "/api/wallets" else 10)
+        response = await client.get(path, params=READS[path] if params is None else params, headers={"X-Invest-Viewer": "crypto-v1"},
+                                    timeout=25 if path in {"/api/wallets", "/api/market/target-frequency"} else 10)
+        if params is not None and response.headers.get("X-Invest-Viewer") == "crypto-v1" and response.status_code in (422, 503):
+            raise HTTPException(response.status_code, response.json().get("detail", "Estimate unavailable."))
         response.raise_for_status()
         if response.headers.get("X-Invest-Viewer") != "crypto-v1":
             raise ValueError("Unrecognized host")
@@ -66,6 +69,10 @@ def create_viewer(client: httpx.AsyncClient, password: str) -> FastAPI:
 
     async def read(request: Request):
         return JSONResponse(await _host_data(client, request.url.path))
+
+    @app.get("/api/market/target-frequency")
+    async def target_frequency(query: Annotated[TargetQuery, Query()]):
+        return await _host_data(client, "/api/market/target-frequency", query.model_dump())
 
     for path in READS:
         app.add_api_route(path, read, methods=["GET"])

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import os
 import secrets
@@ -16,7 +17,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from project_invest.domain.clock import utc_now as _utc_now
 from project_invest.api.dashboard import render_dashboard
 from project_invest.api.home import render_home
-from project_invest.api.schemas import ResearchJobRequest, ResearchRunRequest
+from project_invest.api.schemas import ResearchJobRequest, ResearchRunRequest, TargetQuery
 from project_invest.config import settings
 from project_invest.container import ServiceContainer, build_container
 from project_invest.services.universe import (
@@ -36,6 +37,8 @@ from project_invest.services.job_queue import LocalResearchJobExecutor, summariz
 from project_invest.services.runtime_monitor import RuntimeMonitor
 from project_invest.services.market_atlas import MarketAtlas
 from project_invest.services.market_quotes import MarketQuoteFeed
+from project_invest.services.target_frequency import TargetHistory, target_frequency
+from project_invest.providers.base import MarketDataProviderError
 from project_invest.providers.binance import BinanceSpotProvider
 from project_invest.providers.spot_quotes import PublicSpotQuotes
 from project_invest.services.wallet_watch import WalletWatch, WatchAddress
@@ -201,6 +204,7 @@ async def lifespan(app: FastAPI):
         public_client = await cleanup.enter_async_context(httpx.AsyncClient(timeout=5))
         app.state.wallet_watch = WalletWatch(container.settings.data_root, public_client)
         provider = getattr(getattr(container, "ingestion", None), "primary_provider", None)
+        app.state.target_history = TargetHistory(provider) if isinstance(provider, BinanceSpotProvider) else None
         if isinstance(provider, BinanceSpotProvider):
             provider = PublicSpotQuotes(provider, public_client)
         app.state.quote_feed = MarketQuoteFeed(
@@ -846,6 +850,24 @@ async def trade_memory_summary(request: Request, limit: int = Query(default=500,
 @app.get("/api/quotes")
 async def market_quotes(request: Request):
     return request.app.state.quote_feed.snapshot()
+
+
+@app.get("/api/market/target-frequency")
+async def market_target_frequency(request: Request, query: Annotated[TargetQuery, Query()]):
+    history = request.app.state.target_history
+    feed = request.app.state.quote_feed
+    if history is None or query.symbol not in feed.symbols:
+        raise HTTPException(422, "Select a configured Binance spot pair.")
+    try:
+        bars = await asyncio.wait_for(history.candles(query.symbol), timeout=20)
+        row = next((q for q in feed.snapshot()["quotes"] if q["symbol"] == query.symbol), {})
+        quote = feed.quotes.get(query.symbol)
+        if row.get("state") != "fresh" or quote is None or quote.currency != "USDT":
+            raise HTTPException(503, "Waiting for a fresh spot quote.")
+        result = target_frequency(bars, query.symbol, quote.price, query.target, int(query.minutes), quote.observed_at)
+        return {**result, "reference_source": quote.source}
+    except (MarketDataProviderError, TimeoutError) as exc:
+        raise HTTPException(503, str(exc) or "Historical candles timed out. Try again.") from exc
 
 
 @app.get("/api/wallets")
