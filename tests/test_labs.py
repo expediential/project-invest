@@ -57,11 +57,14 @@ def test_queued_research_archive_survives_replacement_of_latest_report(tmp_path,
         original = container.storage.load_latest_report()
         reference = container.storage.get_job(job.job_id).result_reference
         assert reference == f"research-report:{original.report_id}"
+        paper = asyncio.run(container.trading_lab.run_cycle(["RELIANCE.NS"]))
+        assert paper.research_snapshot_id == original.report_id
         replacement = original.model_copy(update={"report_id": None, "provider": "later"})
         container.storage.save_latest_report(replacement)
         assert original.report_id != replacement.report_id
         monkeypatch.setattr(app.state, "container", container, raising=False)
         client = TestClient(app)
+        assert client.get("/api/trading/insights").json()["research_snapshot_id"] == str(original.report_id)
         assert client.get(f"/api/research/reports/{original.report_id}").json() == original.model_dump(mode="json")
         assert client.get("/api/research/latest").json()["report_id"] == str(replacement.report_id)
         assert client.get("/api/research/reports/00000000-0000-0000-0000-000000000000").status_code == 404

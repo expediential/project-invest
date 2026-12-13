@@ -385,6 +385,7 @@ class TradingLab:
         }})
         self.execution_engine.record_portfolio(portfolio)
         report = ResearchCycleReport(
+            research_snapshot_id=getattr(latest_report, "report_id", None),
             started_at=started_at,
             finished_at=utc_now(),
             provider=provider_name,

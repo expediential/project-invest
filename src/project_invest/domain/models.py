@@ -525,6 +525,7 @@ class ResearchCycleReport(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     report_id: UUID | None = None
+    research_snapshot_id: UUID | None = None
     started_at: datetime
     finished_at: datetime
     provider: str

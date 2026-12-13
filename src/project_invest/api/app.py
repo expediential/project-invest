@@ -332,6 +332,7 @@ def trading_insights(request: Request):
         "worker_status_error": status_error,
         "learning_note": "Outcome learning adjusts eligible strategy rankings after at least four closed trades in the same symbol/family. Open trades and future outcomes are excluded; risk gates still apply.",
         "last_cycle_at": report.finished_at if report else None,
+        "research_snapshot_id": report.research_snapshot_id if report else None,
         "last_cycle_seconds": (report.finished_at-report.started_at).total_seconds() if report else None,
         "symbols_checked": len(report.results) if report else 0,
         "symbol_data_errors": report.symbol_data_errors if report else {},
