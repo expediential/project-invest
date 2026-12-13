@@ -6,6 +6,22 @@ from project_invest.domain.models import Candle, SignalAction, StrategyFamily, S
 from project_invest.services.strategy_signals import StrategySignalEngine
 
 
+def test_public_rule_variants_require_completed_cross_or_agreeing_horizons():
+    engine = StrategySignalEngine()
+    def signal(family, prices, held=False):
+        genome = StrategyGenome(family=family, short_window=3, long_window=5)
+        return engine.generate_signal(genome, make_candles("BTC/USDT", prices), held).action
+
+    cross = StrategyFamily.SMA_CROSS
+    assert signal(cross, [10, 10, 9, 9, 9, 16]) == SignalAction.BUY
+    assert signal(cross, [10, 9, 9, 9, 16, 16]) == SignalAction.HOLD
+    assert signal(cross, [10, 10, 11, 11, 11, 4], True) == SignalAction.SELL
+    dual = StrategyFamily.TWO_HORIZON_MOMENTUM
+    assert signal(dual, [10, 10, 13, 12, 12, 12]) == SignalAction.HOLD
+    assert signal(dual, [10, 10, 13, 12, 12, 12], True) == SignalAction.SELL
+    assert signal(dual, [10, 10, 13, 12, 12, 14]) == SignalAction.BUY
+
+
 def test_rate_of_change_uses_exact_lag_and_holds_on_equal_prices():
     engine = StrategySignalEngine()
     genome = StrategyGenome(family=StrategyFamily.ROC, short_window=3, long_window=5)

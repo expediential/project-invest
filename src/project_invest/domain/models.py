@@ -39,6 +39,8 @@ class StrategyFamily(str, Enum):
     CHAIKIN_MONEY_FLOW = "chaikin_money_flow"
     ROC = "roc"
     CCI = "cci"
+    SMA_CROSS = "sma_cross"
+    TWO_HORIZON_MOMENTUM = "two_horizon_momentum"
 
 
 class MarketRegime(str, Enum):

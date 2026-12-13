@@ -7,7 +7,8 @@ from project_invest.domain.models import Candle, SignalAction, StrategyFamily, S
 
 class StrategyLibrary:
     def required_bars(self, genome: StrategyGenome) -> int:
-        if genome.family in (StrategyFamily.AROON, StrategyFamily.ROC):
+        if genome.family in (StrategyFamily.AROON, StrategyFamily.ROC, StrategyFamily.SMA_CROSS,
+                             StrategyFamily.TWO_HORIZON_MOMENTUM):
             return genome.long_window + 1
         if genome.family in (StrategyFamily.CHAIKIN_MONEY_FLOW, StrategyFamily.CCI):
             return genome.long_window
@@ -25,6 +26,21 @@ class StrategyLibrary:
         candles: list[Candle],
         has_position: bool,
     ) -> TradeSignal:
+        if genome.family == StrategyFamily.SMA_CROSS:
+            short, long = genome.short_window, genome.long_window
+            closes = [bar.close for bar in candles[-long-1:]]
+            previous = fmean(closes[-short-1:-1]) - fmean(closes[:-1])
+            current = fmean(closes[-short:]) - fmean(closes[1:])
+            return self._direction_signal(genome, candles[-1], has_position,
+                previous < 0 < current, previous > 0 > current,
+                f"SMA {short}/{long} spread moved from {previous:+.5g} to {current:+.5g}.")
+        if genome.family == StrategyFamily.TWO_HORIZON_MOMENTUM:
+            close = candles[-1].close
+            fast = close - candles[-genome.short_window-1].close
+            slow = close - candles[-genome.long_window-1].close
+            return self._direction_signal(genome, candles[-1], has_position,
+                min(fast, slow) > 0, min(fast, slow) < 0,
+                f"Price changes over {genome.short_window}/{genome.long_window} bars: {fast:+.5g}, {slow:+.5g}.")
         if genome.family in (StrategyFamily.ROC, StrategyFamily.CCI):
             return self._momentum_index_signal(genome, candles, has_position)
         if genome.family == StrategyFamily.AROON:
@@ -42,6 +58,16 @@ class StrategyLibrary:
         if genome.family == StrategyFamily.BREAKOUT:
             return self._breakout_signal(genome, candles, has_position)
         return self._trend_following_signal(genome, candles, has_position)
+
+    @staticmethod
+    def _direction_signal(genome, candle, has_position, enter, exit_position, reason):
+        action = SignalAction.HOLD
+        if not has_position and enter:
+            action = SignalAction.BUY
+        elif has_position and exit_position:
+            action = SignalAction.SELL
+        return TradeSignal(symbol=candle.symbol, strategy_id=genome.strategy_id, action=action,
+                           confidence=0.7 if action != SignalAction.HOLD else 0.0, reason=reason)
 
     def _momentum_index_signal(self, genome, candles, has_position):
         period = genome.long_window

@@ -150,6 +150,13 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda"):
             candidates = [g for _, g in batch]
             if family in exact_families:
                 active = torch.stack([indicator_entries(family, g.long_window) for g in candidates])
+            elif family == "two_horizon_momentum":
+                active = torch.stack([indicator_entries("roc", g.short_window) & indicator_entries("roc", g.long_window)
+                                      for g in candidates])
+            elif family == "sma_cross":
+                spreads = torch.stack([rolling_mean(g.short_window) - rolling_mean(g.long_window) for g in candidates])
+                active = torch.zeros_like(spreads, dtype=torch.bool)
+                active[:, 1:] = (spreads[:, :-1] < 0) & (spreads[:, 1:] > 0)
             elif family == "bollinger":
                 means = torch.stack([rolling_mean(g.long_window) for g in candidates])
                 spread = torch.stack([rolling_std(g.long_window) for g in candidates])

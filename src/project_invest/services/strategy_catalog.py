@@ -69,6 +69,16 @@ CATALOG = [
         "source": "https://tulipindicators.org/cci",
         "rules": "Measure typical price against its 20-bar mean using mean absolute deviation. Enter above +100 and exit below zero. A flat window holds.",
     },
+    {
+        "id": "sma-cross-10-20", "name": "Simple moving average crossover", "family": "sma_cross",
+        "source": "https://kernc.github.io/backtesting.py/doc/examples/Quick%20Start%20User%20Guide.html",
+        "rules": "Buy when the fast average crosses strictly from below to above the slow average. Exit on a downward cross. The public example reports long/short GOOG results. This variant trades long only.",
+    },
+    {
+        "id": "two-horizon-momentum", "name": "Two-horizon price momentum", "family": "two_horizon_momentum",
+        "source": "https://www.aqr.com/Insights/Datasets/Time-Series-Momentum-Original-Paper-Data",
+        "rules": "Project adaptation of time-series momentum. Enter when price is higher over both lookbacks. Exit when either change turns negative. The original study used monthly futures returns. This variant uses spot candle closes.",
+    },
 ]
 
 

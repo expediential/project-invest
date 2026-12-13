@@ -276,7 +276,8 @@ class StrategyEvolutionEngine:
         if self.random.random() < .2:
             return self.random.choice([StrategyFamily.BOLLINGER, StrategyFamily.MACD, StrategyFamily.DONCHIAN,
                                        StrategyFamily.AROON, StrategyFamily.CHAIKIN_MONEY_FLOW,
-                                       StrategyFamily.ROC, StrategyFamily.CCI])
+                                       StrategyFamily.ROC, StrategyFamily.CCI, StrategyFamily.SMA_CROSS,
+                                       StrategyFamily.TWO_HORIZON_MOMENTUM])
         if market_regime is None:
             return self.random.choice(list(StrategyFamily))
 

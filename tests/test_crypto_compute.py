@@ -257,7 +257,7 @@ def candles(count=360):
 def test_catalog_families_execute_and_backtest_fractional_positions(tmp_path):
     container = configured(tmp_path)
     rows = candles()
-    assert len({genome.family for genome in catalog_genomes()}) == 10
+    assert len({genome.family for genome in catalog_genomes()}) == 12
     for genome in catalog_genomes():
         assert (
             container.signal_engine.generate_signal(genome, rows).symbol == "BTC/USDT"
@@ -382,7 +382,7 @@ def test_remote_login_protects_reads_and_operations(tmp_path, monkeypatch):
         assert 'id="token"' not in client.get("/").text
         assert client.get("/api/strategies/readiness").json()["symbols"] == []
         catalog = client.get("/api/strategies/catalog").json()
-        assert len(catalog["algorithms"]) == 10 and len(catalog["strategies"]) == 300
+        assert len(catalog["algorithms"]) == 12 and len(catalog["strategies"]) == 360
         assert catalog["observations"] == {} and catalog["rounds"] == {}
         client.delete("/api/session")
         assert client.get("/api/portfolio/summary").status_code == 401
@@ -411,7 +411,7 @@ def test_new_tensor_screens_match_signal_engine_entry_scores():
     rows = [b.model_copy(update={"low":b.close-(30 if i%40<20 else 1),
                                  "high":b.close+(1 if i%40<20 else 30)}) for i,b in enumerate(rows)]
     genomes = [g for page in range(6) for g in catalog_genomes(page)
-               if g.family.value in {"aroon","chaikin_money_flow","roc","cci","breakout"}]
+               if g.family.value in {"aroon","chaikin_money_flow","roc","cci","breakout","two_horizon_momentum","sma_cross"}]
     expected = []
     for genome in genomes:
         pnl, previous = [], 0

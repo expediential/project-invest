@@ -127,7 +127,7 @@ def test_research_resumes_each_instrument_and_skips_failed_round(tmp_path, monke
     try:
         report = asyncio.run(first.research_lab.run_cycle([symbol]))
         initial = set(report.catalog_observations[symbol])
-        assert len(initial) == 10
+        assert len(initial) == 12
     finally:
         first.close()
     restored = build_container(config)
@@ -141,9 +141,9 @@ def test_research_resumes_each_instrument_and_skips_failed_round(tmp_path, monke
                 asyncio.run(restored.research_lab.run_cycle([symbol]))
         report = asyncio.run(restored.research_lab.run_cycle([symbol]))
         assert report.catalog_rounds == {symbol:2,"OTHER.NS":1}
-        assert len(report.catalog_observations[symbol]) == 20
+        assert len(report.catalog_observations[symbol]) == 24
         batch = {e.genome.strategy_id for e in report.results[0].evolution.catalog_trials}
-        assert len(batch)==10 and not batch.intersection(initial)
+        assert len(batch)==12 and not batch.intersection(initial)
         assert all(v.promotion_approved is False and v.promotion_reason for v in report.catalog_observations[symbol].values())
         assert all(v.validation_trades is None for v in report.catalog_observations[symbol].values())
     finally:
