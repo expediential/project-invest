@@ -89,6 +89,13 @@ def test_promotion_gate_blocks_weak_buy_candidates() -> None:
     signal = gate.apply(legacy, make_buy_signal())
     assert signal.action == SignalAction.HOLD and "validation is missing" in signal.reason
 
+    empty = make_evaluation(validation_sharpe=0, validation_return=0, validation_drawdown=0,
+                            validation_trades=0, validation_win_rate=0)
+    assert gate.assess(empty).reason == "No trades closed during walk-forward validation."
+    weak_sharpe = make_evaluation(validation_sharpe=-1.26, validation_return=.01, validation_drawdown=.02,
+                                 validation_trades=27, validation_win_rate=.63)
+    assert gate.assess(weak_sharpe).reason == "Validation Sharpe ratio -1.26 is below the required 0.25."
+
 
 def test_promotion_gate_leaves_sell_signals_untouched() -> None:
     gate = StrategyPromotionGate(

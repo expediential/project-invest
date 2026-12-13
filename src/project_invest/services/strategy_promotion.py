@@ -33,52 +33,58 @@ class StrategyPromotionGate:
         metrics = evaluation.validation_metrics
         if metrics is None or evaluation.metrics is None:
             return PromotionAssessment(False, True, "Walk-forward validation is missing. Run a new research cycle.")
+        if metrics.trades == 0:
+            return PromotionAssessment(False, True, "No trades closed during walk-forward validation.")
         full_metrics = evaluation.metrics
         soft_reason: str | None = None
 
         if metrics.trades < self.thresholds.min_validation_trades:
-            soft_reason = "Validation trade count is too low for paper promotion."
+            soft_reason = f"Validation closed {metrics.trades} trades. Paper entry requires {self.thresholds.min_validation_trades}."
         if metrics.win_rate < self.thresholds.min_validation_win_rate:
+            reason = f"Validation win rate {metrics.win_rate:.2%} is below the required {self.thresholds.min_validation_win_rate:.2%}."
             hard_failure = metrics.win_rate < max(0.15, self.thresholds.min_validation_win_rate - 0.12)
             if hard_failure:
                 return PromotionAssessment(
                     approved=False,
                     hard_failure=True,
-                    reason="Validation win rate is below the paper-trading threshold.",
+                    reason=reason,
                 )
-            soft_reason = soft_reason or "Validation win rate is below the paper-trading threshold."
+            soft_reason = soft_reason or reason
         if metrics.sharpe_ratio < self.thresholds.min_validation_sharpe:
+            reason = f"Validation Sharpe ratio {metrics.sharpe_ratio:.4g} is below the required {self.thresholds.min_validation_sharpe:.4g}."
             hard_failure = metrics.sharpe_ratio < (self.thresholds.min_validation_sharpe - 0.4)
             if hard_failure:
                 return PromotionAssessment(
                     approved=False,
                     hard_failure=True,
-                    reason="Validation Sharpe ratio is below the paper-trading threshold.",
+                    reason=reason,
                 )
-            soft_reason = soft_reason or "Validation Sharpe ratio is below the paper-trading threshold."
+            soft_reason = soft_reason or reason
         if metrics.total_return < self.thresholds.min_validation_return:
+            reason = f"Validation return {metrics.total_return:.3%} is below the required {self.thresholds.min_validation_return:.3%}."
             hard_failure = metrics.total_return < (self.thresholds.min_validation_return - 0.015)
             if hard_failure:
                 return PromotionAssessment(
                     approved=False,
                     hard_failure=True,
-                    reason="Validation return is below the paper-trading threshold.",
+                    reason=reason,
                 )
-            soft_reason = soft_reason or "Validation return is below the paper-trading threshold."
+            soft_reason = soft_reason or reason
         if metrics.profit_factor < self.thresholds.min_validation_profit_factor:
+            reason = f"Validation profit factor {metrics.profit_factor:.4g} is below the required {self.thresholds.min_validation_profit_factor:.4g}."
             hard_failure = metrics.profit_factor < max(0.3, self.thresholds.min_validation_profit_factor - 0.25)
             if hard_failure:
                 return PromotionAssessment(
                     approved=False,
                     hard_failure=True,
-                    reason="Validation profit factor is below the paper-trading threshold.",
+                    reason=reason,
                 )
-            soft_reason = soft_reason or "Validation profit factor is below the paper-trading threshold."
+            soft_reason = soft_reason or reason
         if metrics.max_drawdown > self.thresholds.max_validation_drawdown:
             return PromotionAssessment(
                 approved=False,
                 hard_failure=True,
-                reason="Validation drawdown is above the paper-trading threshold.",
+                reason=f"Validation drawdown {metrics.max_drawdown:.2%} exceeds the limit of {self.thresholds.max_validation_drawdown:.2%}.",
             )
         coverage = metrics.trades / max(full_metrics.trades, 1)
         if coverage < self.thresholds.min_validation_trade_coverage:
