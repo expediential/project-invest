@@ -56,6 +56,27 @@ def make_buy_signal() -> TradeSignal:
     )
 
 
+def test_payoff_entry_requires_observed_repeatable_net_gains_and_all_other_checks():
+    from dataclasses import replace
+
+    thresholds = PromotionThresholds(0, 0, .1, 20, 1.1, .5, .4, .02, .6)
+    gate = StrategyPromotionGate(thresholds)
+    evaluation = make_evaluation(validation_sharpe=1, validation_return=.01,
+                                 validation_drawdown=.02, validation_trades=30, validation_win_rate=.4)
+    def assess(**changes):
+        metrics = evaluation.validation_metrics.model_copy(update={
+            "gross_profit": 180, "gross_loss": 100, "largest_win": 50, "profit_factor": 1.8, **changes})
+        return gate.assess(evaluation.model_copy(update={"validation_metrics": metrics}))
+
+    assert assess().approved
+    assert "largest win" in assess().reason
+    for changes in ({"largest_win": 80}, {"largest_win": None}, {"gross_profit": None},
+                    {"trades": 19}, {"total_return": 0}, {"max_drawdown": .2}, {"sharpe_ratio": -1}):
+        assert not assess(**changes).approved
+    gate = StrategyPromotionGate(replace(thresholds, allow_payoff_validation=False))
+    assert not assess().approved
+
+
 def test_promotion_gate_blocks_weak_buy_candidates() -> None:
     gate = StrategyPromotionGate(
         PromotionThresholds(

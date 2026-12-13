@@ -226,6 +226,7 @@ class BacktestMetrics(BaseModel):
     win_rate: float
     profit_factor: float | None
     gross_profit: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    largest_win: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     gross_loss: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     trades: int
     final_equity: float

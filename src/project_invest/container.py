@@ -109,6 +109,7 @@ def build_container(active_settings: Settings | None = None) -> ServiceContainer
             min_validation_trades=current_settings.min_validation_trades,
             min_validation_profit_factor=current_settings.min_validation_profit_factor,
             min_validation_win_rate=current_settings.min_validation_win_rate,
+            allow_payoff_validation=current_settings.allow_payoff_validation,
             min_validation_trade_coverage=current_settings.min_validation_trade_coverage,
             max_validation_return_gap=current_settings.max_validation_return_gap,
             max_validation_sharpe_gap=current_settings.max_validation_sharpe_gap,

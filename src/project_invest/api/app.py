@@ -595,6 +595,7 @@ async def config_snapshot(request: Request) -> dict[str, object]:
         "min_validation_trades": container.settings.min_validation_trades,
         "min_validation_profit_factor": container.settings.min_validation_profit_factor,
         "min_validation_win_rate": container.settings.min_validation_win_rate,
+        "allow_payoff_validation": container.settings.allow_payoff_validation,
         "min_validation_trade_coverage": container.settings.min_validation_trade_coverage,
         "max_validation_return_gap": container.settings.max_validation_return_gap,
         "max_validation_sharpe_gap": container.settings.max_validation_sharpe_gap,

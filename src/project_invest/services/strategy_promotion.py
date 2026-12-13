@@ -16,6 +16,7 @@ class PromotionThresholds:
     min_validation_trade_coverage: float
     max_validation_return_gap: float
     max_validation_sharpe_gap: float
+    allow_payoff_validation: bool = True
 
 
 @dataclass(frozen=True)
@@ -40,7 +41,17 @@ class StrategyPromotionGate:
 
         if metrics.trades < self.thresholds.min_validation_trades:
             soft_reason = f"Validation closed {metrics.trades} trades. Paper entry requires {self.thresholds.min_validation_trades}."
-        if metrics.win_rate < self.thresholds.min_validation_win_rate:
+        # For asymmetric payoffs, require net gains to survive removal of the best trade.
+        below_win_rate = metrics.win_rate < self.thresholds.min_validation_win_rate
+        payoff_qualified = (
+            below_win_rate and self.thresholds.allow_payoff_validation
+            and metrics.trades >= max(20, self.thresholds.min_validation_trades)
+            and metrics.total_return > 0 and metrics.sharpe_ratio > 0
+            and metrics.gross_profit is not None and metrics.gross_loss is not None
+            and metrics.largest_win is not None and metrics.largest_win > 0
+            and metrics.gross_profit - metrics.largest_win > metrics.gross_loss
+        )
+        if below_win_rate and not payoff_qualified:
             reason = f"Validation win rate {metrics.win_rate:.2%} is below the required {self.thresholds.min_validation_win_rate:.2%}."
             hard_failure = metrics.win_rate < max(0.15, self.thresholds.min_validation_win_rate - 0.12)
             if hard_failure:
@@ -101,7 +112,10 @@ class StrategyPromotionGate:
                 hard_failure=False,
                 reason=soft_reason,
             )
-        return PromotionAssessment(approved=True, hard_failure=False, reason="Promoted for paper trading.")
+        reason = "Promoted for paper trading."
+        if payoff_qualified:
+            reason = f"Paper entry approved at {metrics.win_rate:.2%} wins. Closed validation trades stayed profitable after excluding the largest win."
+        return PromotionAssessment(approved=True, hard_failure=False, reason=reason)
 
     def apply(self, evaluation: StrategyEvaluation, signal: TradeSignal) -> TradeSignal:
         if signal.action != SignalAction.BUY:

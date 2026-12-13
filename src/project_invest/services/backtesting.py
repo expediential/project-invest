@@ -273,6 +273,7 @@ class BacktestingEngine:
             win_rate=round(win_rate, 6),
             profit_factor=profit_factor,
             gross_profit=gross_profit,
+            largest_win=max(wins, default=0.0),
             gross_loss=gross_loss,
             trades=len(trades),
             final_equity=round(final_equity, 4),

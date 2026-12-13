@@ -83,6 +83,7 @@ class Settings(BaseSettings):
     max_validation_drawdown: float = Field(default=0.2, ge=0, le=1)
     min_validation_trades: int = 20
     min_validation_profit_factor: float = 1.0
+    allow_payoff_validation: bool = True
     min_validation_win_rate: float = Field(default=0.5, ge=0, le=1)
     min_validation_trade_coverage: float = 0.05
     max_validation_return_gap: float = 0.15
