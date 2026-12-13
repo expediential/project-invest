@@ -70,7 +70,7 @@ class StrategyPromotionGate:
                     reason=reason,
                 )
             soft_reason = soft_reason or reason
-        if metrics.profit_factor < self.thresholds.min_validation_profit_factor:
+        if metrics.profit_factor is not None and metrics.profit_factor < self.thresholds.min_validation_profit_factor:
             reason = f"Validation profit factor {metrics.profit_factor:.4g} is below the required {self.thresholds.min_validation_profit_factor:.4g}."
             hard_failure = metrics.profit_factor < max(0.3, self.thresholds.min_validation_profit_factor - 0.25)
             if hard_failure:

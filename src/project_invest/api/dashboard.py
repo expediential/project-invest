@@ -1707,7 +1707,7 @@ def render_dashboard(app_name: str, auto_local_auth: bool = False) -> str:
               </div>
               <div class="signal-meta">
                 <span class="muted">Score=${{formatNumber(item.score, 2)}}</span>
-                <span class="muted">PF=${{formatNumber(item.profit_factor, 2)}}</span>
+                <span class="muted">${{item.profit_factor === null ? "No losing trades" : "PF=" + formatNumber(item.profit_factor, 2)}}</span>
                 <span class="muted">Robust=${{formatNumber(item.robustness_score, 2)}}</span>
               </div>
               <div class="muted">Latest signal: ${{item.signal}}</div>

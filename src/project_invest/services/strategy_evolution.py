@@ -343,7 +343,9 @@ class StrategyEvolutionEngine:
     def _metrics_score(self, metrics: BacktestMetrics) -> float:
         trade_penalty = 0.15 if metrics.trades == 0 else 0.0
         trade_bonus = min(0.25, (metrics.trades / 80) * 0.25)
-        profit_factor_component = min(metrics.profit_factor, 3.0) * 0.15
+        # A profitable sample with no losses reaches the same bounded score as a large finite ratio.
+        capped_factor = 3.0 if metrics.profit_factor is None else min(metrics.profit_factor, 3.0)
+        profit_factor_component = capped_factor * 0.15
         return (
             (metrics.total_return * 2.6)
             + (metrics.sharpe_ratio * 0.8)

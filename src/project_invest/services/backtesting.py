@@ -264,14 +264,16 @@ class BacktestingEngine:
         win_rate = (len(wins) / len(trades)) if trades else 0.0
         gross_profit = sum(wins)
         gross_loss = abs(sum(losses))
-        profit_factor = (gross_profit / gross_loss) if gross_loss else (gross_profit if gross_profit else 0.0)
+        profit_factor = round(gross_profit / gross_loss, 6) if gross_loss else (None if gross_profit else 0.0)
 
         return BacktestMetrics(
             total_return=round(total_return, 6),
             sharpe_ratio=round(sharpe, 6),
             max_drawdown=round(drawdown, 6),
             win_rate=round(win_rate, 6),
-            profit_factor=round(profit_factor, 6),
+            profit_factor=profit_factor,
+            gross_profit=gross_profit,
+            gross_loss=gross_loss,
             trades=len(trades),
             final_equity=round(final_equity, 4),
         )

@@ -93,6 +93,32 @@ def test_eligible_strategy_survives_higher_scoring_ineligible_family_members(tmp
         container.close()
 
 
+def test_profit_factor_verdict_is_independent_of_account_units_for_lossless_folds(tmp_path):
+    from types import SimpleNamespace
+    from project_invest.domain.models import BacktestMetrics, StrategyEvaluation
+
+    container = configured(tmp_path)
+    try:
+        scores = []
+        for capital in (10, 10000):
+            gain = capital * .001
+            trades = [SimpleNamespace(pnl=gain)] * 25
+            curve = [capital + i * gain for i in range(26)]
+            metrics = container.backtester._build_metrics(capital, curve[-1], curve, trades)
+            assert metrics.profit_factor is None and metrics.gross_loss == 0
+            assert metrics.gross_profit == pytest.approx(gain * 25)
+            assert BacktestMetrics.model_validate_json(metrics.model_dump_json()) == metrics
+            evaluation = StrategyEvaluation(genome=StrategyGenome(), metrics=metrics, validation_metrics=metrics,
+                                            robustness_score=0, score=0)
+            assert container.promotion_gate.assess(evaluation).approved
+            scores.append(container.evolution_engine._metrics_score(metrics))
+        assert scores[0] == pytest.approx(scores[1])
+        with pytest.raises(ValueError, match="zero gross loss"):
+            BacktestMetrics.model_validate({**metrics.model_dump(), "gross_loss": 1})
+    finally:
+        container.close()
+
+
 def test_fractional_crypto_fill_close_and_cash_reconcile(tmp_path):
     container = configured(tmp_path)
     genome = StrategyGenome(strategy_id="crypto-demo")

@@ -224,9 +224,19 @@ class BacktestMetrics(BaseModel):
     sharpe_ratio: float
     max_drawdown: float
     win_rate: float
-    profit_factor: float
+    profit_factor: float | None
+    gross_profit: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    gross_loss: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     trades: int
     final_equity: float
+
+    @model_validator(mode="after")
+    def validate_lossless_profit_factor(self):
+        if self.profit_factor is None and not (
+            self.trades > 0 and self.gross_profit is not None and self.gross_profit > 0 and self.gross_loss == 0
+        ):
+            raise ValueError("An undefined profit factor requires observed gains and zero gross loss")
+        return self
 
 
 class BacktestResult(BaseModel):
