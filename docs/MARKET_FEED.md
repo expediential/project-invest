@@ -17,13 +17,21 @@ Select BTC, ETH or SOL in **Price history**, enter a target in USDT and choose 5
 
 The starting price comes from a Binance spot trade at most 15 seconds old. If the display chart is using another exchange, the calculator requests a separate Binance quote. It requires seven days of completed five-minute Binance candles for the same pair. Historical checks use non-overlapping UTC windows and compare their highs or lows with the percentage change needed from today's reference price.
 
-The model measures recent volatility as the square root of the sum of squared open-to-close log returns across the preceding twelve five-minute bars. It gives more weight to windows preceded by similar volatility. Matches interpolate between adjacent bands spaced a factor of two apart. The model adds 20 observations at the smoothed weekly rate to limit the influence of small groups. The smoothing adds half a hit and half a miss to the historical counts. These are project choices. The underlying idea of estimating volatility from intraday returns is described in [Andersen et al., Modeling and Forecasting Realized Volatility](https://www.nber.org/papers/w8160).
+The model compares the preceding hour with similar hours in the past. For five-minute targets it uses the [Parkinson range estimator](https://www.unive.it/web/fileadmin/user_upload/dipartimenti/DEC/doc/Pubblicazioni_scientifiche/working_papers/2010/WP_DSE_maillet_medecin_10_10.pdf#page=8) on each bar. It gives half the weight to the last 15 minutes and half to the preceding 45. This captures swings that reverse before the close. Longer horizons use the square root of the sum of squared open-to-close log returns across the preceding twelve bars. See [Andersen et al., Modeling and Forecasting Realized Volatility](https://www.nber.org/papers/w8160). Matches interpolate between adjacent bands spaced a factor of two apart. The model adds 20 observations at the smoothed weekly rate to limit the influence of small groups. The smoothing adds half a hit and half a miss to the historical counts.
+
+Run `python scripts/replay_targets.py --five-only --start 2026-09-01` to compare the range model with the previous open-to-close model. Every five minutes after the initial week, it checks moves of ±0.1%, ±0.2% and ±0.5% on BTC, ETH and SOL against the next candle. Each period contains 108,864 correlated forecasts from 6,048 start times. These are base forecasts before live adjustments.
+
+| UTC dates | Previous Brier | Five-minute range Brier |
+| --- | ---: | ---: |
+| Oct 1–28, 2026 (development) | 0.092731 | 0.091364 |
+| Sep 1–28, 2026 (check) | 0.102650 | 0.101014 |
+| Nov 1–28, 2026 (check) | 0.138225 | 0.136151 |
 
 **How this estimate performed** scores each window after the first 30 using only earlier observations. The Brier score averages the squared difference between the probability and the outcome, where a touch is 1 and a miss is 0. Lower scores indicate less error. The comparison uses the unweighted hit rate through each previous window. These checks start at candle boundaries. A live target can start between boundaries, and changing volatility can shift the odds. [Rolling forecast evaluation](https://otexts.com/fpptr/tscv.html) · [Gneiting and Raftery, Strictly Proper Scoring Rules](https://www.tandfonline.com/doi/abs/10.1198/016214506000001437)
 
 Run `python scripts/replay_targets.py --start 2026-11-01` to check a separate 28-day period using public Binance data. Every six hours after the first week, the script tests moves of ±0.2% and ±0.5% across all four horizons using the preceding week of data. It reports errors by pair and horizon. The 4,032 forecasts share 84 start times, so the results are correlated.
 
-The two replays below used identical settings on BTC/USDT, ETH/USDT and SOL/USDT. Each horizon covers 1,008 target checks per period. The first seven days of each period supplied the initial history.
+The earlier replays below used the **previous open-to-close model** on all horizons. Each horizon covers 1,008 target checks per period. The first seven days of each period supplied the initial history.
 
 | Horizon | Oct 1–28, 2026 simple rate | Oct model | Nov 1–28, 2026 simple rate | Nov model |
 | --- | ---: | ---: | ---: | ---: |

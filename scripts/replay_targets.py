@@ -12,15 +12,18 @@ from pydantic import TypeAdapter
 from project_invest.domain.instruments import HistoricalBar
 from project_invest.domain.models import Candle
 from project_invest.providers.binance import BinanceSpotProvider
-from project_invest.services.target_frequency import BAR, WEEK_BARS, target_frequency
+from project_invest.services.target_frequency import BAR, WEEK_BARS, _TouchModel, _volatility_groups, target_frequency
 
 
-def replay(bars, symbol):
+def replay(bars, symbol, *, five_only=False):
     if len(bars) != 4 * WEEK_BARS or any(
         left.available_at != right.open_time or left.available_at - left.open_time != BAR
         for left, right in zip(bars, bars[1:])
     ) or bars[-1].available_at - bars[-1].open_time != BAR:
         raise ValueError("Replay needs exactly four uninterrupted weeks of five-minute candles.")
+    if five_only:
+        yield from replay_five(bars)
+        return
     candles = [Candle(symbol=symbol, timestamp=b.open_time, data_source=BinanceSpotProvider.name,
                       open=b.open, high=b.high, low=b.low, close=b.close, volume=b.volume) for b in bars]
     # Sample every six hours. Every forecast sees only the preceding seven days.
@@ -37,10 +40,38 @@ def replay(bars, symbol):
                 yield minutes, (result["forecast_probability"] - hit)**2, (result["touch_frequency"] - hit)**2
 
 
+def replay_five(bars):
+    """Compare every five-minute origin to the previous open-close estimator."""
+    series = {int(b.open_time.timestamp()): b for b in bars}
+    # The longer horizons retain the old feature. Both use identical five-minute labels.
+    features = [[_volatility_groups(series, t, horizon) for t in series] for horizon in (5, 15)]
+    for bps in (-50, -20, -10, 10, 20, 50):
+        ratio = 1 + bps / 10000
+        hits = [b.high / b.open >= ratio if bps > 0 else b.low / b.open <= ratio for b in bars]
+        models = [_TouchModel(), _TouchModel()]
+        for i, hit in enumerate(hits):
+            errors = []
+            for model, groups in zip(models, features, strict=True):
+                if i >= WEEK_BARS:
+                    p, _ = model.probability(groups[i])
+                    errors.append((p - hit)**2)
+                    # As the week slides, remove one outcome and strip the
+                    # context of the bar whose preceding hour just became partial.
+                    leaving = i - WEEK_BARS
+                    model.observe((), hits[leaving], delta=-1)
+                    edge = leaving + 12
+                    model.observe(groups[edge], hits[edge], delta=-1)
+                    model.observe((), hits[edge])
+                model.observe(groups[i], hit)
+            if errors:
+                yield 5, *errors
+
+
 async def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--start", default="2026-11-01", help="First UTC date, YYYY-MM-DD")
     parser.add_argument("--cache", type=Path, help="Read verified provider history saved by this script")
+    parser.add_argument("--five-only", action="store_true", help="Replay every five minutes against the previous estimator")
     args = parser.parse_args()
     start = datetime.strptime(args.start, "%Y-%m-%d").replace(tzinfo=timezone.utc)
     end = start + timedelta(days=28)
@@ -58,7 +89,7 @@ async def main():
                 path.write_text(json.dumps([b.model_dump(mode="json") for b in bars]))
         if not bars or bars[0].open_time != start or bars[-1].available_at != end:
             raise ValueError("Requested dates are incomplete.")
-        for minutes, forecast, baseline in replay(bars, symbol):
+        for minutes, forecast, baseline in replay(bars, symbol, five_only=args.five_only):
             for group in (symbol, f"{minutes}m", "overall"):
                 scores[group].append((forecast, baseline))
         print(symbol, "complete", flush=True)

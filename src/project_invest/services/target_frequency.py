@@ -37,14 +37,20 @@ class TargetHistory:
             return bars
 
 
-def _volatility_groups(series, start):
+def _volatility_groups(series, start, minutes):
     """Interpolate between adjacent log2 volatility bands using only the preceding hour."""
     squared = 0.0
     for stamp in range(start - 3600, start, 300):
         bar = series.get(stamp)
         if bar is None:
             return ()
-        squared += (log(bar.close) - log(bar.open)) ** 2
+        if minutes == 5:
+            # Short reversals disappear from close-to-open returns. Give the
+            # latest 15 minutes half the total weight for one-bar forecasts.
+            weight = 2 if stamp >= start - 900 else 2 / 3
+            squared += weight * (log(bar.high) - log(bar.low)) ** 2 / (4 * log(2))
+        else:
+            squared += (log(bar.close) - log(bar.open)) ** 2
     # One band per doubling of realized volatility, floored at one basis point.
     level = log2(max(1.0, 10000 * sqrt(squared)))
     lower = floor(level)
@@ -67,12 +73,12 @@ class _TouchModel:
         # Pool sparse volatility bands with the unconditional rate.
         return (hits + 20 * base) / (weight + 20), weight
 
-    def observe(self, groups, hit):
-        self.count += 1
-        self.hits += hit
+    def observe(self, groups, hit, *, delta=1):
+        self.count += delta
+        self.hits += hit * delta
         for key, weight in groups:
-            self.by_band[key] += weight
-            self.hits_by_band[key] += weight * hit
+            self.by_band[key] += weight * delta
+            self.hits_by_band[key] += weight * hit * delta
 
 
 def _series(bars, symbol, as_of):
@@ -115,7 +121,7 @@ def target_frequency(bars, symbol, price, target, minutes, as_of, *, require_wee
             touched = max(bar.high for bar in window) / opening >= ratio
         else:
             touched = min(bar.low for bar in window) / opening <= ratio
-        groups = _volatility_groups(series, start)
+        groups = _volatility_groups(series, start, minutes)
         if model.count >= MIN_WINDOWS:
             # Predict, score, then update. The outcome is never a predictor.
             estimate, _ = model.probability(groups)
@@ -127,7 +133,7 @@ def target_frequency(bars, symbol, price, target, minutes, as_of, *, require_wee
     if model.count < MIN_WINDOWS:
         raise MarketDataProviderError("Fewer than 30 complete historical windows are available.")
     completed_at = int(as_of.timestamp()) // 300 * 300
-    probability, support = model.probability(_volatility_groups(series, completed_at))
+    probability, support = model.probability(_volatility_groups(series, completed_at, minutes))
     checked = model.count - MIN_WINDOWS
     method = "volatility" if support else "pooled"
     if target == price:

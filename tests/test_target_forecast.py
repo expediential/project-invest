@@ -68,6 +68,37 @@ def test_recent_volatility_changes_forecast_without_changing_historical_count():
     assert farther["forecast_probability"] < active["forecast_probability"]
 
 
+def test_five_minutes_sees_reversals_even_when_closes_match():
+    rows = candles()
+    for i, bar in enumerate(rows):
+        if (i // 72) % 2:
+            bar.high, bar.low = 104, 95
+        else:
+            bar.high, bar.low = 101, 99
+    active = target_frequency(rows, SYMBOL, 100, 103, 5, NOW)
+    for bar in rows[-3:]:
+        bar.low = 99
+    quiet = target_frequency(rows, SYMBOL, 100, 103, 5, NOW)
+    assert active["touch_frequency"] == quiet["touch_frequency"]
+    assert active["forecast_probability"] > quiet["forecast_probability"]
+
+
+def test_rolling_replay_matches_fresh_week_after_old_context_expires():
+    from scripts.replay_targets import replay_five
+
+    rows = candles(WEEK_BARS + 32)
+    for i, bar in enumerate(rows):
+        bar.low = 99 if i % 5 == 0 else 99.9
+    archive = [SimpleNamespace(open_time=b.timestamp, high=b.high, low=b.low, open=b.open, close=b.close)
+               for b in rows]
+    for i, (_, error, _) in enumerate(replay_five(archive), start=WEEK_BARS):
+        if i in (WEEK_BARS, len(rows)-1):
+            p = target_frequency(rows[i-WEEK_BARS:i], SYMBOL, 100, 99.5, 5, rows[i].timestamp)["forecast_probability"]
+            assert error == pytest.approx((p - (rows[i].low <= 99.5))**2)
+        if i == len(rows)-1:
+            break
+
+
 def test_host_rechecks_venue_and_refuses_unusable_or_partial_data(monkeypatch):
     quote = MarketQuote(symbol=SYMBOL, price=100, currency="USDT", observed_at=NOW,
                         received_at=NOW, market_state="open", source="binance_public_spot", note="fixture")
