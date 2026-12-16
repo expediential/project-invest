@@ -15,6 +15,7 @@ class ResearchJobRequest(ResearchRunRequest):
 
 
 class TargetQuery(BaseModel, extra="forbid"):
+    mode: Literal["touch", "close"] = "touch"
     symbol: Literal["BTC/USDT", "ETH/USDT", "SOL/USDT"]
     minutes: Literal["5", "15", "30", "60"]
     target: float = Field(gt=0, allow_inf_nan=False)

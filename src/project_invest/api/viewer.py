@@ -30,6 +30,7 @@ READS = {
     "/api/research/decision-evidence": {},
     "/api/jobs": {"limit": 4},
     "/api/quotes": {},
+    "/api/market/automatic-targets": {},
     "/api/wallets": {},
     "/api/trades": {"limit": 10},
 }

@@ -27,7 +27,7 @@ def check(now, target=101, p=.4, symbol=PAIR, minutes=5):
 def test_forward_check_survives_restart_and_retries_missing_prices(tmp_path, monkeypatch):
     now = START + SECOND * .25
     monkeypatch.setattr("project_invest.services.target_memory.utc_now", lambda: now)
-    provider = SimpleNamespace(target_extremes=AsyncMock(side_effect=[MarketDataProviderError("gap"), (99.1, 101)]))
+    provider = SimpleNamespace(target_extremes=AsyncMock(side_effect=[MarketDataProviderError("gap"), (99.1, 101, 100)]))
     memory = TargetMemory(tmp_path, provider)
     above = memory.record(check(now))
     assert memory.record(check(now)) == above
@@ -59,7 +59,7 @@ def test_forward_check_survives_restart_and_retries_missing_prices(tmp_path, mon
 def test_learns_in_both_directions_after_forward_trial(tmp_path, monkeypatch, reached):
     now = START
     monkeypatch.setattr("project_invest.services.target_memory.utc_now", lambda: now)
-    provider = SimpleNamespace(target_extremes=AsyncMock(return_value=(99, 102 if reached else 100)))
+    provider = SimpleNamespace(target_extremes=AsyncMock(return_value=(99, 102 if reached else 100, 100)))
     memory = TargetMemory(tmp_path, provider)
 
     async def forward():
@@ -117,7 +117,7 @@ def test_binance_settlement_excludes_empty_seconds_and_rejects_gaps():
                           low=99 if i else 80, high=101 if i else 120, close=100, volume=i) for i in range(3)]
     provider.history = AsyncMock(return_value=bars)
     end = START + 3 * SECOND
-    assert asyncio.run(provider.target_extremes(PAIR, START, end)) == (99, 101)
+    assert asyncio.run(provider.target_extremes(PAIR, START, end)) == (99, 101, 100)
     for invalid in (bars[1:], bars[:2], [bars[0], bars[2]], bars + [bars[-1]],
                     [b.model_copy(update={"volume":0}) for b in bars]):
         provider.history.return_value = invalid

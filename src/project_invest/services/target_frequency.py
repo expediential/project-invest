@@ -24,7 +24,14 @@ class TargetHistory:
             cached = self.cache.get(symbol)
             if cached and cached[0] == bucket:
                 return cached[1]
-            bars = await self.provider.fetch_candles(symbol, "5m", WEEK_BARS)
+            # Refresh only missing candles after startup. Verify the complete
+            # joined series below, including the seam with the cached week.
+            gap = bucket - cached[0] if cached else WEEK_BARS
+            if not 0 < gap < WEEK_BARS:
+                gap = WEEK_BARS
+            bars = await self.provider.fetch_candles(symbol, "5m", gap)
+            if gap < WEEK_BARS and len(bars) == gap:
+                bars = cached[1][gap:] + bars
             # A request can straddle the exchange boundary while paging history.
             bucket = int(utc_now().timestamp()) // 300
             if not bars or bars[-1].timestamp.timestamp() != (bucket - 1) * 300:
@@ -99,7 +106,9 @@ def _series(bars, symbol, as_of):
     return series
 
 
-def target_frequency(bars, symbol, price, target, minutes, as_of, *, require_week=False):
+def target_frequency(bars, symbol, price, target, minutes, as_of, *, require_week=False, mode="touch"):
+    if mode not in ("touch", "close"):
+        raise ValueError("Unknown price event.")
     if minutes not in (5, 15, 30, 60) or as_of.utcoffset() is None:
         raise ValueError("Expected a supported horizon and timezone-aware reference.")
     if not all(isfinite(p) and p > 0 for p in (price, target)):
@@ -117,7 +126,9 @@ def target_frequency(bars, symbol, price, target, minutes, as_of, *, require_wee
         if any(bar is None for bar in window):
             continue
         opening = window[0].open
-        if target >= price:
+        if mode == "close":
+            touched = window[-1].close / opening >= ratio
+        elif target >= price:
             touched = max(bar.high for bar in window) / opening >= ratio
         else:
             touched = min(bar.low for bar in window) / opening <= ratio
@@ -136,17 +147,17 @@ def target_frequency(bars, symbol, price, target, minutes, as_of, *, require_wee
     probability, support = model.probability(_volatility_groups(series, completed_at, minutes))
     checked = model.count - MIN_WINDOWS
     method = "volatility" if support else "pooled"
-    if target == price:
+    if target == price and mode == "touch":
         probability, method = 1.0, "already_reached"
     return {
-        "symbol": symbol, "reference_price": price, "reference_at": as_of,
+        "symbol": symbol, "reference_price": price, "reference_at": as_of, "mode": mode,
         "expires_at": as_of + timedelta(minutes=minutes), "target": target, "horizon_minutes": minutes,
         "touches": model.hits, "samples": model.count, "touch_frequency": model.hits / model.count,
         "miss_frequency": (model.count - model.hits) / model.count,
         "history_start": first, "history_end": last, "history_source": "binance_public_spot",
         "forecast_method": method, "forecast_probability": probability, "forecast_miss_probability": 1 - probability,
         "volatility_match_weight": support,
-        "validation": None if not checked or target == price else {
+        "validation": None if not checked or method == "already_reached" else {
             "samples": checked, "brier_score": score / checked, "baseline_brier_score": baseline / checked,
         },
     }

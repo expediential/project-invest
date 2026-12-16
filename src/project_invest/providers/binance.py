@@ -200,7 +200,7 @@ class BinanceSpotProvider:
         trades = [bar for bar in bars if bar.volume > 0]
         if cursor != end or not trades:
             raise MarketDataIntegrityError("Incomplete target window or no recorded trades.")
-        return min(bar.low for bar in trades), max(bar.high for bar in trades)
+        return min(bar.low for bar in trades), max(bar.high for bar in trades), trades[-1].close
 
     async def history(self, instrument: Instrument, interval: str, start: datetime, end: datetime,
                       now: datetime | None = None) -> list[HistoricalBar]:

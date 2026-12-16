@@ -13,6 +13,7 @@ from project_invest.providers.base import MarketDataProviderError
 
 LOG = logging.getLogger(__name__)
 MODEL = "range-v1"
+CLOSE = "close-v1"
 WARMUP = 20
 TRIAL = 10
 
@@ -64,6 +65,13 @@ class TargetMemory:
                 CREATE INDEX IF NOT EXISTS cohort ON forecasts(model, symbol, minutes, upward, eligible, start);
             """)
 
+            columns = {r["name"] for r in db.execute("PRAGMA table_info(forecasts)")}
+            if "automatic" not in columns:
+                db.execute("ALTER TABLE forecasts ADD COLUMN automatic INTEGER DEFAULT 0")
+            if "final_price" not in columns:
+                db.execute("ALTER TABLE forecasts ADD COLUMN final_price REAL")
+            db.execute("CREATE INDEX IF NOT EXISTS automatic_due ON forecasts(automatic, symbol, start)")
+
     def connect(self):
         db = sqlite3.connect(self.path, timeout=2)
         db.row_factory = sqlite3.Row
@@ -72,39 +80,57 @@ class TargetMemory:
     def record(self, result, market_offset=0):
         if result["forecast_method"] == "already_reached":
             return result
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            return self._insert(db, result, market_offset)
+
+    def record_batch(self, results, market_offset):
+        """Save all events at one origin or none, including across concurrent restarts."""
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            previous = self._latest(db, results[0]["symbol"])
+            now = utc_now().timestamp()
+            if previous and previous - max(now, now + market_offset) > 10:
+                return []
+            start = max(previous, int(max(now, now + market_offset, results[0]["reference_at"].timestamp())) + 1)
+            return [self._insert(db, result, market_offset, automatic_start=start) for result in results]
+
+    def _insert(self, db, result, market_offset, automatic_start=None):
         symbol, minutes = result["symbol"], result["horizon_minutes"]
         ref, target = result["reference_price"], result["target"]
         stamp = result["reference_at"]
-        cohort = MODEL, symbol, minutes, int(target > ref)
-        with closing(self.connect()) as db, db:
-            db.execute("BEGIN IMMEDIATE")
-            host_time = utc_now().timestamp()
-            now = host_time + market_offset
-            start = int(max(host_time, now, stamp.timestamp())) + 1
-            if not -1 <= now - stamp.timestamp() <= 15:
-                raise MarketDataProviderError("Refresh the Binance starting trade.")
-            old = db.execute("""SELECT * FROM forecasts WHERE model=? AND symbol=? AND minutes=?
-                                AND reference_at=? AND target=?""",
-                             (MODEL, symbol, minutes, stamp.isoformat(), target)).fetchone()
-            if old:
-                return self._response(result, old)
-            if db.execute("SELECT count(*) FROM forecasts WHERE hit IS NULL").fetchone()[0] >= 256:
-                raise MarketDataProviderError("Too many pending target checks. Try later.")
-            rows = db.execute("""SELECT base, candidate, hit FROM forecasts
-                WHERE model=? AND symbol=? AND minutes=? AND upward=? AND eligible=1
-                AND resolved<=? AND deadline<=? ORDER BY start DESC LIMIT 200""", (*cohort, host_time, now)).fetchall()
-            eligible = not db.execute("""SELECT 1 FROM forecasts WHERE model=? AND symbol=? AND minutes=?
-                AND upward=? AND eligible=1 AND deadline>? LIMIT 1""", (*cohort, start)).fetchone()
-            base = result["forecast_probability"]
-            probability, candidate, info = calibrate(base, rows)
-            key = str(uuid4())
-            db.execute("""INSERT INTO forecasts
-                (id,model,symbol,minutes,upward,reference_at,reference,target,start,deadline,base,candidate,probability,eligible,learning)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                       (key, *cohort, stamp.isoformat(), ref, target, start, start + minutes*60,
-                        base, candidate, probability, eligible, json.dumps({**info, "eligible": eligible})))
-            row = db.execute("SELECT * FROM forecasts WHERE id=?", (key,)).fetchone()
-            return self._response(result, row)
+        closing_price = result.get("mode") == "close"
+        model = CLOSE if closing_price else MODEL
+        cohort = model, symbol, minutes, int(closing_price or target > ref)
+        host_time = utc_now().timestamp()
+        now = host_time + market_offset
+        start = automatic_start or int(max(host_time, now, stamp.timestamp())) + 1
+        if not -1 <= now - stamp.timestamp() <= 15 or start <= max(host_time, now):
+            raise MarketDataProviderError("Refresh the Binance starting trade.")
+        old = db.execute("""SELECT * FROM forecasts WHERE model=? AND symbol=? AND minutes=?
+                            AND reference_at=? AND target=?""",
+                         (model, symbol, minutes, stamp.isoformat(), target)).fetchone()
+        if old:
+            if automatic_start is not None:
+                raise MarketDataProviderError("Starting trade already checked. Waiting for another trade.")
+            return self._response(result, old)
+        if db.execute("SELECT count(*) FROM forecasts WHERE hit IS NULL").fetchone()[0] >= 256:
+            raise MarketDataProviderError("Too many pending target checks. Try later.")
+        rows = db.execute("""SELECT base, candidate, hit FROM forecasts
+            WHERE model=? AND symbol=? AND minutes=? AND upward=? AND eligible=1
+            AND resolved<=? AND deadline<=? ORDER BY start DESC LIMIT 200""", (*cohort, host_time, now)).fetchall()
+        eligible = not db.execute("""SELECT 1 FROM forecasts WHERE model=? AND symbol=? AND minutes=?
+            AND upward=? AND eligible=1 AND deadline>? LIMIT 1""", (*cohort, start)).fetchone()
+        base = result["forecast_probability"]
+        probability, candidate, info = calibrate(base, rows)
+        key = str(uuid4())
+        db.execute("""INSERT INTO forecasts
+            (id,model,symbol,minutes,upward,reference_at,reference,target,start,deadline,base,candidate,probability,eligible,learning,automatic)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   (key, *cohort, stamp.isoformat(), ref, target, start, start + minutes*60,
+                    base, candidate, probability, eligible, json.dumps({**info, "eligible": eligible}), automatic_start is not None))
+        row = db.execute("SELECT * FROM forecasts WHERE id=?", (key,)).fetchone()
+        return self._response(result, row)
 
     @staticmethod
     def _response(result, row):
@@ -113,12 +139,42 @@ class TargetMemory:
                 "expires_at": _utc(row["deadline"]), "forecast_probability": row["probability"],
                 "forecast_miss_probability": 1 - row["probability"]}
 
+    @staticmethod
+    def _latest(db, symbol):
+        row = db.execute("""SELECT deadline FROM forecasts WHERE automatic=1 AND symbol=?
+                          ORDER BY start DESC LIMIT 1""", (symbol,)).fetchone()
+        return row[0] if row else 0
+
+    def latest(self, symbol):
+        with closing(self.connect()) as db:
+            return self._latest(db, symbol)
+
+    def summary(self, symbols):
+        result = []
+        with closing(self.connect()) as db:
+            for symbol in symbols:
+                latest = self._latest(db, symbol)
+                events = []
+                for row in db.execute("""SELECT * FROM forecasts WHERE automatic=1 AND symbol=? AND start=?
+                                       ORDER BY target""", (symbol, latest - 300)):
+                    events.append({"event": "close" if row["model"] == CLOSE else "upper" if row["upward"] else "lower",
+                                   "probability": row["probability"], "target": row["target"],
+                                   "learning": json.loads(row["learning"]), "hit": row["hit"]})
+                scores = db.execute("""SELECT count(*) AS checks, avg((probability-hit)*(probability-hit)) AS brier
+                    FROM (SELECT hit, probability FROM forecasts WHERE automatic=1 AND symbol=? AND model=?
+                    AND hit IS NOT NULL ORDER BY start DESC LIMIT 200)""", (symbol, CLOSE)).fetchone()
+                result.append({"symbol": symbol, "events": events, "expires_at": _utc(latest) if latest else None,
+                               "starts_at": _utc(latest-300) if latest else None, **dict(scores)})
+        return result
+
     def outcome(self, key):
         with closing(self.connect()) as db:
             row = db.execute("SELECT * FROM forecasts WHERE id=?", (key,)).fetchone()
         if row is None:
             return None
         return {"forecast_id": key, "symbol": row["symbol"], "target": row["target"],
+                "mode": "close" if row["model"].startswith(CLOSE) else "touch",
+                "final_price": row["final_price"], "reference_price": row["reference"],
                 "horizon_minutes": row["minutes"], "forecast_probability": row["probability"],
                 "expires_at": _utc(row["deadline"]), "low": row["low"], "high": row["high"],
                 "hit": None if row["hit"] is None else bool(row["hit"]), "eligible": bool(row["eligible"])}
@@ -137,11 +193,11 @@ class TargetMemory:
                 db.execute("""UPDATE forecasts SET retry_at=? WHERE symbol=? AND start=?
                            AND deadline=? AND hit IS NULL""", (now + 60, *group))
                 return
-            low, high = extremes
-            db.execute("""UPDATE forecasts SET low=?, high=?, resolved=?,
-                       hit=CASE WHEN upward THEN target<=? ELSE target>=? END
+            low, high, final = extremes
+            db.execute("""UPDATE forecasts SET low=?, high=?, final_price=?, resolved=?,
+                       hit=CASE WHEN model LIKE ? THEN target<=? WHEN upward THEN target<=? ELSE target>=? END
                        WHERE symbol=? AND start=? AND deadline=? AND hit IS NULL""",
-                       (low, high, now, high, low, *group))
+                       (low, high, final, now, CLOSE + "%", final, high, low, *group))
 
     async def settle(self):
         for group in await asyncio.to_thread(self._due):

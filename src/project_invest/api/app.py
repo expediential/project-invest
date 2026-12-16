@@ -39,6 +39,7 @@ from project_invest.services.market_atlas import MarketAtlas
 from project_invest.services.market_quotes import MarketQuoteFeed
 from project_invest.services.target_frequency import TargetHistory, target_frequency
 from project_invest.services.target_memory import TargetMemory
+from project_invest.services.automatic_targets import AutomaticTargets
 from project_invest.providers.base import MarketDataProviderError
 from project_invest.providers.binance import BinanceSpotProvider
 from project_invest.providers.spot_quotes import PublicSpotQuotes
@@ -207,10 +208,14 @@ async def lifespan(app: FastAPI):
         provider = getattr(getattr(container, "ingestion", None), "primary_provider", None)
         app.state.target_history = TargetHistory(provider) if isinstance(provider, BinanceSpotProvider) else None
         app.state.target_memory = None
+        app.state.automatic_targets = None
         if isinstance(provider, BinanceSpotProvider):
             memory = TargetMemory(container.settings.data_root, provider)
             app.state.target_memory = memory
             cleanup.push_async_callback(memory.stop, asyncio.create_task(memory.run()))
+            automatic = AutomaticTargets(app.state.target_history, memory, app.state.resolved_symbols)
+            app.state.automatic_targets = automatic
+            cleanup.push_async_callback(memory.stop, asyncio.create_task(automatic.run()))
             provider = PublicSpotQuotes(provider, public_client)
         app.state.quote_feed = MarketQuoteFeed(
             provider,
@@ -877,7 +882,7 @@ async def market_target_frequency(request: Request, query: Annotated[TargetQuery
             raise HTTPException(503, "Waiting for a recent Binance trade for this pair.")
         result = await asyncio.to_thread(
             target_frequency, bars, query.symbol, quote.price, query.target, int(query.minutes), quote.observed_at,
-            require_week=True,
+            require_week=True, mode=query.mode,
         )
         memory = getattr(request.app.state, "target_memory", None)
         if memory is not None and result["forecast_method"] != "already_reached":
@@ -891,6 +896,13 @@ async def market_target_frequency(request: Request, query: Annotated[TargetQuery
         raise HTTPException(503, str(exc) or "Historical candles timed out. Try again.") from exc
     except (httpx.HTTPError, ValueError, KeyError, IndexError, OverflowError) as exc:
         raise HTTPException(503, "Binance data could not be verified. Try again shortly.") from exc
+
+
+@app.get("/api/market/automatic-targets")
+async def automatic_targets(request: Request, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    automatic = getattr(request.app.state, "automatic_targets", None)
+    return await automatic.snapshot() if automatic else {"pairs": [], "as_of": _utc_now()}
 
 
 @app.get("/api/market/target-result")
