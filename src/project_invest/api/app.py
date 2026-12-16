@@ -853,21 +853,42 @@ async def market_quotes(request: Request):
 
 
 @app.get("/api/market/target-frequency")
-async def market_target_frequency(request: Request, query: Annotated[TargetQuery, Query()]):
+async def market_target_frequency(request: Request, query: Annotated[TargetQuery, Query()], response: Response):
+    response.headers["Cache-Control"] = "no-store"
     history = request.app.state.target_history
     feed = request.app.state.quote_feed
     if history is None or query.symbol not in feed.symbols:
         raise HTTPException(422, "Select a configured Binance spot pair.")
     try:
         bars = await asyncio.wait_for(history.candles(query.symbol), timeout=20)
-        row = next((q for q in feed.snapshot()["quotes"] if q["symbol"] == query.symbol), {})
+        if not bars:
+            raise HTTPException(503, "Waiting for completed Binance candles.")
+        last_close = bars[-1].timestamp + timedelta(minutes=5)
         quote = feed.quotes.get(query.symbol)
-        if row.get("state") != "fresh" or quote is None or quote.currency != "USDT":
-            raise HTTPException(503, "Waiting for a fresh spot quote.")
-        result = target_frequency(bars, query.symbol, quote.price, query.target, int(query.minutes), quote.observed_at)
-        return {**result, "reference_source": quote.source}
+        if not _usable_target_quote(quote, query.symbol, last_close) or query.symbol in feed.errors:
+            # The display feed may be using another exchange during failover.
+            quote = await asyncio.wait_for(history.provider.fetch_quote(query.symbol), timeout=3)
+        if not _usable_target_quote(quote, query.symbol, last_close):
+            raise HTTPException(503, "Waiting for a recent Binance trade for this pair.")
+        result = await asyncio.to_thread(
+            target_frequency, bars, query.symbol, quote.price, query.target, int(query.minutes), quote.observed_at,
+            require_week=True,
+        )
+        return {**result, "reference_source": quote.source, "calculated_at": _utc_now()}
     except (MarketDataProviderError, TimeoutError) as exc:
         raise HTTPException(503, str(exc) or "Historical candles timed out. Try again.") from exc
+    except (httpx.HTTPError, ValueError, KeyError, IndexError, OverflowError) as exc:
+        raise HTTPException(503, "Binance data could not be verified. Try again shortly.") from exc
+
+
+def _usable_target_quote(quote, symbol, last_close):
+    if quote is None or quote.source != BinanceSpotProvider.name or quote.symbol != symbol:
+        return False
+    now = _utc_now()
+    return (quote.currency == "USDT" and quote.market_state == "open"
+            and quote.observed_at >= last_close
+            and -3 <= (now - quote.observed_at).total_seconds() <= 15
+            and -3 <= (now - quote.received_at).total_seconds() <= 15)
 
 
 @app.get("/api/wallets")

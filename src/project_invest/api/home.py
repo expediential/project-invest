@@ -23,11 +23,22 @@ html[data-view="viewer"] .host-only{display:none!important}:root{color-scheme:da
 @media(max-width:1000px){body{padding:14px}.grid{grid-template-columns:1fr}.aside{grid-template-columns:1fr 1fr}header,.intro{align-items:flex-start;flex-direction:column}}@media(max-width:600px){main,header{padding:20px}.metrics,.aside{grid-template-columns:1fr}.metric strong{margin:9px 0}.intro .actions{margin-top:0}nav a{padding:8px}footer{flex-direction:column}}
 .catalog-fields{display:grid;gap:10px;margin:12px 0}.catalog-fields label{display:grid;gap:4px;font-size:13px;color:var(--muted)}.catalog-fields select{width:100%;min-width:0;min-height:40px}.catalog-fields+div{overflow-wrap:anywhere}
 .grid>*,.aside>*,.card{min-width:0}.card-head{flex-wrap:wrap}.row>*{min-width:0;overflow-wrap:anywhere}
-.tape-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:20px 0 6px}.tape-head select{background:#211d29;color:var(--text);padding:7px;border:1px solid var(--border);border-radius:6px}.tape-head strong{font:600 14px monospace}#tape{width:100%;display:block;background:#18171c;border-radius:8px}#tape text{fill:#bcb8c5;font:12px monospace}.family-bar{display:inline-block;height:5px;border-radius:4px;vertical-align:middle;margin-right:8px}.risk-stats{display:flex;gap:2rem;flex-wrap:wrap;margin:12px 0}.risk-stats span,.scrub{font-size:12px;color:var(--muted)}.risk-stats strong{display:block;color:var(--text);font-size:19px;font-variant-numeric:tabular-nums}.risk-stats span:last-child strong{color:#ffb29c}#chart{display:block;width:100%;background:#17161b;border-radius:8px}#chart text{fill:#ccc6d4;font:12px monospace}.scrub{display:flex;align-items:center;gap:12px;margin-top:10px}.scrub input{width:55%;accent-color:var(--purple)}#risk-readout{display:block;font-size:12px;margin:5px 0}.card select{background:#211d29;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px}.tape-head{flex-wrap:wrap}</style><div class="shell"><header><a href="/" class="brand"><span>↗</span> __TITLE__ <span class="pill">Paper mode</span></a><nav aria-label="Main navigation"><a href="/" class="active">Overview</a><a href="__MARKETS__">Markets</a><a href="__RESEARCH__">Research & results</a><a href="__TERMINAL__">Trade details</a></nav>__AUTH__</header>
+.tape-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:20px 0 6px}.tape-head select{background:#211d29;color:var(--text);padding:7px;border:1px solid var(--border);border-radius:6px}.tape-head strong{font:600 14px monospace}#tape{width:100%;display:block;background:#18171c;border-radius:8px}#tape text{fill:#bcb8c5;font:12px monospace}.family-bar{display:inline-block;height:5px;border-radius:4px;vertical-align:middle;margin-right:8px}.risk-stats{display:flex;gap:2rem;flex-wrap:wrap;margin:12px 0}.risk-stats span,.scrub{font-size:12px;color:var(--muted)}.risk-stats strong{display:block;color:var(--text);font-size:19px;font-variant-numeric:tabular-nums}.risk-stats span:last-child strong{color:#ffb29c}#chart{display:block;width:100%;background:#17161b;border-radius:8px}#chart text{fill:#ccc6d4;font:12px monospace}.scrub{display:flex;align-items:center;gap:12px;margin-top:10px}.scrub input{width:55%;accent-color:var(--purple)}#risk-readout{display:block;font-size:12px;margin:5px 0}.card select{background:#211d29;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px}.tape-head{flex-wrap:wrap}
+#target-form{border-top:1px solid var(--border);padding-top:16px;margin-top:14px}
+#target-form .tape-head{margin:12px 0;align-items:flex-end;justify-content:flex-start}
+#target-form input,#target-form select{height:38px;font-size:16px;display:block;margin-top:4px;max-width:100%}
+#target-out{font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+#target-out summary{color:var(--muted);cursor:pointer;padding:9px 0}
+.target-split{display:flex;justify-content:space-between;gap:12px;margin:12px 0 6px;font-variant-numeric:tabular-nums}
+.target-split strong:first-child{color:var(--lime)}
+.target-split strong:last-child{color:#ffadcc;text-align:right}
+.target-bar{height:7px;border-radius:6px;background:#ffadcc;overflow:hidden;margin-bottom:10px}
+.target-bar div{height:100%;background:var(--lime)}
+</style><div class="shell"><header><a href="/" class="brand"><span>↗</span> __TITLE__ <span class="pill">Paper mode</span></a><nav aria-label="Main navigation"><a href="/" class="active">Overview</a><a href="__MARKETS__">Markets</a><a href="__RESEARCH__">Research & results</a><a href="__TERMINAL__">Trade details</a></nav>__AUTH__</header>
 <main><div class="intro"><div><h1>Automatic paper trading</h1><p>The host checks completed candles, records simulated buys and sells, and tests strategies after positions close.</p></div><button id="refresh">Refresh overview ↻</button></div>
 <div class="grid"><div><div class="metrics"><article class="card metric"><div class="label">Paper portfolio value</div><strong id="equity">—</strong><small id="portfolio-note">Reading saved portfolio…</small></article><article class="card metric"><div class="label">Total simulated profit / loss</div><strong id="pnl">—</strong><small>After recorded costs · not real money</small></article><article class="card metric"><div class="label">Cash available</div><strong id="cash">—</strong><small id="exposure">Exposure unavailable</small></article></div>
 <section class="card" id="market-prices" aria-label="Updating market prices"><div class="card-head"><h2>Market prices</h2><span class="pill" id="quote-state">Connecting…</span></div><p id="quote-note">Connecting to your configured market provider…</p><div class="scroll"><table><thead><tr><th>Instrument</th><th>Latest price</th><th>Market time</th><th>Feed status</th></tr></thead><tbody id="quotes"></tbody></table></div><div class="tape-head"><label>Price history <select id="tape-symbol"></select></label><label>Show <select id="tape-window"><option value="0">All samples</option><option value="60">Last minute</option><option value="300">Last 5 minutes</option></select></label><strong id="tape-return"></strong></div><svg id="tape" role="img" aria-label="Observed market price by time" viewBox="0 0 640 156"></svg><p id="tape-caption"></p><p id="quote-updated" role="status"></p>
-<form id="target-form" hidden><h3>Will it reach my price?</h3><p>See how often this pair moved the same percentage up or down within your time limit over the past week.</p>
+<form id="target-form" hidden><h3>Will it reach my price?</h3><p>Check a price above or below the latest Binance trade. A touch at any point within the time limit counts.</p>
 <div class="tape-head"><label>Target price (USDT)<input type="number" id="target-price" required step="any" inputmode="decimal" placeholder="Enter price"></label>
 <label>Within <select id="target-minutes"><option value="5">5 minutes</option><option value="15" selected>15 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option></select></label>
 <button class="primary" type="submit">Check target</button></div><div id="target-out" role="status" aria-live="polite"></div></form></section>
@@ -229,8 +240,47 @@ function updateTape(data){
   }
   drawTape();syncTarget();
 }
-let targetVersion=0, targetSymbol='';
+let targetVersion=0, targetSymbol='', targetExpiry;
+function showTarget(d,out){
+  const pct=x=>x>0&&x<.001?'<0.1%':x<1&&x>.999?'>99.9%':(100*x).toFixed(1)+'%';
+  const note=text=>{const p=document.createElement('p');p.textContent=text;return p;};
+  const heading=document.createElement('strong');
+  const direction=d.target>d.reference_price?'Rise to ':'Fall to ';
+  const price=quantity(d.target)+' USDT';
+  out.replaceChildren();
+  if(d.forecast_method==='already_reached'){
+    out.append(note(d.symbol+' traded at your target of '+price+' at '+stamp(d.reference_at)+'.'));
+    return;
+  }
+  heading.textContent=direction+price+' within '+d.horizon_minutes+' min';
+  const split=document.createElement('div'), yes=document.createElement('strong'), no=document.createElement('strong');
+  split.className='target-split';
+  yes.textContent=pct(d.forecast_probability)+' reach';
+  no.textContent=pct(d.forecast_miss_probability)+' miss';
+  split.append(yes,no);
+  const bar=document.createElement('div'), fill=document.createElement('div');
+  bar.className='target-bar';fill.style.width=(d.forecast_probability*100)+'%';bar.append(fill);
+  const details=document.createElement('details'), summary=document.createElement('summary');
+  summary.textContent='How this estimate performed';
+  details.append(summary,note('The estimate uses seven days of Binance highs and lows. It gives more weight to periods with similar price movement over the preceding hour. Sparse matches lean toward the weekly rate.'));
+  const v=d.validation;
+  if(v){
+    const comparison=v.brier_score<v.baseline_brier_score?'lower than':v.brier_score>v.baseline_brier_score?'higher than':'equal to';
+    details.append(note('In '+v.samples+' historical checks, forecast error was '+comparison+' the simple rate using earlier windows. Each check used only data available before that window.'),
+      row('Brier score · lower is better',v.brier_score.toFixed(4)),row('Simple rate score',v.baseline_brier_score.toFixed(4)));
+  }
+  details.append(note('Completed windows from '+stamp(d.history_start)+' to '+stamp(d.history_end)+'. The replay uses candle opens. A live check may start between candles.'));
+  out.append(heading,split,bar,note('From '+quantity(d.reference_price)+' USDT on Binance · '+stamp(d.reference_at)+' → '+stamp(d.expires_at)),
+    note('The same move occurred in '+d.touches+' of '+d.samples+' historical windows ('+pct(d.touch_frequency)+').'));
+  if(Math.min(d.touches,d.samples-d.touches)<5)out.append(note('Very few examples of one outcome. Treat this estimate as uncertain.'));
+  else if(d.volatility_match_weight<20)out.append(note('Few periods matched the latest volatility. The weekly rate carries more weight here.'));
+  if(v&&v.brier_score>v.baseline_brier_score)out.append(note('The simple historical rate had lower error in this replay.'));
+  out.append(details);
+  const duration=Date.parse(d.expires_at)-Date.parse(d.calculated_at);
+  targetExpiry=setTimeout(()=>{out.replaceChildren(note('This estimate has expired. Check again for a new starting price.'));},Math.max(0,duration));
+}
 function resetTarget(){
+  clearTimeout(targetExpiry);
   targetVersion++;
   el('target-out').textContent='';
   el('target-form').querySelector('button').disabled=false;
@@ -248,19 +298,14 @@ el('target-form').onsubmit=async event=>{
   event.preventDefault();
   const target=el('target-price').valueAsNumber, out=el('target-out');
   if(!(Number.isFinite(target)&&target>0)){out.textContent='Enter a price greater than zero.';return;}
+  clearTimeout(targetExpiry);
   const version=++targetVersion, button=el('target-form').querySelector('button');
   const query=new URLSearchParams({symbol:targetSymbol,target:String(target),minutes:el('target-minutes').value});
   button.disabled=true;out.textContent='Checking completed price windows…';
   try{
     const d=await api('/api/market/target-frequency?'+query,undefined,28000);
     if(version!==targetVersion)return;
-    const pct=x=>(100*x).toFixed(1)+'%';
-    out.replaceChildren(row('Reached within '+d.horizon_minutes+' min',pct(d.touch_frequency)),
-      row('Did not reach',pct(d.miss_frequency)),row('Historical windows',d.touches+' of '+d.samples+' reached'));
-    const note=document.createElement('p');
-    note.textContent=d.symbol+' from '+num(d.reference_price)+' USDT ('+d.reference_source+', '+stamp(d.reference_at)+'). '+
-      'Binance five-minute highs and lows, '+stamp(d.history_start)+' – '+stamp(d.history_end)+'. Historical frequency; future market conditions can differ.';
-    out.append(note);
+    showTarget(d,out);
   }catch(error){if(version===targetVersion)out.textContent='Estimate unavailable. '+error.message;}
   finally{if(version===targetVersion)button.disabled=false;}
 };

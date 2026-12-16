@@ -1,10 +1,15 @@
-"""Historical touch frequencies from non-overlapping completed Binance spot windows."""
+"""Price-touch forecasts from completed, disjoint Binance spot windows."""
 import asyncio
+from collections import defaultdict
 from datetime import timedelta
-from math import isfinite
+from math import floor, isfinite, log, log2, sqrt
 
 from project_invest.domain.clock import utc_now
 from project_invest.providers.base import MarketDataProviderError
+
+WEEK_BARS = 7 * 24 * 12
+BAR = timedelta(minutes=5)
+MIN_WINDOWS = 30
 
 
 class TargetHistory:
@@ -19,46 +24,123 @@ class TargetHistory:
             cached = self.cache.get(symbol)
             if cached and cached[0] == bucket:
                 return cached[1]
-            bars = await self.provider.fetch_candles(symbol, "5m", 2016)
-            if not bars or int(bars[-1].timestamp.timestamp()) // 300 != bucket - 1:
+            bars = await self.provider.fetch_candles(symbol, "5m", WEEK_BARS)
+            # A request can straddle the exchange boundary while paging history.
+            bucket = int(utc_now().timestamp()) // 300
+            if not bars or bars[-1].timestamp.timestamp() != (bucket - 1) * 300:
                 raise MarketDataProviderError("Waiting for the latest completed Binance five-minute candle.")
+            # A short or malformed provider response must not poison the next
+            # five minutes of checks. Only cache a complete, verified week.
+            if len(_series(bars, symbol, bars[-1].timestamp + BAR)) != WEEK_BARS:
+                raise MarketDataProviderError("Binance returned an incomplete week. Try again shortly.")
             self.cache[symbol] = bucket, bars
             return bars
 
 
-def target_frequency(bars, symbol, price, target, minutes, as_of):
-    step = minutes // 5
-    width = minutes * 60
+def _volatility_groups(series, start):
+    """Interpolate between adjacent log2 volatility bands using only the preceding hour."""
+    squared = 0.0
+    for stamp in range(start - 3600, start, 300):
+        bar = series.get(stamp)
+        if bar is None:
+            return ()
+        squared += (log(bar.close) - log(bar.open)) ** 2
+    # One band per doubling of realized volatility, floored at one basis point.
+    level = log2(max(1.0, 10000 * sqrt(squared)))
+    lower = floor(level)
+    fraction = level - lower
+    return ((lower, 1 - fraction), (lower + 1, fraction))
+
+
+class _TouchModel:
+    def __init__(self):
+        self.hits = 0
+        self.count = 0
+        self.by_band = defaultdict(float)
+        self.hits_by_band = defaultdict(float)
+
+    def probability(self, groups):
+        # A half-count on each outcome avoids certainty from a finite sample.
+        base = (self.hits + 0.5) / (self.count + 1)
+        weight = sum(self.by_band[key] * w for key, w in groups)
+        hits = sum(self.hits_by_band[key] * w for key, w in groups)
+        # Pool sparse volatility bands with the unconditional rate.
+        return (hits + 20 * base) / (weight + 20), weight
+
+    def observe(self, groups, hit):
+        self.count += 1
+        self.hits += hit
+        for key, weight in groups:
+            self.by_band[key] += weight
+            self.hits_by_band[key] += weight * hit
+
+
+def _series(bars, symbol, as_of):
     series = {}
+    earliest = int(as_of.timestamp()) // 300 * 300 - WEEK_BARS * 300
     for bar in bars:
+        if bar.timestamp.utcoffset() is None:
+            continue
         ts = bar.timestamp.timestamp()
         if (bar.symbol != symbol or bar.data_source != "binance_public_spot" or ts % 300
-                or bar.timestamp + timedelta(minutes=5) > as_of
+                or ts < earliest or bar.timestamp + BAR > as_of
                 or not all(isfinite(p) and p > 0 for p in (bar.open, bar.high, bar.low, bar.close))
                 or not bar.low <= min(bar.open, bar.close) <= max(bar.open, bar.close) <= bar.high):
             continue
-        stamp = int(ts)
-        if stamp in series:
+        if ts in series:
             raise MarketDataProviderError("Duplicate historical candle.")
-        series[stamp] = bar
-    hits = samples = 0
+        series[int(ts)] = bar
+    return series
+
+
+def target_frequency(bars, symbol, price, target, minutes, as_of, *, require_week=False):
+    if minutes not in (5, 15, 30, 60) or as_of.utcoffset() is None:
+        raise ValueError("Expected a supported horizon and timezone-aware reference.")
+    if not all(isfinite(p) and p > 0 for p in (price, target)):
+        raise ValueError("Expected finite positive prices.")
+    series = _series(bars, symbol, as_of)
+    if require_week and len(series) != WEEK_BARS:
+        raise MarketDataProviderError("Complete seven-day Binance history is unavailable. Try again shortly.")
+    width = minutes * 60
+    model = _TouchModel()
     first = last = None
+    score = baseline = 0.0
+    ratio = target / price
     for start in sorted(k for k in series if k % width == 0):
-        window = [series.get(start + i * 300) for i in range(step)]
+        window = [series.get(stamp) for stamp in range(start, start + width, 300)]
         if any(bar is None for bar in window):
             continue
         opening = window[0].open
         if target >= price:
-            touched = max(bar.high for bar in window) / opening >= target / price
+            touched = max(bar.high for bar in window) / opening >= ratio
         else:
-            touched = min(bar.low for bar in window) / opening <= target / price
-        hits += int(touched)
-        samples += 1
+            touched = min(bar.low for bar in window) / opening <= ratio
+        groups = _volatility_groups(series, start)
+        if model.count >= MIN_WINDOWS:
+            # Predict, score, then update. The outcome is never a predictor.
+            estimate, _ = model.probability(groups)
+            score += (estimate - touched) ** 2
+            baseline += (model.hits / model.count - touched) ** 2
+        model.observe(groups, touched)
         first = first or window[0].timestamp
-        last = window[-1].timestamp + timedelta(minutes=5)
-    if samples < 30:
+        last = window[-1].timestamp + BAR
+    if model.count < MIN_WINDOWS:
         raise MarketDataProviderError("Fewer than 30 complete historical windows are available.")
-    return {"symbol": symbol, "reference_price": price, "reference_at": as_of,
-            "target": target, "horizon_minutes": minutes, "touches": hits, "samples": samples,
-            "touch_frequency": hits / samples, "miss_frequency": (samples - hits) / samples,
-            "history_start": first, "history_end": last, "history_source": "binance_public_spot"}
+    completed_at = int(as_of.timestamp()) // 300 * 300
+    probability, support = model.probability(_volatility_groups(series, completed_at))
+    checked = model.count - MIN_WINDOWS
+    method = "volatility" if support else "pooled"
+    if target == price:
+        probability, method = 1.0, "already_reached"
+    return {
+        "symbol": symbol, "reference_price": price, "reference_at": as_of,
+        "expires_at": as_of + timedelta(minutes=minutes), "target": target, "horizon_minutes": minutes,
+        "touches": model.hits, "samples": model.count, "touch_frequency": model.hits / model.count,
+        "miss_frequency": (model.count - model.hits) / model.count,
+        "history_start": first, "history_end": last, "history_source": "binance_public_spot",
+        "forecast_method": method, "forecast_probability": probability, "forecast_miss_probability": 1 - probability,
+        "volatility_match_weight": support,
+        "validation": None if not checked or target == price else {
+            "samples": checked, "brier_score": score / checked, "baseline_brier_score": baseline / checked,
+        },
+    }

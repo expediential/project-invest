@@ -42,8 +42,8 @@ def test_skips_gaps_unfinished_windows_and_wrong_sources():
 
 
 def test_history_coalesces_fetches_and_checks_latest_completed_bar(monkeypatch):
-    candles = bars(60)
-    now = START + timedelta(minutes=300)
+    candles = bars(2016)
+    now = START + timedelta(days=7)
     monkeypatch.setattr("project_invest.services.target_frequency.utc_now", lambda: now)
     class Provider:
         calls = 0
@@ -53,8 +53,12 @@ def test_history_coalesces_fetches_and_checks_latest_completed_bar(monkeypatch):
     provider = Provider()
     cache = TargetHistory(provider)
     async def check():
+        missing = candles.pop(1)
+        with pytest.raises(MarketDataProviderError, match="incomplete week"):
+            await cache.candles(PAIR)
+        candles.insert(1, missing)
         await asyncio.gather(cache.candles(PAIR), cache.candles(PAIR))
-        assert provider.calls == 1
+        assert provider.calls == 2
     asyncio.run(check())
     now += timedelta(minutes=5)
     with pytest.raises(MarketDataProviderError, match="latest completed"):
