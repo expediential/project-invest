@@ -13,7 +13,15 @@ The API must remain running. The stock launcher uses Yahoo and the crypto launch
 
 ## Will it reach my price?
 
-Select BTC, ETH or SOL in **Price history**, enter a target in USDT and choose 5, 15, 30 or 60 minutes. A touch in either direction counts even if the price reverses before the deadline. A target equal to the starting trade is already reached. The read-only estimate expires at the displayed time.
+Select BTC, ETH or SOL in **Price history**, enter a target in USDT and choose 5, 15, 30 or 60 minutes. A touch in either direction counts even if the price reverses before the deadline. A target equal to the starting trade is already reached and excluded from learning. No order is placed.
+
+### How live checks learn
+
+The crypto host records requested forecasts in `target-checks.sqlite3` under its data root. It starts each tracking window on a whole second and checks the interval up to, but excluding, the deadline using [Binance one-second spot candles](https://developers.binance.com/docs/binance-spot-api-docs/rest-api/market-data-endpoints). Only seconds with trades count toward the extremes. A gap, an empty window or an exchange error leaves the result pending for retry. The host resumes pending checks after a restart. Keep the result open to see the verified high, low and verdict, or query `GET /api/market/target-result?forecast_id=<UUID>` with the ID from the original response.
+
+Each combination of pair, time limit and direction learns separately. The first check in an overlapping group contributes to learning. Repeating the same target on the same reference trade returns the original forecast. The learner uses up to 200 prior completed checks. It compares outcomes to the original probabilities, then uses a regularized log-odds correction capped at ±0.2 (at most five percentage points). After 20 results it starts testing the correction without changing displayed odds. It uses the correction only when it has at least 10 completed comparisons and a lower average Brier score. It rechecks that condition for every forecast. These sample sizes and limits are design choices. The history is shared by the host and its phone viewer.
+
+### Historical model
 
 The starting price comes from a Binance spot trade at most 15 seconds old. If the display chart is using another exchange, the calculator requests a separate Binance quote. It requires seven days of completed five-minute Binance candles for the same pair. Historical checks use non-overlapping UTC windows and compare their highs or lows with the percentage change needed from today's reference price.
 

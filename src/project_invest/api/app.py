@@ -38,6 +38,7 @@ from project_invest.services.runtime_monitor import RuntimeMonitor
 from project_invest.services.market_atlas import MarketAtlas
 from project_invest.services.market_quotes import MarketQuoteFeed
 from project_invest.services.target_frequency import TargetHistory, target_frequency
+from project_invest.services.target_memory import TargetMemory
 from project_invest.providers.base import MarketDataProviderError
 from project_invest.providers.binance import BinanceSpotProvider
 from project_invest.providers.spot_quotes import PublicSpotQuotes
@@ -205,7 +206,11 @@ async def lifespan(app: FastAPI):
         app.state.wallet_watch = WalletWatch(container.settings.data_root, public_client)
         provider = getattr(getattr(container, "ingestion", None), "primary_provider", None)
         app.state.target_history = TargetHistory(provider) if isinstance(provider, BinanceSpotProvider) else None
+        app.state.target_memory = None
         if isinstance(provider, BinanceSpotProvider):
+            memory = TargetMemory(container.settings.data_root, provider)
+            app.state.target_memory = memory
+            cleanup.push_async_callback(memory.stop, asyncio.create_task(memory.run()))
             provider = PublicSpotQuotes(provider, public_client)
         app.state.quote_feed = MarketQuoteFeed(
             provider,
@@ -874,11 +879,28 @@ async def market_target_frequency(request: Request, query: Annotated[TargetQuery
             target_frequency, bars, query.symbol, quote.price, query.target, int(query.minutes), quote.observed_at,
             require_week=True,
         )
+        memory = getattr(request.app.state, "target_memory", None)
+        if memory is not None and result["forecast_method"] != "already_reached":
+            market_time = await history.provider.verified_market_time()
+            offset = market_time - _utc_now().timestamp()
+            result = await asyncio.to_thread(memory.record, result, offset)
         return {**result, "reference_source": quote.source, "calculated_at": _utc_now()}
+    except sqlite3.Error as exc:
+        raise HTTPException(503, "Could not save the target check. Please retry.") from exc
     except (MarketDataProviderError, TimeoutError) as exc:
         raise HTTPException(503, str(exc) or "Historical candles timed out. Try again.") from exc
     except (httpx.HTTPError, ValueError, KeyError, IndexError, OverflowError) as exc:
         raise HTTPException(503, "Binance data could not be verified. Try again shortly.") from exc
+
+
+@app.get("/api/market/target-result")
+def market_target_result(request: Request, response: Response, forecast_id: UUID):
+    response.headers["Cache-Control"] = "no-store"
+    memory = getattr(request.app.state, "target_memory", None)
+    result = memory.outcome(str(forecast_id)) if memory else None
+    if result is None:
+        raise HTTPException(404, "Unknown forecast.")
+    return result
 
 
 def _usable_target_quote(quote, symbol, last_close):

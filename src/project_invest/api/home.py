@@ -40,7 +40,7 @@ html[data-view="viewer"] .host-only{display:none!important}:root{color-scheme:da
 <section class="card" id="market-prices" aria-label="Updating market prices"><div class="card-head"><h2>Market prices</h2><span class="pill" id="quote-state">Connecting…</span></div><p id="quote-note">Connecting to your configured market provider…</p><div class="scroll"><table><thead><tr><th>Instrument</th><th>Latest price</th><th>Market time</th><th>Feed status</th></tr></thead><tbody id="quotes"></tbody></table></div><div class="tape-head"><label>Price history <select id="tape-symbol"></select></label><label>Show <select id="tape-window"><option value="0">All samples</option><option value="60">Last minute</option><option value="300">Last 5 minutes</option></select></label><strong id="tape-return"></strong></div><svg id="tape" role="img" aria-label="Observed market price by time" viewBox="0 0 640 156"></svg><p id="tape-caption"></p><p id="quote-updated" role="status"></p>
 <form id="target-form" hidden><h3>Will it reach my price?</h3><p>Check a price above or below the latest Binance trade. A touch at any point within the time limit counts.</p>
 <div class="tape-head"><label>Target price (USDT)<input type="number" id="target-price" required step="any" inputmode="decimal" placeholder="Enter price"></label>
-<label>Within <select id="target-minutes"><option value="5">5 minutes</option><option value="15" selected>15 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option></select></label>
+<label>Within <select id="target-minutes"><option value="5" selected>5 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option></select></label>
 <button class="primary" type="submit">Check target</button></div><div id="target-out" role="status" aria-live="polite"></div></form></section>
 <section class="card"><div class="card-head"><h2>Portfolio history</h2><label>Measure <select id="risk-view"><option value="equity">Paper equity</option><option value="drawdown">Drawdown</option></select></label></div><div class="risk-stats"><span>Latest equity <strong id="risk-equity">—</strong></span><span>Worst observed decline <strong id="risk-loss">—</strong></span></div><svg id="chart" viewBox="0 0 640 180" role="img" aria-label="Portfolio history by observation time"></svg><label class="scrub">Inspect observation <input id="risk-point" type="range" min="0" max="0" value="0" disabled></label><output id="risk-readout" for="risk-point"></output><p id="chart-note">Loading history…</p></section>
 <section class="card bottom" id="latest-decisions"><div class="card-head"><h2>Latest decisions</h2><a href="__DETAILS__">View details ↗</a></div><p>A HOLD is a decision to wait. The reason shows which check or condition prevented a trade.</p><div class="scroll"><table><thead><tr><th>Time</th><th>Instrument</th><th>Decision</th><th>Execution</th><th>Why</th></tr></thead><tbody id="decisions"></tbody></table></div><p id="decision-note"></p></section></div>
@@ -241,8 +241,31 @@ function updateTape(data){
   drawTape();syncTarget();
 }
 let targetVersion=0, targetSymbol='', targetExpiry;
+async function checkOutcome(id,version,out){
+  if(version!==targetVersion)return;
+  out.textContent='Time is up. Checking one-second Binance trades…';
+  try{
+    const d=await api('/api/market/target-result?forecast_id='+encodeURIComponent(id));
+    if(version!==targetVersion)return;
+    if(d.hit!==null){
+      const verdict=document.createElement('strong'), range=document.createElement('p');
+      verdict.textContent=(d.hit?'Reached ':'Did not reach ')+quantity(d.target)+' USDT in '+d.horizon_minutes+' min';
+      range.textContent=d.symbol+' traded between '+quantity(d.low)+' and '+quantity(d.high)+' USDT. Original chance of reaching the target: '+targetPct(d.forecast_probability)+'.';
+      const status=document.createElement('p');
+      status.textContent=d.eligible?'Saved for future estimates.':'Saved for review. An overlapping check already counts toward learning.';
+      out.replaceChildren(verdict,range,status);
+      return;
+    }
+    out.textContent='Waiting for complete Binance data. Missing prices never count as a miss.';
+  }catch(error){
+    if(version!==targetVersion)return;
+    out.textContent='Could not verify the result yet. Retrying…';
+  }
+  targetExpiry=setTimeout(()=>checkOutcome(id,version,out),15000);
+}
+const targetPct=x=>x>0&&x<.001?'<0.1%':x<1&&x>.999?'>99.9%':(100*x).toFixed(1)+'%';
 function showTarget(d,out){
-  const pct=x=>x>0&&x<.001?'<0.1%':x<1&&x>.999?'>99.9%':(100*x).toFixed(1)+'%';
+  const pct=targetPct;
   const note=text=>{const p=document.createElement('p');p.textContent=text;return p;};
   const heading=document.createElement('strong');
   const direction=d.target>d.reference_price?'Rise to ':'Fall to ';
@@ -261,7 +284,7 @@ function showTarget(d,out){
   const bar=document.createElement('div'), fill=document.createElement('div');
   bar.className='target-bar';fill.style.width=(d.forecast_probability*100)+'%';bar.append(fill);
   const details=document.createElement('details'), summary=document.createElement('summary');
-  summary.textContent='How this estimate performed';
+  summary.textContent='How the base estimate performed';
   details.append(summary,note('The estimate uses seven days of Binance highs and lows. It gives more weight to periods with similar price movement over the preceding hour. Sparse matches lean toward the weekly rate.'));
   const v=d.validation;
   if(v){
@@ -270,14 +293,27 @@ function showTarget(d,out){
       row('Brier score · lower is better',v.brier_score.toFixed(4)),row('Simple rate score',v.baseline_brier_score.toFixed(4)));
   }
   details.append(note('Completed windows from '+stamp(d.history_start)+' to '+stamp(d.history_end)+'. The replay uses candle opens. A live check may start between candles.'));
-  out.append(heading,split,bar,note('From '+quantity(d.reference_price)+' USDT on Binance · '+stamp(d.reference_at)+' → '+stamp(d.expires_at)),
+  out.append(heading,split,bar,note('Binance reference: '+quantity(d.reference_price)+' USDT at '+stamp(d.reference_at)),
+    note('Tracking '+stamp(d.forecast_at||d.reference_at)+' → '+stamp(d.expires_at)),
     note('The same move occurred in '+d.touches+' of '+d.samples+' historical windows ('+pct(d.touch_frequency)+').'));
+  if(d.horizon_minutes===5)details.append(note('Five-minute checks use each candle’s high and low. The most recent 15 minutes carry half the weight.'));
+  const l=d.learning;
+  if(l){
+    const progress={collecting:'Learning from live checks · '+l.samples+'/'+l.warmup+' completed',
+      testing:'Testing an adjustment · '+l.trials+'/'+l.trial_minimum+' scored',
+      active:'Adjusted from '+pct(l.base_probability)+' using '+l.samples+' completed checks',
+      base_better:'Keeping the base estimate. The adjustment did not reduce error.'};
+    out.append(note(progress[l.state]));
+    details.append(note('Learning uses non-overlapping checks for this pair, direction and time limit. Each outcome is verified after the deadline, even if you close this page while the host is running.'));
+    if(l.trials>=l.trial_minimum)details.append(row('Live checks · base error',l.base_brier.toFixed(4)),row('Live checks · adjusted error',l.candidate_brier.toFixed(4)));
+  }
   if(Math.min(d.touches,d.samples-d.touches)<5)out.append(note('Very few examples of one outcome. Treat this estimate as uncertain.'));
   else if(d.volatility_match_weight<20)out.append(note('Few periods matched the latest volatility. The weekly rate carries more weight here.'));
   if(v&&v.brier_score>v.baseline_brier_score)out.append(note('The simple historical rate had lower error in this replay.'));
   out.append(details);
   const duration=Date.parse(d.expires_at)-Date.parse(d.calculated_at);
-  targetExpiry=setTimeout(()=>{out.replaceChildren(note('This estimate has expired. Check again for a new starting price.'));},Math.max(0,duration));
+  const version=targetVersion;
+  targetExpiry=setTimeout(()=>checkOutcome(d.forecast_id,version,out),Math.max(0,duration));
 }
 function resetTarget(){
   clearTimeout(targetExpiry);

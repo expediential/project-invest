@@ -6,6 +6,7 @@ import socket
 from tempfile import TemporaryDirectory
 from pathlib import Path
 from typing import Annotated
+from uuid import UUID
 
 import httpx
 import uvicorn
@@ -38,7 +39,7 @@ async def _host_data(client, path, params=None):
     try:
         response = await client.get(path, params=READS[path] if params is None else params, headers={"X-Invest-Viewer": "crypto-v1"},
                                     timeout=25 if path in {"/api/wallets", "/api/market/target-frequency"} else 10)
-        if params is not None and response.headers.get("X-Invest-Viewer") == "crypto-v1" and response.status_code in (422, 503):
+        if params is not None and response.headers.get("X-Invest-Viewer") == "crypto-v1" and response.status_code in (404, 422, 503):
             raise HTTPException(response.status_code, response.json().get("detail", "Estimate unavailable."))
         response.raise_for_status()
         if response.headers.get("X-Invest-Viewer") != "crypto-v1":
@@ -73,6 +74,10 @@ def create_viewer(client: httpx.AsyncClient, password: str) -> FastAPI:
     @app.get("/api/market/target-frequency")
     async def target_frequency(query: Annotated[TargetQuery, Query()]):
         return await _host_data(client, "/api/market/target-frequency", query.model_dump())
+
+    @app.get("/api/market/target-result")
+    async def target_result(forecast_id: UUID):
+        return await _host_data(client, "/api/market/target-result", {"forecast_id": str(forecast_id)})
 
     for path in READS:
         app.add_api_route(path, read, methods=["GET"])

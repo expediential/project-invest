@@ -185,9 +185,27 @@ class BinanceSpotProvider:
                           minimum_quantity=Decimal(filters["LOT_SIZE"]["minQty"]),
                           minimum_notional=Decimal(filters.get("NOTIONAL", filters.get("MIN_NOTIONAL", {})).get("minNotional", "0")))
 
+    async def target_extremes(self, symbol, start, end):
+        """Only traded prices in the exact half-open interval can settle a target."""
+        instrument = await self._verified_instrument(symbol)
+        now = datetime.fromtimestamp(await self.verified_market_time(), timezone.utc)
+        if start.microsecond or end.microsecond or end <= start or end > now:
+            raise MarketDataProviderError("Waiting for the complete target window.")
+        bars = await self.history(instrument, "1s", start, end, now=now)
+        cursor = start
+        for bar in bars:
+            if bar.open_time != cursor or bar.available_at != cursor + timedelta(seconds=1):
+                raise MarketDataIntegrityError("Gap in target window.")
+            cursor = bar.available_at
+        trades = [bar for bar in bars if bar.volume > 0]
+        if cursor != end or not trades:
+            raise MarketDataIntegrityError("Incomplete target window or no recorded trades.")
+        return min(bar.low for bar in trades), max(bar.high for bar in trades)
+
     async def history(self, instrument: Instrument, interval: str, start: datetime, end: datetime,
                       now: datetime | None = None) -> list[HistoricalBar]:
-        step = RESOLUTIONS[interval] * 1000
+        # One-second candles are for settlement only, outside the research resolutions.
+        step = 1000 if interval == "1s" else RESOLUTIONS[interval] * 1000
         cursor, stop = int(start.timestamp() * 1000), int(end.timestamp() * 1000)
         cutoff = int((now or utc_now()).timestamp() * 1000)
         bars = {}
