@@ -1,0 +1,71 @@
+"""Replay prespecified price targets on 28 days of archived five-minute Binance candles."""
+import argparse
+import asyncio
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
+from statistics import fmean
+
+from pydantic import TypeAdapter
+
+from project_invest.domain.instruments import HistoricalBar
+from project_invest.domain.models import Candle
+from project_invest.providers.binance import BinanceSpotProvider
+from project_invest.services.target_frequency import BAR, WEEK_BARS, target_frequency
+
+
+def replay(bars, symbol):
+    if len(bars) != 4 * WEEK_BARS or any(
+        left.available_at != right.open_time or left.available_at - left.open_time != BAR
+        for left, right in zip(bars, bars[1:])
+    ) or bars[-1].available_at - bars[-1].open_time != BAR:
+        raise ValueError("Replay needs exactly four uninterrupted weeks of five-minute candles.")
+    candles = [Candle(symbol=symbol, timestamp=b.open_time, data_source=BinanceSpotProvider.name,
+                      open=b.open, high=b.high, low=b.low, close=b.close, volume=b.volume) for b in bars]
+    # Sample every six hours. Every forecast sees only the preceding seven days.
+    for i in range(WEEK_BARS, len(candles), 72):
+        origin = candles[i]
+        history = candles[i-WEEK_BARS:i]
+        for minutes in (5, 15, 30, 60):
+            future = candles[i:i+minutes//5]
+            for bps in (-50, -20, 20, 50):
+                target = origin.open * (1 + bps / 10000)
+                result = target_frequency(history, symbol, origin.open, target, minutes, origin.timestamp)
+                hit = (max(b.high for b in future) >= target if bps > 0
+                       else min(b.low for b in future) <= target)
+                yield minutes, (result["forecast_probability"] - hit)**2, (result["touch_frequency"] - hit)**2
+
+
+async def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--start", default="2026-11-01", help="First UTC date, YYYY-MM-DD")
+    parser.add_argument("--cache", type=Path, help="Read verified provider history saved by this script")
+    args = parser.parse_args()
+    start = datetime.strptime(args.start, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    end = start + timedelta(days=28)
+    provider = BinanceSpotProvider()
+    scores = defaultdict(list)
+    for base in ("BTC", "ETH", "SOL"):
+        symbol = base + "/USDT"
+        path = args.cache / f"{base}-{args.start}.json" if args.cache else None
+        if path and path.is_file():
+            bars = TypeAdapter(list[HistoricalBar]).validate_json(path.read_bytes())
+        else:
+            bars = await provider.history(await provider.instrument(symbol), "5m", start, end)
+            if path:
+                path.parent.mkdir(exist_ok=True, parents=True)
+                path.write_text(json.dumps([b.model_dump(mode="json") for b in bars]))
+        if not bars or bars[0].open_time != start or bars[-1].available_at != end:
+            raise ValueError("Requested dates are incomplete.")
+        for minutes, forecast, baseline in replay(bars, symbol):
+            for group in (symbol, f"{minutes}m", "overall"):
+                scores[group].append((forecast, baseline))
+        print(symbol, "complete", flush=True)
+    for group, errors in scores.items():
+        print(group, len(errors), "Brier", round(fmean(e[0] for e in errors), 6),
+              "original", round(fmean(e[1] for e in errors), 6))
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

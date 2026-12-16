@@ -11,6 +11,30 @@ PROJECT_INVEST_MARKET_QUOTE_MAX_SYMBOLS=12
 
 The API must remain running. The stock launcher uses Yahoo and the crypto launcher uses public Binance spot data. Restart the old launcher after updating, then open the overview. The quote panel also works in API-only mode; that does not secretly start trading workers.
 
+## Will it reach my price?
+
+Select BTC, ETH or SOL in **Price history**, enter a target in USDT and choose 5, 15, 30 or 60 minutes. A touch in either direction counts even if the price reverses before the deadline. A target equal to the starting trade is already reached. The read-only estimate expires at the displayed time.
+
+The starting price comes from a Binance spot trade at most 15 seconds old. If the display chart is using another exchange, the calculator requests a separate Binance quote. It requires seven days of completed five-minute Binance candles for the same pair. Historical checks use non-overlapping UTC windows and compare their highs or lows with the percentage change needed from today's reference price.
+
+The model measures recent volatility as the square root of the sum of squared open-to-close log returns across the preceding twelve five-minute bars. It gives more weight to windows preceded by similar volatility. Matches interpolate between adjacent bands spaced a factor of two apart. The model adds 20 observations at the smoothed weekly rate to limit the influence of small groups. The smoothing adds half a hit and half a miss to the historical counts. These are project choices. The underlying idea of estimating volatility from intraday returns is described in [Andersen et al., Modeling and Forecasting Realized Volatility](https://www.nber.org/papers/w8160).
+
+**How this estimate performed** scores each window after the first 30 using only earlier observations. The Brier score averages the squared difference between the probability and the outcome, where a touch is 1 and a miss is 0. Lower scores indicate less error. The comparison uses the unweighted hit rate through each previous window. These checks start at candle boundaries. A live target can start between boundaries, and changing volatility can shift the odds. [Rolling forecast evaluation](https://otexts.com/fpptr/tscv.html) · [Gneiting and Raftery, Strictly Proper Scoring Rules](https://www.tandfonline.com/doi/abs/10.1198/016214506000001437)
+
+Run `python scripts/replay_targets.py --start 2026-11-01` to check a separate 28-day period using public Binance data. Every six hours after the first week, the script tests moves of ±0.2% and ±0.5% across all four horizons using the preceding week of data. It reports errors by pair and horizon. The 4,032 forecasts share 84 start times, so the results are correlated.
+
+The two replays below used identical settings on BTC/USDT, ETH/USDT and SOL/USDT. Each horizon covers 1,008 target checks per period. The first seven days of each period supplied the initial history.
+
+| Horizon | Oct 1–28, 2026 simple rate | Oct model | Nov 1–28, 2026 simple rate | Nov model |
+| --- | ---: | ---: | ---: | ---: |
+| 5 minutes | 0.048135 | 0.047616 | 0.092756 | 0.092202 |
+| 15 minutes | 0.104567 | 0.100271 | 0.150254 | 0.145689 |
+| 30 minutes | 0.152122 | 0.147058 | 0.192118 | 0.184894 |
+| 60 minutes | 0.190103 | 0.183150 | 0.208777 | 0.201232 |
+| All horizons | 0.123732 | 0.119524 | 0.160976 | 0.156004 |
+
+The largest reduction in mean squared probability error occurred at 60 minutes in both replays. The five-minute difference was small. These comparisons cover the sampled start times and target distances. Live performance can differ, especially for targets with very few historical touches.
+
 ## What the prices mean
 
 - Yahoo: the chart response's regular-session price, currency, and market timestamp. Provider session metadata distinguishes open and closed sessions. These quotes may be delayed and are not an exchange tick-for-tick feed.
