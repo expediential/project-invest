@@ -35,6 +35,14 @@ Run `python scripts/replay_targets.py --five-only --start 2026-09-01` to compare
 | Sep 1–28, 2026 (check) | 0.102650 | 0.101014 |
 | Nov 1–28, 2026 (check) | 0.138225 | 0.136151 |
 
+Run `python scripts/replay_targets.py --learning --start 2026-09-01` to isolate the effect of learning. Starting from an empty history, it issues one forecast in each direction every ten minutes, cycling through 0.1%, 0.2% and 0.5% distances. This leaves five minutes for settlement before the next check. It compares the displayed prediction, including any adjustment, to the unadjusted range model at exactly the same times. These candle-aligned tests use 18,144 forecasts per period. Actual user choices and mid-candle starts may yield different results.
+
+| UTC dates | Base Brier | With learning |
+| --- | ---: | ---: |
+| Sep 1–28, 2026 | 0.100342 | 0.099774 |
+| Oct 1–28, 2026 | 0.095398 | 0.094469 |
+| Nov 1–28, 2026 | 0.134618 | 0.133849 |
+
 **How this estimate performed** scores each window after the first 30 using only earlier observations. The Brier score averages the squared difference between the probability and the outcome, where a touch is 1 and a miss is 0. Lower scores indicate less error. The comparison uses the unweighted hit rate through each previous window. These checks start at candle boundaries. A live target can start between boundaries, and changing volatility can shift the odds. [Rolling forecast evaluation](https://otexts.com/fpptr/tscv.html) · [Gneiting and Raftery, Strictly Proper Scoring Rules](https://www.tandfonline.com/doi/abs/10.1198/016214506000001437)
 
 Run `python scripts/replay_targets.py --start 2026-11-01` to check a separate 28-day period using public Binance data. Every six hours after the first week, the script tests moves of ±0.2% and ±0.5% across all four horizons using the preceding week of data. It reports errors by pair and horizon. The 4,032 forecasts share 84 start times, so the results are correlated.

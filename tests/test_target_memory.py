@@ -88,6 +88,17 @@ def test_worse_adjustments_never_override_the_base():
     assert p == .4 and candidate < p and info["state"] == "base_better"
 
 
+def test_learning_replay_separates_directions_and_scores_before_learning():
+    from scripts.replay_targets import WEEK_BARS, replay_five
+
+    bars = [SimpleNamespace(open_time=START + timedelta(minutes=5*i), open=100, low=99,
+                            high=101, close=100) for i in range(WEEK_BARS + 64)]
+    scores = list(replay_five(bars, learning=True))
+    assert len(scores) == 64
+    assert all(predicted == base for _, predicted, base in scores[:60])
+    assert all(predicted < base for _, predicted, base in scores[60:])
+
+
 def test_window_never_starts_before_either_clock(tmp_path, monkeypatch):
     now = START + SECOND * .8
     monkeypatch.setattr("project_invest.services.target_memory.utc_now", lambda: now)
