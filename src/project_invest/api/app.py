@@ -207,6 +207,7 @@ async def lifespan(app: FastAPI):
         app.state.wallet_watch = WalletWatch(container.settings.data_root, public_client)
         provider = getattr(getattr(container, "ingestion", None), "primary_provider", None)
         app.state.target_history = TargetHistory(provider) if isinstance(provider, BinanceSpotProvider) else None
+        app.state.minute_history = TargetHistory(provider, minute_bars=True) if app.state.target_history else None
         app.state.target_memory = None
         app.state.automatic_targets = None
         if isinstance(provider, BinanceSpotProvider):
@@ -870,19 +871,38 @@ async def market_target_frequency(request: Request, query: Annotated[TargetQuery
     if history is None or query.symbol not in feed.symbols:
         raise HTTPException(422, "Select a configured Binance spot pair.")
     try:
-        bars = await asyncio.wait_for(history.candles(query.symbol), timeout=20)
+        custom = query.start_at is not None
+        step = timedelta(minutes=1 if custom else 5)
+        if custom:
+            now = _utc_now()
+            minutes = int((query.end_at - query.start_at).total_seconds() / 60)
+            if query.end_at <= now:
+                low, high, final = await asyncio.wait_for(history.provider.target_extremes(
+                    query.symbol, query.start_at, query.end_at), timeout=20)
+                return {"actual": True, "symbol": query.symbol, "target": query.target, "low": low, "high": high,
+                        "final_price": final, "forecast_at": query.start_at, "expires_at": query.end_at}
+            if query.start_at <= now:
+                raise HTTPException(422, "This window is already underway. Choose a future start or a completed window.")
+            if query.end_at > now + timedelta(hours=4):
+                raise HTTPException(422, "Choose an end time within the next four hours.")
+            history = request.app.state.minute_history
+        else:
+            minutes = int(query.minutes)
+        bars = await asyncio.wait_for(history.candles(query.symbol), timeout=45 if custom else 20)
         if not bars:
             raise HTTPException(503, "Waiting for completed Binance candles.")
-        last_close = bars[-1].timestamp + timedelta(minutes=5)
+        last_close = bars[-1].timestamp + step
         quote = feed.quotes.get(query.symbol)
         if not _usable_target_quote(quote, query.symbol, last_close) or query.symbol in feed.errors:
             # The display feed may be using another exchange during failover.
             quote = await asyncio.wait_for(history.provider.fetch_quote(query.symbol), timeout=3)
-        if not _usable_target_quote(quote, query.symbol, last_close):
+        if not _usable_target_quote(quote, query.symbol, last_close) or quote.observed_at >= last_close + step:
             raise HTTPException(503, "Waiting for a recent Binance trade for this pair.")
+        if custom and query.start_at <= max(quote.observed_at, _utc_now()):
+            raise HTTPException(422, "The start passed while loading data. Choose a later start.")
         result = await asyncio.to_thread(
-            target_frequency, bars, query.symbol, quote.price, query.target, int(query.minutes), quote.observed_at,
-            require_week=True, mode=query.mode,
+            target_frequency, bars, query.symbol, quote.price, query.target, minutes, quote.observed_at,
+            require_week=True, mode=query.mode, start_at=query.start_at,
         )
         memory = getattr(request.app.state, "target_memory", None)
         if memory is not None and result["forecast_method"] != "already_reached":

@@ -191,10 +191,14 @@ class BinanceSpotProvider:
         now = datetime.fromtimestamp(await self.verified_market_time(), timezone.utc)
         if start.microsecond or end.microsecond or end <= start or end > now:
             raise MarketDataProviderError("Waiting for the complete target window.")
-        bars = await self.history(instrument, "1s", start, end, now=now)
+        # Whole-minute boundaries need no partial candles. Off-grid checks
+        # still use every second so no pre-window trades are included.
+        aligned = start.second == end.second == 0
+        step = timedelta(seconds=60 if aligned else 1)
+        bars = await self.history(instrument, "1m" if aligned else "1s", start, end, now=now)
         cursor = start
         for bar in bars:
-            if bar.open_time != cursor or bar.available_at != cursor + timedelta(seconds=1):
+            if bar.open_time != cursor or bar.available_at != cursor + step:
                 raise MarketDataIntegrityError("Gap in target window.")
             cursor = bar.available_at
         trades = [bar for bar in bars if bar.volume > 0]

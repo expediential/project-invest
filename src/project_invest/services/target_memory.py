@@ -101,10 +101,17 @@ class TargetMemory:
         stamp = result["reference_at"]
         closing_price = result.get("mode") == "close"
         model = CLOSE if closing_price else MODEL
-        cohort = model, symbol, minutes, int(closing_price or target > ref)
+        if result.get("start_at") is not None:
+            # Minute-resolution delayed forecasts have a different event distribution.
+            model += f"-delay-{result['lead_minutes']}"
+        cohort = model, symbol, minutes, int(closing_price or target >= ref)
         host_time = utc_now().timestamp()
         now = host_time + market_offset
         start = automatic_start or int(max(host_time, now, stamp.timestamp())) + 1
+        if result.get("start_at") is not None:
+            start = int(result["start_at"].timestamp())
+            if start <= max(host_time, now):
+                raise MarketDataProviderError("The selected window has started. Choose a later start.")
         if not -1 <= now - stamp.timestamp() <= 15 or start <= max(host_time, now):
             raise MarketDataProviderError("Refresh the Binance starting trade.")
         old = db.execute("""SELECT * FROM forecasts WHERE model=? AND symbol=? AND minutes=?
@@ -120,7 +127,8 @@ class TargetMemory:
             WHERE model=? AND symbol=? AND minutes=? AND upward=? AND eligible=1
             AND resolved<=? AND deadline<=? ORDER BY start DESC LIMIT 200""", (*cohort, host_time, now)).fetchall()
         eligible = not db.execute("""SELECT 1 FROM forecasts WHERE model=? AND symbol=? AND minutes=?
-            AND upward=? AND eligible=1 AND deadline>? LIMIT 1""", (*cohort, start)).fetchone()
+            AND upward=? AND eligible=1 AND deadline>? AND start<? LIMIT 1""",
+                                  (*cohort, start, start + minutes * 60)).fetchone()
         base = result["forecast_probability"]
         probability, candidate, info = calibrate(base, rows)
         key = str(uuid4())
