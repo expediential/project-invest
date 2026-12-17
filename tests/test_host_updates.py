@@ -124,8 +124,9 @@ def test_switch_holds_all_gates_and_defers_active_work(tmp_path):
         pass
 
 
-@pytest.mark.parametrize("fail", [False, True])
+@pytest.mark.parametrize("fail", [False, "startup", "handoff"])
 def test_managed_handoff_and_startup_fallback(tmp_path, monkeypatch, fail):
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
     args = ["launch", "--auto-update", "--compute", "cuda", "--port", "8888"]
     launches = []
@@ -147,20 +148,32 @@ def test_managed_handoff_and_startup_fallback(tmp_path, monkeypatch, fail):
             self.first = True
             if self.rev == NEXT:
                 assert env["PYTHONPATH"].startswith(str(tmp_path))
-            if fail and self.rev == NEXT:
+            if fail == "startup" and self.rev == NEXT:
                 self.returncode = 1
             else:
                 (self.channel / "ready").touch()
 
         def poll(self):
             if self.returncode is None and not self.first:
-                self.returncode = releases.RESTART if (self.channel / "switch").exists() else 0
+                if (self.channel / "switch").exists():
+                    self.returncode = 1 if fail == "handoff" else releases.RESTART
+                else:
+                    self.returncode = 0
             self.first = False
             return self.returncode
 
     monkeypatch.setattr(host.subprocess, "Popen", Child)
-    assert host.run_host(args) == 0
-    assert launches == ([BASE, NEXT, BASE] if fail else [BASE, NEXT])
+    assert host.run_host(args) == (1 if fail == "handoff" else 0)
+    report = tmp_path / "runtime/last-host-failure.txt"
+    if fail:
+        assert launches == ([BASE] if fail == "handoff" else [BASE, NEXT, BASE])
+        details = report.read_text(encoding="utf-8")
+        revision = BASE if fail == "handoff" else NEXT
+        assert details.endswith(f"{revision[:12]} {fail} failed (exit 1)\n")
+        assert "test-only" not in details
+    else:
+        assert launches == [BASE, NEXT]
+        assert not report.exists()
 
 
 def test_dashboard_reload_is_versioned_and_preserves_active_edits(monkeypatch):

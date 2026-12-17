@@ -1,5 +1,6 @@
 """Keep the parent alive across coordinated API, worker and viewer restarts."""
 from contextlib import ExitStack
+from datetime import datetime, timezone
 import os
 from pathlib import Path
 import signal
@@ -18,6 +19,20 @@ POLL_SECONDS = 300
 
 def notice(message):
     print(f"Host updates | {message}", flush=True)
+
+
+def _record_failure(revision, phase, exit_code):
+    # A Windows launch window may close immediately on failure. Record only
+    # supervisor metadata, never child output (which includes viewer logins).
+    timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    detail = f"{revision[:12]} {phase} failed (exit {exit_code})"
+    notice(detail)
+    try:
+        path = Path("runtime/last-host-failure.txt")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"{timestamp} {detail}\n", encoding="utf-8")
+    except OSError:
+        notice("could not save the host failure report")
 
 
 def update_channel():
@@ -127,6 +142,7 @@ def run_host(args, offline=False):
                     notice("could not launch the new version, restoring the previous version")
                     continue
                 ready = False
+                timed_out = False
                 started = time.monotonic()
                 due = started
                 while child.poll() is None and not stopping:
@@ -138,6 +154,7 @@ def run_host(args, offline=False):
                         notice(f"online {active.revision[:10]}")
                     if not ready and pending and time.monotonic() - started > 120:
                         notice("new release did not become ready, requesting recovery")
+                        timed_out = True
                         (channel / "stop").touch()
                         try:
                             child.wait(timeout=20)
@@ -157,12 +174,17 @@ def run_host(args, offline=False):
                 if stopping:
                     break
                 if not ready and pending:
+                    phase = "startup timeout" if timed_out else "startup"
+                    _record_failure(trial.revision, phase, child.returncode)
                     rejected = pending.revision
                     pending.close()
                     pending = None
                     notice("startup failed, returning to the last running code")
                     continue
                 if child.returncode != RESTART or not pending:
+                    if child.returncode:
+                        phase = "handoff" if pending else ("running" if ready else "startup")
+                        _record_failure(trial.revision, phase, child.returncode)
                     return child.returncode
     except KeyboardInterrupt:
         pass

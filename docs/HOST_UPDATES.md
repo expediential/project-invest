@@ -18,6 +18,7 @@ A new host can launch from the updated checkout directly. For a development sess
 - A new version waits until research, paper checks and local queued work have released their locks. The supervisor then restarts the API, workers and managed phone viewer with the same options. Expect a short interruption. A failed startup before readiness falls back to the previous code. This cannot reverse database migrations. The outer update manager and shell scripts themselves change on the next manual checkout upgrade.
 - The terminal shows the running revision. The dashboard checks `/api/runtime/release` every 30 seconds and refreshes when the revision changes. If you've edited a field, use the offered reload button when ready. A quick Cloudflare tunnel gets a new URL and login on restart. For a stable hostname use an approved named tunnel protected by Cloudflare Access.
 - The terminal must remain open. Each installation has its own data and learning history. Updating two machines does not copy account data or join their workers.
+- If the terminal closes unexpectedly, check `runtime/last-host-failure.txt` for the most recent supervised failure. It records the UTC time, revision, stage and exit status without saving terminal output or viewer credentials. Check the timestamp because a later successful run leaves this report in place.
 
 ## Managed Cosmos job
 
