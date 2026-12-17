@@ -13,17 +13,36 @@ The API must remain running. The stock launcher uses Yahoo and the crypto launch
 
 ## Will it reach my price?
 
-Select BTC, ETH or SOL in **Price history**, enter a target in USDT and choose 5, 15, 30 or 60 minutes. A touch in either direction counts even if the price reverses before the deadline. A target equal to the starting trade is already reached and excluded from learning. No order is placed.
+Run `run-crypto.cmd` and leave the terminal running. For each configured BTC, ETH and SOL spot pair the host automatically checks three events every five minutes, even with the browser closed. It predicts the final price relative to the reference trade and separately checks upper and lower barriers at distances cycling through 0.1%, 0.2% and 0.5%. The cards show fixed predictions made before each window. **Targets & results** includes the last scored close and the average squared error for up to 200 recent closes across model versions. No order is placed.
+
+Select BTC, ETH or SOL in **Price history** and enter a USDT price. Choose **At the end** for the probability that the final trade is at or above the target versus below it. **Any time in the window** checks whether the high reached an upper target or the low reached a lower one, including reversals. A target equal to the latest trade is already reached only for an immediate touch check.
+
+Choose a preset duration or **From / to**. Times use the browser's local timezone, with the start included and end excluded. Choose 1–120 whole minutes. Completed windows show actual Binance prices. Future windows must end within four hours to preserve enough disjoint historical observations. Historical comparisons use the current price as the reference, round the wait to the nearest minute and exclude movements during the wait from the crossing test. Settlement uses the exact selected times. A window already underway must finish before it can be checked.
+
+### Five-minute direction check
+
+For a five-minute close relative to the starting price the model groups observations by the preceding completed candle's direction. It adds 100 observations to each side to pull sparse estimates toward 50/50. A tie counts as above. Live corrections must beat both the unadjusted prediction and 50/50. The paired improvement over the unadjusted model must exceed two estimated standard errors. This is a noise guard, not a significance claim.
+
+Run `python scripts/replay_targets.py --direction --start 2026-08-01` to compare against a constant 50/50 forecast. Every period includes 18,144 checks across the three pairs after a seven-day warmup. The immediately preceding outcome is withheld from calibration to allow settlement time. The replay uses candle opens. Live windows can start between candles.
+
+| UTC dates in 2026 | Direction Brier | 50/50 Brier |
+| --- | ---: | ---: |
+| August 1–28 (previously unused) | 0.249789 | 0.250000 |
+| September 1–28 | 0.250120 | 0.250000 |
+| October 1–28 | 0.249852 | 0.250000 |
+| November 1–28 | 0.249806 | 0.250000 |
+
+These results are close to even odds. They do not establish a reliable directional advantage. The target crossing results below measure a different event.
 
 ### How live checks learn
 
-The crypto host records requested forecasts in `target-checks.sqlite3` under its data root. It starts each tracking window on a whole second and checks the interval up to, but excluding, the deadline using [Binance one-second spot candles](https://developers.binance.com/docs/binance-spot-api-docs/rest-api/market-data-endpoints). Only seconds with trades count toward the extremes. A gap, an empty window or an exchange error leaves the result pending for retry. The host resumes pending checks after a restart. Keep the result open to see the verified high, low and verdict, or query `GET /api/market/target-result?forecast_id=<UUID>` with the ID from the original response.
+The crypto host records automatic and manual forecasts in `target-checks.sqlite3` under its data root. It checks the window using [Binance spot candles](https://developers.binance.com/docs/binance-spot-api-docs/rest-api/market-data-endpoints) at one-second resolution, or one-minute resolution when both boundaries align to whole minutes. Only bars with trades count. Gaps, empty windows and exchange failures leave the result pending. The host resumes pending checks after a restart and skips missed forecast starts. Keep a manual result open to see the verified high, low and verdict, or query `GET /api/market/target-result?forecast_id=<UUID>`. Automatic cards use `GET /api/market/automatic-targets`.
 
 Each combination of pair, time limit and direction learns separately. The first check in an overlapping group contributes to learning. Repeating the same target on the same reference trade returns the original forecast. The learner uses up to 200 prior completed checks. It compares outcomes to the original probabilities, then uses a regularized log-odds correction capped at ±0.2 (at most five percentage points). After 20 results it starts testing the correction without changing displayed odds. It uses the correction only when it has at least 10 completed comparisons and a lower average Brier score. It rechecks that condition for every forecast. These sample sizes and limits are design choices. The history is shared by the host and its phone viewer.
 
-### Historical model
+### Historical target crossing model
 
-The starting price comes from a Binance spot trade at most 15 seconds old. If the display chart is using another exchange, the calculator requests a separate Binance quote. It requires seven days of completed five-minute Binance candles for the same pair. Historical checks use non-overlapping UTC windows and compare their highs or lows with the percentage change needed from today's reference price.
+The starting price comes from a Binance spot trade at most 15 seconds old when recorded. If the display chart is using another exchange, the calculator requests a separate Binance quote. It requires seven days of completed Binance candles for the same pair, using five-minute bars for presets and one-minute bars for custom windows. Historical checks use non-overlapping UTC windows and compare their highs or lows with the percentage change needed from today's reference price.
 
 The model compares the preceding hour with similar hours in the past. For five-minute targets it uses the [Parkinson range estimator](https://www.unive.it/web/fileadmin/user_upload/dipartimenti/DEC/doc/Pubblicazioni_scientifiche/working_papers/2010/WP_DSE_maillet_medecin_10_10.pdf#page=8) on each bar. It gives half the weight to the last 15 minutes and half to the preceding 45. This captures swings that reverse before the close. Longer horizons use the square root of the sum of squared open-to-close log returns across the preceding twelve bars. See [Andersen et al., Modeling and Forecasting Realized Volatility](https://www.nber.org/papers/w8160). Matches interpolate between adjacent bands spaced a factor of two apart. The model adds 20 observations at the smoothed weekly rate to limit the influence of small groups. The smoothing adds half a hit and half a miss to the historical counts.
 

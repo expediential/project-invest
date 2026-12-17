@@ -6,6 +6,7 @@ import json
 import logging
 from math import exp
 import sqlite3
+from statistics import stdev
 from uuid import uuid4
 
 from project_invest.domain.clock import utc_now
@@ -14,11 +15,12 @@ from project_invest.providers.base import MarketDataProviderError
 LOG = logging.getLogger(__name__)
 MODEL = "range-v1"
 CLOSE = "close-v1"
+DIRECTION = "close-direction-v2"
 WARMUP = 20
 TRIAL = 10
 
 
-def calibrate(p, rows):
+def calibrate(p, rows, *, direction=False):
     """Use past errors to learn a bounded offset in log odds, tested before use."""
     n = len(rows)
     tests = [r for r in rows if r["candidate"] is not None]
@@ -36,10 +38,18 @@ def calibrate(p, rows):
     if len(tests) >= TRIAL:
         for field in ("base", "candidate"):
             info[field + "_brier"] = sum((r[field] - r["hit"])**2 for r in tests) / len(tests)
-        if info["candidate_brier"] < info["base_brier"]:
+        # Near 50/50, tiny apparent improvements often reverse out of sample.
+        # Require the paired improvement to exceed two standard errors as
+        # a noise guard, not as a formal test of independent returns.
+        margin = 0
+        if direction:
+            differences = [(r["base"]-r["hit"])**2 - (r["candidate"]-r["hit"])**2 for r in tests]
+            margin = 2 * stdev(differences) / len(tests)**.5
+        if (info["candidate_brier"] + margin < info["base_brier"]
+                and (not direction or info["candidate_brier"] < .25)):
             info["state"] = "active"
             return candidate, candidate, info
-        info["state"] = "base_better"
+        info["state"] = "uncertain" if direction else "base_better"
     return p, candidate, info
 
 
@@ -101,6 +111,8 @@ class TargetMemory:
         stamp = result["reference_at"]
         closing_price = result.get("mode") == "close"
         model = CLOSE if closing_price else MODEL
+        if result["forecast_method"] == "prior_direction":
+            model = DIRECTION
         if result.get("start_at") is not None:
             # Minute-resolution delayed forecasts have a different event distribution.
             model += f"-delay-{result['lead_minutes']}"
@@ -130,7 +142,7 @@ class TargetMemory:
             AND upward=? AND eligible=1 AND deadline>? AND start<? LIMIT 1""",
                                   (*cohort, start, start + minutes * 60)).fetchone()
         base = result["forecast_probability"]
-        probability, candidate, info = calibrate(base, rows)
+        probability, candidate, info = calibrate(base, rows, direction=model == DIRECTION)
         key = str(uuid4())
         db.execute("""INSERT INTO forecasts
             (id,model,symbol,minutes,upward,reference_at,reference,target,start,deadline,base,candidate,probability,eligible,learning,automatic)
@@ -165,13 +177,17 @@ class TargetMemory:
                 events = []
                 for row in db.execute("""SELECT * FROM forecasts WHERE automatic=1 AND symbol=? AND start=?
                                        ORDER BY target""", (symbol, latest - 300)):
-                    events.append({"event": "close" if row["model"] == CLOSE else "upper" if row["upward"] else "lower",
+                    events.append({"event": "close" if row["model"].startswith("close-") else "upper" if row["upward"] else "lower",
                                    "probability": row["probability"], "target": row["target"],
                                    "learning": json.loads(row["learning"]), "hit": row["hit"]})
                 scores = db.execute("""SELECT count(*) AS checks, avg((probability-hit)*(probability-hit)) AS brier
-                    FROM (SELECT hit, probability FROM forecasts WHERE automatic=1 AND symbol=? AND model=?
-                    AND hit IS NOT NULL ORDER BY start DESC LIMIT 200)""", (symbol, CLOSE)).fetchone()
+                    FROM (SELECT hit, probability FROM forecasts WHERE automatic=1 AND symbol=? AND model LIKE 'close-%'
+                    AND hit IS NOT NULL ORDER BY start DESC LIMIT 200)""", (symbol,)).fetchone()
+                last = db.execute("""SELECT target, probability, hit, final_price, deadline FROM forecasts
+                    WHERE automatic=1 AND symbol=? AND model LIKE 'close-%' AND hit IS NOT NULL
+                    ORDER BY start DESC LIMIT 1""", (symbol,)).fetchone()
                 result.append({"symbol": symbol, "events": events, "expires_at": _utc(latest) if latest else None,
+                               "last_result": {**dict(last), "deadline": _utc(last["deadline"])} if last else None,
                                "starts_at": _utc(latest-300) if latest else None, **dict(scores)})
         return result
 
@@ -181,7 +197,7 @@ class TargetMemory:
         if row is None:
             return None
         return {"forecast_id": key, "symbol": row["symbol"], "target": row["target"],
-                "mode": "close" if row["model"].startswith(CLOSE) else "touch",
+                "mode": "close" if row["model"].startswith("close-") else "touch",
                 "final_price": row["final_price"], "reference_price": row["reference"],
                 "horizon_minutes": row["minutes"], "forecast_probability": row["probability"],
                 "expires_at": _utc(row["deadline"]), "low": row["low"], "high": row["high"],
@@ -205,7 +221,7 @@ class TargetMemory:
             db.execute("""UPDATE forecasts SET low=?, high=?, final_price=?, resolved=?,
                        hit=CASE WHEN model LIKE ? THEN target<=? WHEN upward THEN target<=? ELSE target>=? END
                        WHERE symbol=? AND start=? AND deadline=? AND hit IS NULL""",
-                       (low, high, final, now, CLOSE + "%", final, high, low, *group))
+                       (low, high, final, now, "close-%", final, high, low, *group))
 
     async def settle(self):
         for group in await asyncio.to_thread(self._due):

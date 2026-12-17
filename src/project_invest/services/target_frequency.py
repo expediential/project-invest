@@ -97,6 +97,22 @@ class _TouchModel:
             self.hits_by_band[key] += weight * hit * delta
 
 
+def _prior_direction(series, start):
+    bar = series.get(start - 300)
+    return ((bar.close >= bar.open, 1),) if bar else ()
+
+
+class _DirectionModel(_TouchModel):
+    """Next-bar direction conditional on the last completed bar, shrunk toward even odds."""
+
+    def probability(self, groups):
+        if not groups:
+            return .5, 0
+        key = groups[0][0]
+        support = self.by_band[key]
+        return (self.hits_by_band[key] + 100) / (support + 200), support
+
+
 def _series(bars, symbol, as_of, step=300):
     series = {}
     earliest = int(as_of.timestamp()) // step * step - WEEK_BARS * 300
@@ -136,7 +152,11 @@ def target_frequency(bars, symbol, price, target, minutes, as_of, *, require_wee
     if require_week and len(series) != 7 * 86400 // step:
         raise MarketDataProviderError("Complete seven-day Binance history is unavailable. Try again shortly.")
     width = (lead + minutes) * 60
-    model = _TouchModel()
+    direction = mode == "close" and minutes == 5 and target == price and not custom
+    model = _DirectionModel() if direction else _TouchModel()
+
+    def features(t):
+        return _prior_direction(series, t) if direction else _volatility_groups(series, t, minutes, step)
     first = last = None
     score = baseline = 0.0
     ratio = target / price
@@ -154,21 +174,23 @@ def target_frequency(bars, symbol, price, target, minutes, as_of, *, require_wee
             touched = max(bar.high for bar in window) / opening >= ratio
         else:
             touched = min(bar.low for bar in window) / opening <= ratio
-        groups = _volatility_groups(series, start, minutes, step)
+        groups = features(start)
         if model.count >= MIN_WINDOWS:
             # Predict, score, then update. The outcome is never a predictor.
             estimate, _ = model.probability(groups)
             score += (estimate - touched) ** 2
-            baseline += (model.hits / model.count - touched) ** 2
+            baseline += .25 if direction else (model.hits / model.count - touched) ** 2
         model.observe(groups, touched)
         first = first or path[0].timestamp
         last = window[-1].timestamp + timedelta(seconds=step)
     if model.count < MIN_WINDOWS:
         raise MarketDataProviderError("Fewer than 30 complete historical windows are available.")
     completed_at = int(as_of.timestamp()) // step * step
-    probability, support = model.probability(_volatility_groups(series, completed_at, minutes, step))
+    probability, support = model.probability(features(completed_at))
     checked = model.count - MIN_WINDOWS
     method = "volatility" if support else "pooled"
+    if direction:
+        method = "prior_direction"
     if target == price and mode == "touch" and not custom:
         probability, method = 1.0, "already_reached"
     return {

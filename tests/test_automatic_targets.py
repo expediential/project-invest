@@ -9,8 +9,8 @@ from project_invest.domain.models import Candle
 from project_invest.providers.base import MarketDataProviderError
 from project_invest.services.automatic_targets import AutomaticTargets, PAIRS
 from project_invest.services.market_quotes import MarketQuote
-from project_invest.services.target_frequency import BAR, WEEK_BARS, TargetHistory
-from project_invest.services.target_memory import TargetMemory
+from project_invest.services.target_frequency import BAR, WEEK_BARS, TargetHistory, target_frequency
+from project_invest.services.target_memory import TargetMemory, calibrate
 
 NOW = datetime(2026, 10, 8, tzinfo=timezone.utc)
 
@@ -47,7 +47,8 @@ def test_automatic_forecasts_survive_restart_and_learn_without_requests(tmp_path
         for lower, close, upper in batches:
             assert lower["target"] < close["target"] == 100 < upper["target"]
             assert lower["forecast_at"] == close["forecast_at"] == upper["forecast_at"]
-            assert close["forecast_method"] != "already_reached"
+            assert close["forecast_method"] == "prior_direction"
+            assert close["validation"]["baseline_brier_score"] == .25
             assert close["touches"] == WEEK_BARS // 2
             assert close["validation"]["samples"] > 0
         recovered = AutomaticTargets(history, TargetMemory(tmp_path, provider), PAIRS)
@@ -60,6 +61,8 @@ def test_automatic_forecasts_survive_restart_and_learn_without_requests(tmp_path
         assert provider.target_extremes.await_count == 3
         for pair in (await recovered.snapshot())["pairs"]:
             assert pair["checks"] == 1
+            assert pair["last_result"]["final_price"] == 99.8
+            assert pair["last_result"]["hit"] == 0
             assert [r["hit"] for r in pair["events"]] == [1, 0, 1]
         for s in PAIRS:
             second = await recovered.forecast(s)
@@ -79,3 +82,27 @@ def test_auto_refuses_wrong_feed_without_recording(tmp_path, monkeypatch):
     with pytest.raises(MarketDataProviderError):
         asyncio.run(auto.forecast(PAIRS[0]))
     assert not auto.memory.latest(PAIRS[0])
+
+
+def test_direction_replay_matches_week_and_ignores_future_closes():
+    from scripts.replay_targets import replay_five
+
+    count = WEEK_BARS + 6
+    rows = asyncio.run(market(lambda: NOW).fetch_candles(PAIRS[0], "5m", count))
+    archive = [SimpleNamespace(open_time=r.timestamp, open=r.open, close=r.close) for r in rows]
+    scores = list(replay_five(archive, direction=True))
+    for i, (_, score, baseline) in enumerate(scores, start=WEEK_BARS):
+        row = rows[i]
+        forecast = target_frequency(rows[i-WEEK_BARS:], PAIRS[0], 100, 100, 5, row.timestamp, mode="close")
+        assert baseline == .25
+        assert score == pytest.approx((forecast["forecast_probability"] - (row.close >= 100))**2)
+
+
+def test_direction_learning_requires_a_clear_improvement():
+    rows = [{"base":.5, "candidate":.52, "hit":i < 16} for i in range(30)]
+    p, _, info = calibrate(.5, rows, direction=True)
+    assert info["candidate_brier"] < info["base_brier"]
+    assert p == .5 and info["state"] == "uncertain"
+    rows = [{"base":.5, "candidate":.52, "hit":i < 28} for i in range(30)]
+    p, _, info = calibrate(.5, rows, direction=True)
+    assert .5 < p <= .55 and info["state"] == "active"

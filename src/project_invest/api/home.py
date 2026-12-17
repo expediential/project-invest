@@ -47,7 +47,7 @@ html[data-view="viewer"] .host-only{display:none!important}:root{color-scheme:da
 <div class="grid"><div><div class="metrics"><article class="card metric"><div class="label">Paper portfolio value</div><strong id="equity">—</strong><small id="portfolio-note">Reading saved portfolio…</small></article><article class="card metric"><div class="label">Total simulated profit / loss</div><strong id="pnl">—</strong><small>After recorded costs · not real money</small></article><article class="card metric"><div class="label">Cash available</div><strong id="cash">—</strong><small id="exposure">Exposure unavailable</small></article></div>
 <section class="card" id="market-prices" aria-label="Updating market prices"><div class="card-head"><h2>Market prices</h2><span class="pill" id="quote-state">Connecting…</span></div><p id="quote-note">Connecting to your configured market provider…</p><div class="scroll"><table><thead><tr><th>Instrument</th><th>Latest price</th><th>Market time</th><th>Feed status</th></tr></thead><tbody id="quotes"></tbody></table></div><div class="tape-head"><label>Price history <select id="tape-symbol"></select></label><label>Show <select id="tape-window"><option value="0">All samples</option><option value="60">Last minute</option><option value="300">Last 5 minutes</option></select></label><strong id="tape-return"></strong></div><svg id="tape" role="img" aria-label="Observed market price by time" viewBox="0 0 640 156"></svg><p id="tape-caption"></p><p id="quote-updated" role="status"></p>
 <form id="target-form" hidden>
-<h3>Automatic · 5 minutes</h3><p>Where will each price finish? A tie counts as above. The host keeps learning when you close this page.</p>
+<h3>Automatic · 5 minutes</h3><p>Where will each price finish? A tie counts as above. Near 50% means no clear direction. Keep the host running to learn with this page closed.</p>
 <div id="auto-prices">Waiting for the first forecasts…</div>
 <h3>Will it reach my price?</h3>
 <div class="tape-head"><label>Check <select id="target-mode"><option value="close">At the end</option><option value="touch">Any time in the window</option></select></label>
@@ -266,6 +266,7 @@ async function automaticPrices(){
   const out=el('auto-prices');
   try{
     const data=await api('/api/market/automatic-targets');
+    const expanded=new Set([...out.querySelectorAll('details[open]')].map(node=>node.dataset.pair));
     const cards=data.pairs.map(pair=>{
       const card=document.createElement('article');
       const close=pair.events.find(e=>e.event==='close');
@@ -283,15 +284,22 @@ async function automaticPrices(){
       const bar=document.createElement('div'),fill=document.createElement('div');bar.className='target-bar';
       fill.style.width=100*close.probability+'%';bar.append(fill);
       const details=document.createElement('details');
-      details.open=out.querySelectorAll('details')[data.pairs.indexOf(pair)]?.open||false;
+      details.dataset.pair=pair.symbol;
+      details.open=expanded.has(pair.symbol);
       details.append(priceText('summary','Targets & results'));
+      const last=pair.last_result;
+      if(last){
+        details.append(priceText('p','Last check · '+stamp(last.deadline)),
+          priceText('p',quantity(last.final_price)+' USDT · '+(last.hit?'at or above ':'below ')+quantity(last.target)),
+          priceText('p','Original above estimate '+targetPct(last.probability)));
+      }
       for(const event of pair.events.filter(e=>e.event!=='close')){
         details.append(priceText('p',targetPct(event.probability)+' chance of touching '+quantity(event.target)+' USDT'));
       }
-      details.append(priceText('p',pair.checks+' recent closes scored'+(pair.brier==null?'':' · Brier error '+pair.brier.toFixed(4)+' (lower is better)')));
+      details.append(priceText('p',pair.checks+' recent closes scored'+(pair.brier==null?'':' · Brier error '+pair.brier.toFixed(4)+' (lower is better, 50/50 scores 0.2500)')));
       card.append(split,bar,priceText('p',close.learning.state==='active'?'Learning adjustment active':
-        close.learning.state==='collecting'?close.learning.samples+'/20 learning checks':
-        close.learning.state==='testing'?close.learning.trials+'/10 trial checks':'Base estimate performed better'),details);
+        close.learning.state==='collecting'?'Based on '+close.learning.samples+'/20 prior live checks':
+        close.learning.state==='testing'?close.learning.trials+'/10 trial checks':'No clear adjustment benefit'),details);
       return card;
     });
     out.replaceChildren(...cards);
@@ -352,32 +360,34 @@ function showTarget(d,out){
   bar.className='target-bar';fill.style.width=(d.forecast_probability*100)+'%';bar.append(fill);
   const details=document.createElement('details'), summary=document.createElement('summary');
   summary.textContent='How the base estimate performed';
-  details.append(summary,note('The estimate uses seven days of Binance prices. It gives more weight to periods with similar price movement over the preceding hour. Sparse matches lean toward the weekly rate.'));
+  const directionOnly=d.forecast_method==='prior_direction';
+  details.append(summary,note(directionOnly?'This check uses the previous completed candle’s direction and seven days of Binance price history. Sparse data pulls the estimate toward 50/50.':'The estimate uses seven days of Binance prices. It gives more weight to periods with similar price movement over the preceding hour. Sparse matches lean toward the weekly rate.'));
   const v=d.validation;
   if(v){
     const comparison=v.brier_score<v.baseline_brier_score?'lower than':v.brier_score>v.baseline_brier_score?'higher than':'equal to';
-    details.append(note('In '+v.samples+' historical checks, forecast error was '+comparison+' the simple rate using earlier windows. Each check used only data available before that window.'),
-      row('Brier score · lower is better',v.brier_score.toFixed(4)),row('Simple rate score',v.baseline_brier_score.toFixed(4)));
+    details.append(note('In '+v.samples+' historical checks, forecast error was '+comparison+(directionOnly?' a 50/50 estimate.':' the simple rate using earlier windows.')+' Each check used only data available before that window.'),
+      row('Brier score · lower is better',v.brier_score.toFixed(4)),row(directionOnly?'50/50 score':'Simple rate score',v.baseline_brier_score.toFixed(4)));
   }
   details.append(note('Completed windows from '+stamp(d.history_start)+' to '+stamp(d.history_end)+'. The replay uses candle opens. A live check may start between candles.'));
   out.append(heading,split,bar,note('Binance reference: '+quantity(d.reference_price)+' USDT at '+stamp(d.reference_at)),
     note('Tracking '+stamp(d.forecast_at||d.reference_at)+' → '+stamp(d.expires_at)),
     note('The same move occurred in '+d.touches+' of '+d.samples+' historical windows ('+pct(d.touch_frequency)+').'));
   if(d.start_at)out.append(note('Historical examples approximate the wait before your window to the nearest minute ('+d.lead_minutes+' min). Only trades inside the exact window decide the result.'));
-  if(d.horizon_minutes===5)details.append(note('Five-minute checks use each candle’s high and low to measure volatility. The most recent 15 minutes carry half the weight.'));
+  if(d.horizon_minutes===5&&!directionOnly)details.append(note('Five-minute checks use each candle’s high and low to measure volatility. The most recent 15 minutes carry half the weight.'));
   const l=d.learning;
   if(l){
     const progress={collecting:'Learning from live checks · '+l.samples+'/'+l.warmup+' completed',
       testing:'Testing an adjustment · '+l.trials+'/'+l.trial_minimum+' scored',
       active:'Adjusted from '+pct(l.base_probability)+' using '+l.samples+' completed checks',
+      uncertain:'Keeping the base estimate. No clear adjustment benefit yet.',
       base_better:'Keeping the base estimate. The adjustment did not reduce error.'};
     out.append(note(progress[l.state]));
     details.append(note('Learning uses non-overlapping checks for this pair, direction and time limit. Each outcome is verified after the deadline, even if you close this page while the host is running.'));
     if(l.trials>=l.trial_minimum)details.append(row('Live checks · base error',l.base_brier.toFixed(4)),row('Live checks · adjusted error',l.candidate_brier.toFixed(4)));
   }
   if(Math.min(d.touches,d.samples-d.touches)<5)out.append(note('Very few examples of one outcome. Treat this estimate as uncertain.'));
-  else if(d.volatility_match_weight<20)out.append(note('Few periods matched the latest volatility. The weekly rate carries more weight here.'));
-  if(v&&v.brier_score>v.baseline_brier_score)out.append(note('The simple historical rate had lower error in this replay.'));
+  else if(!directionOnly&&d.volatility_match_weight<20)out.append(note('Few periods matched the latest volatility. The weekly rate carries more weight here.'));
+  if(v&&v.brier_score>v.baseline_brier_score)out.append(note(directionOnly?'A 50/50 prediction had lower error in this replay.':'The simple historical rate had lower error in this replay.'));
   out.append(details);
   const duration=Date.parse(d.expires_at)-Date.parse(d.calculated_at);
   const version=targetVersion;
