@@ -169,7 +169,8 @@ class TradingLab:
             strategy_registry = self.strategy_registry_repository.load_strategy_registry(symbol)
             base_evolution = report_results.get(symbol).evolution if report_results.get(symbol) else None
 
-            evolution = base_evolution or self._fallback_evolution(symbol)
+            research_error = latest_report.symbol_data_errors.get(symbol) if latest_report else None
+            evolution = base_evolution or self._fallback_evolution(symbol, research_error)
             latest_signal: TradeSignal
 
             if existing_position is not None:
@@ -406,7 +407,7 @@ class TradingLab:
     def _fallback_genome(self, symbol: str) -> StrategyGenome:
         return StrategyGenome(strategy_id=f"strat-bootstrap-{symbol}")
 
-    def _fallback_evolution(self, symbol: str) -> EvolutionReport:
+    def _fallback_evolution(self, symbol: str, research_error: str | None = None) -> EvolutionReport:
         genome = self._fallback_genome(symbol)
         evaluation = StrategyEvaluation(
             genome=genome,
@@ -417,7 +418,8 @@ class TradingLab:
             symbol=symbol,
             action=SignalAction.HOLD,
             confidence=0.0,
-            reason="No research results yet. Run a research cycle first.",
+            reason=(f"Entry deferred. Latest research could not verify {symbol} data: {research_error}"
+                    if research_error else "No research results yet. Run a research cycle first."),
             strategy_id=genome.strategy_id,
         )
         return EvolutionReport(

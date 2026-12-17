@@ -108,6 +108,11 @@ def test_research_does_not_advance_a_symbol_on_confirmation_outage(tmp_path, mon
         output = capsys.readouterr().out
         assert "DATA UNAVAILABLE OTHER.NS" in output and "Research finished for RELIANCE.NS." in output
 
+        check = asyncio.run(container.trading_lab.run_cycle(["OTHER.NS"]))
+        order = check.results[0].latest_order
+        assert order.status.value == "SKIPPED"
+        assert "Latest research could not verify OTHER.NS data: 1h: connection lost" in order.note
+
         unavailable.add("RELIANCE.NS")
         with pytest.raises(MarketDataProviderError, match="all requested symbols"):
             asyncio.run(lab.run_cycle(report.symbols))

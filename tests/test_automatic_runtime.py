@@ -64,6 +64,14 @@ def test_crypto_without_validated_entries_researches_the_next_closed_window(monk
     assert worker._success_schedule(report) == (902, "new_validation_window")
     assessment.approved = True
     assert worker._success_schedule(report) == (21600, "scheduled")
+    report.symbol_data_errors = {"ETH/USDT": "confirmation unavailable"}
+    for delay in (120, 240, 480, 900, 900):
+        assert worker._success_schedule(report) == (delay, "partial_data_retry")
+    report.symbol_data_errors = {}
+    assert worker._success_schedule(report) == (21600, "scheduled")
+    report.symbol_data_errors = {"SOL/USDT": "timeout"}
+    assert worker._success_schedule(report) == (120, "partial_data_retry")
+    report.symbol_data_errors = {}
     assessment.approved = False
     worker.interval_seconds = 60
     assert worker._success_schedule(report) == (60, "scheduled")

@@ -247,6 +247,14 @@ class BackgroundResearchWorker(_BackgroundWorker):
         regular = super()._success_schedule(report)
         if not getattr(report, "results", None) or self.lab.ingestion.primary_provider.name != "binance_public_spot":
             return regular
+        # A successful pair must not send missing pairs to the six-hour queue.
+        # Rebuild one coherent snapshot and back off during prolonged outages.
+        if getattr(report, "symbol_data_errors", None):
+            delay = min(self.interval_seconds, 900, 120 * 2 ** self._partial_retries)
+            self._partial_retries = min(self._partial_retries + 1, 3)
+            print(f"Research | Incomplete market data. Retrying in {delay}s.", flush=True)
+            return delay, "partial_data_retry"
+        self._partial_retries = 0
         if any(self.lab.promotion_gate.assess(candidate).approved
                for result in report.results for candidate in result.evolution.selection_candidates()):
             return regular
@@ -271,6 +279,7 @@ class BackgroundResearchWorker(_BackgroundWorker):
     ):
         if execute_trades:
             raise ValueError("Research workers cannot execute trades")
+        self._partial_retries = 0
         super().__init__(
             research_lab,
             "research_worker",
