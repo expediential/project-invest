@@ -27,22 +27,47 @@ def allocated_cpus():
     return max(1, count)
 
 
-def cuda_info():
+def _tensor_packages():
+    # Import NumPy first. PyTorch caches a failed bridge initialization for
+    # the life of the process, even after the package has been repaired.
+    try:
+        import numpy
+    except (ImportError, OSError) as exc:
+        raise RuntimeError(
+            "GPU screening requires NumPy. Install the GPU dependencies in this environment "
+            "and restart the host. See docs/CRYPTO_COMPUTE.md."
+        ) from exc
     try:
         import torch
     except ImportError as exc:
         raise RuntimeError(
             "CUDA mode requires optional PyTorch. See docs/CRYPTO_COMPUTE.md for installation."
         ) from exc
+    return numpy, torch
+
+
+def cuda_info():
+    numpy, torch = _tensor_packages()
     if not torch.cuda.is_available():
         raise RuntimeError(
             "CUDA mode requested but no allocated CUDA device is available"
         )
-    # A real operation catches incompatible driver/wheel/architecture combinations.
-    torch.ones(1, device="cuda").sum().item()
+    # Check the bridge in both directions as well as the CUDA kernel.
+    try:
+        probe = torch.from_numpy(numpy.array([1., 2.], dtype=numpy.float64))
+    except (RuntimeError, TypeError) as exc:
+        raise RuntimeError("PyTorch could not read NumPy arrays. Repair the GPU environment and restart.") from exc
+    result = probe.to("cuda").square().cpu()
+    try:
+        values = result.numpy()
+    except (RuntimeError, TypeError) as exc:
+        raise RuntimeError("PyTorch could not return a NumPy array. Repair the GPU environment and restart.") from exc
+    if not numpy.array_equal(values, [1., 4.]):
+        raise RuntimeError("CUDA screening preflight returned incorrect values.")
     return {
         "device": torch.cuda.get_device_name(0),
         "torch": torch.__version__,
+        "numpy": numpy.__version__,
         "cuda": torch.version.cuda,
         "memory_bytes": torch.cuda.get_device_properties(0).total_memory,
     }
@@ -54,7 +79,7 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda"):
     Selected candidates still pass the ordinary cost-aware walk-forward simulator afterwards.
     Processing is chunked so the candidate count does not allocate unbounded GPU memory.
     """
-    import torch
+    _, torch = _tensor_packages()
 
     if device == "cuda":
         cuda_info()

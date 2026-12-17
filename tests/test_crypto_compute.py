@@ -15,7 +15,7 @@ from project_invest.domain.models import (
 )
 from project_invest.profiles import profile_environment
 from project_invest.providers.base import MarketDataProviderError
-from project_invest.services.compute import allocated_cpus, screen_candidates
+from project_invest.services.compute import allocated_cpus, cuda_info, screen_candidates
 from project_invest.services.strategy_catalog import catalog_genomes
 
 
@@ -388,10 +388,34 @@ def test_remote_login_protects_reads_and_operations(tmp_path, monkeypatch):
         assert client.get("/api/portfolio/summary").status_code == 401
 
 
+def test_missing_numpy_falls_back_in_auto_and_reports_repair_in_cuda(monkeypatch, tmp_path):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "numpy", None)
+    assert profile_environment("crypto", "auto", tmp_path)["PROJECT_INVEST_COMPUTE_MODE"] == "full-cpu"
+    with pytest.raises(RuntimeError, match="NumPy.*restart"):
+        profile_environment("crypto", "cuda", tmp_path)
+
+
+def test_preflight_detects_a_broken_torch_numpy_bridge(monkeypatch):
+    from types import SimpleNamespace
+
+    def unavailable(_):
+        raise RuntimeError("Numpy is not available")
+
+    numpy = SimpleNamespace(array=lambda data, dtype: data, float64=float)
+    torch = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: True), from_numpy=unavailable)
+    monkeypatch.setattr("project_invest.services.compute._tensor_packages", lambda: (numpy, torch))
+    with pytest.raises(RuntimeError, match="PyTorch could not read NumPy arrays"):
+        cuda_info()
+
+
 def test_cuda_screen_agrees_with_cpu():
     torch = pytest.importorskip("torch")
     if not torch.cuda.is_available():
         pytest.skip("CUDA device not available")
+    import numpy
+    assert cuda_info()["numpy"] == numpy.__version__
     rows = candles(400)
     genomes = (
         catalog_genomes() * 30
