@@ -118,7 +118,7 @@ def test_launch_stack_starts_separate_api_and_worker_processes(monkeypatch, tmp_
 
 def test_crypto_windows_command_selects_automatic_compute(monkeypatch):
     launcher = Path(__file__).parents[1] / "run-crypto.cmd"
-    assert "launch --profile crypto --terminal %*" in launcher.read_text()
+    assert "launch --profile crypto --terminal --auto-update %*" in launcher.read_text()
     calls = []
     monkeypatch.setattr(runtime, "launch_stack", lambda **kwargs: calls.append(kwargs))
     runtime.main(["launch", "--profile", "crypto", "--terminal"])

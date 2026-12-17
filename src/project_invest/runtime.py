@@ -70,6 +70,12 @@ def main(argv: Sequence[str] | None = None) -> None:
         help="Auto detects working CUDA and uses the allocated CPUs for research.",
     )
     launch_parser.add_argument("--terminal", action="store_true", help="Show worker activity and start the crypto phone viewer.")
+    launch_parser.add_argument("--auto-update", action=argparse.BooleanOptionalAction, default=False,
+                               help="Check tested GitHub main revisions and restart at an idle boundary.")
+    launch_parser.add_argument("--shared-updates", action="store_true",
+                               help="Read revisions verified by sync-update in the same checkout.")
+    sync_parser = subparsers.add_parser("sync-update", help="Verify GitHub main for a shared cluster checkout.")
+    sync_parser.add_argument("--watch", action="store_true", help="Repeat every five minutes until interrupted.")
     launch_parser.add_argument("--viewer", action=argparse.BooleanOptionalAction, default=None,
                                help="Enable or disable the read-only crypto Cloudflare viewer.")
     launch_parser.add_argument(
@@ -97,6 +103,24 @@ def main(argv: Sequence[str] | None = None) -> None:
 
     args = parser.parse_args(list(argv) if argv is not None else None)
 
+    if args.command == "sync-update":
+        from project_invest.services.host_updates import POLL_SECONDS
+        from project_invest.services.releases import UpdateError, checkout, sync, verified
+        try:
+            while True:
+                try:
+                    print("Verified release", sync(verified(checkout()), confirm_current=True), flush=True)
+                except UpdateError as exc:
+                    if not args.watch:
+                        parser.error(str(exc))
+                    print(f"Host updates | {exc}. Retrying in five minutes.", flush=True)
+                if not args.watch:
+                    break
+                time.sleep(POLL_SECONDS)
+        except KeyboardInterrupt:
+            pass
+        return
+
     if args.command == "share-crypto":
         from project_invest.api.viewer import run_viewer
         if args.address and not args.lan:
@@ -117,6 +141,17 @@ def main(argv: Sequence[str] | None = None) -> None:
         return
 
     if args.command == "launch":
+        from project_invest.services.host_updates import run_host, update_channel
+        from project_invest.services.releases import UpdateError
+        if (args.auto_update or args.shared_updates) and update_channel() is None:
+            try:
+                code = run_host(list(argv) if argv is not None else sys.argv[1:], args.shared_updates)
+            except UpdateError as exc:
+                print(f"Host updates | {exc}. Starting local code only.", flush=True)
+            else:
+                if code:
+                    raise SystemExit(code)
+                return
         launch_stack(
             host=args.host,
             port=args.port,
@@ -256,9 +291,14 @@ def launch_stack(
         )
 
     try:
-        with storage.exclusive_operation("runtime-stack"), shared_market_clock(runtime_env, profile == "crypto"):
+        with storage.exclusive_operation("runtime-stack"), shared_market_clock(runtime_env, profile == "crypto"), ExitStack() as gates:
             _assert_port_available(host, port)
             from project_invest.domain.models import RuntimeComponentState
+            from project_invest.services.host_updates import request_restart, update_channel
+            from project_invest.services.releases import RESTART, REVISION
+
+            channel = update_channel()
+            ready = False
 
             launcher_status = _WorkerStatusReporter(storage, "launcher")
             launcher_status.publish(RuntimeComponentState.RUNNING)
@@ -332,8 +372,23 @@ def launch_stack(
                         process.tick(
                             statuses.get(process.name), monitor_available=available
                         )
+                    if channel:
+                        if (channel / "stop").exists():
+                            break
+                        if not ready and all(
+                            name in statuses and statuses[name].started_at >= launcher_status.status.started_at
+                            and statuses[name].state.value in ("running", "idle")
+                            for name in ("research_worker", "trading_worker")
+                        ):
+                            (channel / "ready").touch()
+                            ready = True
+                        if ready and available and request_restart(channel, storage, gates, statuses):
+                            raise SystemExit(RESTART)
                     if terminal:
                         panel = _worker_panel(statuses, launcher_status.status.started_at)
+                        if channel:
+                            state = "waiting for idle" if (channel / "switch").exists() else "automatic updates"
+                            panel += f" | {os.getenv(REVISION, '')[:10]} · {state}"
                         if console:
                             console.workers = panel
                             console.live.update(console.render(), refresh=True)
@@ -445,7 +500,8 @@ async def run_worker(
 
 def _build_launch_env(project_root: Path) -> dict[str, str]:
     env = dict(os.environ)
-    src_path = str(project_root / "src")
+    # Staged children share the selected source but use the original account directory.
+    src_path = str(Path(__file__).resolve().parents[1] if os.getenv("INVEST_UPDATE_CHANNEL") else project_root / "src")
     existing = env.get("PYTHONPATH", "").strip()
     env["PYTHONPATH"] = (
         src_path if not existing else f"{src_path}{os.pathsep}{existing}"

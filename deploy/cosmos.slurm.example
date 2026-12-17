@@ -12,5 +12,12 @@ set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:?Submit from the project checkout}"
 # Activate site-approved CUDA/Python modules here, if required.
 # Keep the checkout/runtime directory on storage whose locking semantics the site supports.
-srun bash scripts/run-crypto.sh --compute cuda --host 127.0.0.1 --port 8000
+# Jobs with GitHub access check tested main updates every five minutes.
+# On restricted compute nodes set INVEST_SHARED_UPDATES=1 and run the
+# sync-update command from an approved machine sharing the same checkout.
+options=()
+if [[ ${INVEST_SHARED_UPDATES:-0} == 1 ]]; then
+    options+=(--shared-updates)
+fi
+srun bash scripts/run-crypto.sh --compute cuda --host 127.0.0.1 --port 8000 "${options[@]}"
 # Once approved/configured: append --tunnel-name YOUR_TUNNEL to the command above.

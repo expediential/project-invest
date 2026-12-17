@@ -15,12 +15,14 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
 from project_invest.api.home import render_home
+from project_invest.api.release_ui import release_page
 from project_invest.api.schemas import TargetQuery
 
 
 # Only the reads used by the overview. Queries and credentials from the browser
 # never go upstream. The viewer has no account token or worker of its own.
 READS = {
+    "/api/runtime/release": {},
     "/api/portfolio/summary": {},
     "/api/portfolio/chart": {},
     "/api/events": {"limit": 12},
@@ -67,7 +69,7 @@ def create_viewer(client: httpx.AsyncClient, password: str) -> FastAPI:
 
     @app.get("/", response_class=HTMLResponse)
     def dashboard():
-        return render_home("Project Invest Crypto", viewer=True)
+        return release_page(render_home("Project Invest Crypto", viewer=True))
 
     async def read(request: Request):
         return JSONResponse(await _host_data(client, request.url.path))

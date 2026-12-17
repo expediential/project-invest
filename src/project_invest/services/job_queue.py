@@ -8,6 +8,7 @@ from uuid import uuid4
 from project_invest.domain.clock import utc_now as _utc_now
 from project_invest.domain.models import ResearchJob, ResearchJobStatus
 from project_invest.storage.repositories import ResearchJobRepository
+from project_invest.storage.operation_lock import OperationBusyError
 
 
 class LocalResearchJobExecutor:
@@ -132,10 +133,15 @@ class LocalResearchJobExecutor:
 
     async def _run(self) -> None:
         while not self._stop_event.is_set():
-            job = self.storage.claim_next_job(self.worker_id)
-            if job is not None:
-                await self._execute(job)
-                continue
+            try:
+                with self.storage.exclusive_operation("queued-work"):
+                    job = self.storage.claim_next_job(self.worker_id)
+                    if job is not None:
+                        await self._execute(job)
+                        continue
+            except OperationBusyError:
+                # The supervisor reserved an idle interval for a release switch.
+                pass
             try:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=self.poll_interval_seconds)
             except asyncio.TimeoutError:

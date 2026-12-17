@@ -14,7 +14,7 @@ Project Invest is an experimental, paper-only quantitative research workspace. I
 
 | On the hosting PC | What happens |
 | --- | --- |
-| Run `.\run-crypto.cmd` and leave the terminal open | Starts automatic crypto paper trading, research and a read-only Cloudflare viewer. The terminal shows worker states, fills, reasons for waiting, and the phone link and login once Cloudflare registers. The full local dashboard is at `http://127.0.0.1:8000`. Ctrl+C stops the stack. |
+| Run `.\run-crypto.cmd` and leave the terminal open | Starts automatic crypto paper trading, research, [tested host updates](docs/HOST_UPDATES.md) and a read-only Cloudflare viewer. The terminal shows worker states, fills, reasons for waiting, and the phone link and login once Cloudflare registers. The full local dashboard is at `http://127.0.0.1:8000`. Ctrl+C stops the stack. |
 | Run `phone-crypto.cmd` in a second terminal for same-Wi-Fi access | Open the printed private HTTPS address on your phone. Compare the certificate's SHA-256 fingerprint with the one in the terminal before signing in as `viewer` with the printed password. The PC and phone must be able to reach each other. |
 | Run `.\run-crypto.cmd --no-viewer` for local-only use | You can start sharing later with `share-crypto.cmd` and close that separate session independently. |
 

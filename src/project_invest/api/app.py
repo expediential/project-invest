@@ -40,6 +40,7 @@ from project_invest.services.market_quotes import MarketQuoteFeed
 from project_invest.services.target_frequency import TargetHistory, target_frequency
 from project_invest.services.target_memory import TargetMemory
 from project_invest.services.automatic_targets import AutomaticTargets
+from project_invest.api.release_ui import release_id, release_page
 from project_invest.providers.base import MarketDataProviderError
 from project_invest.providers.binance import BinanceSpotProvider
 from project_invest.providers.spot_quotes import PublicSpotQuotes
@@ -275,7 +276,7 @@ def require_operational_access(request: Request) -> None:
 
 
 def local_page(request: Request, html: str) -> HTMLResponse:
-    response = HTMLResponse(html)
+    response = HTMLResponse(release_page(html), headers={"Cache-Control": "no-store"})
     token = get_container(request).settings.api_auth_token
     if _auto_local_dashboard_auth_enabled(request) and token is not None:
         response.set_cookie(key=_LOCAL_AUTH_COOKIE, value=token.get_secret_value(),
@@ -319,6 +320,12 @@ async def dashboard(request: Request) -> HTMLResponse:
     auto_local_auth = _auto_local_dashboard_auth_enabled(request) and container.settings.api_auth_token is not None
     return local_page(request, render_home(container.settings.app_name, auto_local_auth=auto_local_auth,
         remote_auth=container.settings.remote_auth_required))
+
+
+@app.get("/api/runtime/release")
+def running_release(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return {"revision": release_id()}
 
 
 @app.get("/terminal", response_class=HTMLResponse)
