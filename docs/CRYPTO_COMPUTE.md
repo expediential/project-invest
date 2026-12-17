@@ -54,14 +54,23 @@ More frequent polling does not create new 15-minute candles. A working system ma
 
 On the tested RTX 4050 Laptop GPU and 12 logical CPUs, a three-generation run on 480 stored Binance BTC/USDT candles screened 318 of 320 exploratory candidates. The two longest-history candidates could not form a validation fold. All ten catalog strategies still received CPU evaluation. In a separate 1,200-candle comparison, the sequential and overlapping implementations produced the same ten catalog scores, trade counts and winning score. These checks used the research engine in isolation from the paper account.
 
-The default installation needs no PyTorch. Install the optional CUDA wheel inside the same virtual environment, on the actual allocated GPU host:
+The default installation needs no PyTorch. Install the CUDA build first, then install the project's GPU dependencies from the normal package index in the same environment. This second step supplies NumPy for the PyTorch bridge.
 
 ```bash
 .venv/bin/python -m pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128
+.venv/bin/python -m pip install -e ".[gpu]"
 .venv/bin/python -c "from project_invest.services.compute import cuda_info; print(cuda_info())"
 ```
 
 On Windows, replace `.venv/bin/python` with `.venv\Scripts\python.exe`. This version/index is documented in [PyTorch's official installation archive](https://pytorch.org/get-started/previous-versions/). Use a site-approved NVIDIA driver and CUDA/Python environment; the preflight performs an actual CUDA operation and fails explicitly if the selected wheel/device cannot run it. The local check used PyTorch 2.11.0+cu128 on an RTX 4050. An RTX 5090 or managed-cluster allocation has not been tested here.
+
+If an existing Windows CUDA installation says `Failed to initialize NumPy`, run the following from the checkout. Restart the terminal after the current cycle finishes so previously loaded workers can initialize the bridge again.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install --only-binary=:all: "numpy>=2.3.3,<3"
+.\.venv\Scripts\python.exe -m pip check
+.\.venv\Scripts\python.exe -c "from project_invest.services.compute import cuda_info; print(cuda_info())"
+```
 
 CUDA screens exploratory candidates in bounded batches while CPU workers start validating catalog and learned candidates with guaranteed places. Each eligible candidate shares a training window ending before the earliest of their validation folds. Candidates without a usable training window are left out of the screen. The terminal reports the number screened, training bars and CPU pool size. That screen uses lagged indicator-exposure returns and turnover costs, with simplified proxies for some families; it is not the execution backtest. Full CPU evaluation remains the promotion evidence. GPU mode retains catalog and learned seeds and uses all allocated CPU cores for validation. `full-cpu` parallelizes candidate evaluation without CUDA. Linux process affinity and common Slurm/PBS/SGE CPU allocation variables bound the worker count. Execution is single-node; it does not use other cluster nodes or multiple GPUs.
 
