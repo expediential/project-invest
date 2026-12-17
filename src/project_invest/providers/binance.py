@@ -36,9 +36,7 @@ class BinanceSpotProvider:
         async with self._clock_lock:
             if self._clock_sample is None or monotonic() - self._clock_sample[1] >= 60:
                 async with httpx.AsyncClient(base_url=self.base_url, timeout=5, transport=self.transport) as client:
-                    sent = monotonic()
-                    payload = await self._get(client, "/api/v3/time", {})
-                    received = monotonic()
+                    payload, sent, received = await self._get(client, "/api/v3/time", {}, timed=True)
                 stamp = payload.get("serverTime") if isinstance(payload, dict) else None
                 if type(stamp) is not int or stamp <= 0 or received - sent > 5:
                     raise MarketDataIntegrityError("Could not verify the Binance market clock. Retry on the next cycle.")
@@ -137,16 +135,22 @@ class BinanceSpotProvider:
                     observed_at=datetime.fromtimestamp(trade["T"]/1000, timezone.utc),
                     transport="stream", note="Binance public spot aggregate trade")
 
-    async def _get(self, client, path, params):
+    async def _get(self, client, path, params, *, timed=False):
         endpoint = path
+        alternate = "https://api.binance.com" + path
         for attempt in range(3):
             delay = 2 ** attempt
             try:
+                # A clock sample measures just the successful request. Including
+                # an earlier timeout or backoff would shift its midpoint.
+                sent = monotonic()
                 response = await client.get(endpoint, params=params)
+                received = monotonic()
                 if response.status_code not in {429, 500, 502, 503, 504}:
                     response.raise_for_status()
                     try:
-                        return response.json()
+                        data = response.json()
+                        return (data, sent, received) if timed else data
                     except ValueError as exc:
                         raise MarketDataIntegrityError("Invalid JSON from the spot data provider") from exc
                 try:
@@ -156,11 +160,11 @@ class BinanceSpotProvider:
                 if delay > 30:
                     raise MarketDataProviderError("Provider rate limit requires a later manual retry")
                 if response.status_code >= 500:
-                    endpoint = "https://api.binance.com" + path
+                    endpoint = alternate if endpoint == path else path
             except httpx.HTTPStatusError as exc:
                 raise MarketDataProviderError(f"Permanent public-provider error: HTTP {exc.response.status_code}") from exc
-            except (httpx.TimeoutException, httpx.NetworkError):
-                endpoint = "https://api.binance.com" + path
+            except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError):
+                endpoint = alternate if endpoint == path else path
             if attempt < 2:
                 await self.sleep(delay)
         raise MarketDataProviderError("Public provider unavailable after three attempts")

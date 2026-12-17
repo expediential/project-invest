@@ -75,10 +75,12 @@ def test_exchange_clock_skew_blocks_candle_reads_and_recovers(monkeypatch):
     probes = []
     original = provider._get
 
-    async def get(client, path, params):
+    async def get(client, path, params, *, timed=False):
         if path.endswith("/time"):
             probes.append(path)
-            return {"serverTime": int((datetime.now(timezone.utc).timestamp() + offset[0]) * 1000)}
+            assert timed
+            data = {"serverTime": int((datetime.now(timezone.utc).timestamp() + offset[0]) * 1000)}
+            return data, clock[0], clock[0]
         return await original(client, path, params)
 
     monkeypatch.setattr("project_invest.providers.binance.monotonic", lambda: clock[0])

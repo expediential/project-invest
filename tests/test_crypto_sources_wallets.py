@@ -228,6 +228,33 @@ def test_binance_retries_same_venue(status, expected):
     asyncio.run(run())
 
 
+def test_clock_retry_returns_to_primary_and_times_only_success(monkeypatch):
+    from project_invest.providers import binance
+
+    now = utc_now()
+    ticks = [10.0]
+    hosts = []
+    monkeypatch.setattr(binance, "monotonic", lambda: ticks[0])
+    monkeypatch.setattr(binance, "utc_now", lambda: now)
+
+    async def sleep(delay):
+        ticks[0] += delay
+
+    def exchange(request):
+        hosts.append(request.url.host)
+        if len(hosts) == 1:
+            ticks[0] += 5
+            raise httpx.ReadTimeout("first request timed out")
+        if len(hosts) == 2:
+            raise httpx.ConnectError("secondary unreachable")
+        ticks[0] += .2
+        return httpx.Response(200, json={"serverTime": int(now.timestamp() * 1000) - 100})
+
+    provider = BinanceSpotProvider(transport=httpx.MockTransport(exchange), sleep=sleep)
+    assert abs(asyncio.run(provider.verified_market_time()) - now.timestamp()) < .002
+    assert hosts == ["data-api.binance.vision", "api.binance.com", "data-api.binance.vision"]
+
+
 def test_chart_starts_new_series_on_exchange_switch():
     feed = MarketQuoteFeed(None, [PAIR])
     first = quote("venue A", 2).model_copy(update={"aggregate_trade_id": 100})
