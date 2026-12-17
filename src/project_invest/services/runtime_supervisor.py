@@ -4,6 +4,25 @@ from time import monotonic
 from project_invest.domain.models import utc_now
 
 
+def owned_descendants(process):
+    """Keep live children across reparenting, but retire exited or reused PIDs."""
+    import psutil
+
+    known = getattr(process, "_invest_descendants", {})
+    current = {}
+    if process.poll() is None and getattr(process, "pid", None):
+        try:
+            for child in psutil.Process(process.pid).children(recursive=True):
+                current[(child.pid, child.create_time())] = child
+        except psutil.NoSuchProcess:
+            pass
+    for identity, child in known.items():
+        if identity not in current and child.is_running():
+            current[identity] = child
+    process._invest_descendants = current
+    return list(current.values())
+
+
 class ManagedProcess:
     def __init__(
         self, name, spawn, stop, stale_seconds=120, cycle_timeout_seconds=None
@@ -35,15 +54,7 @@ class ManagedProcess:
             return
         reason = None
         if self.process.poll() is None and getattr(self.process, "pid", None):
-            import psutil
-
-            try:
-                known = getattr(self.process, "_invest_descendants", {})
-                for child in psutil.Process(self.process.pid).children(recursive=True):
-                    known[(child.pid, child.create_time())] = child
-                self.process._invest_descendants = known
-            except psutil.NoSuchProcess:
-                pass
+            owned_descendants(self.process)
         if self.process.poll() is not None:
             reason = f"process exited with code {self.process.returncode}"
         elif self.cycle_timeout_seconds and monitor_available:

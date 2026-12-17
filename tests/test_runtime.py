@@ -8,6 +8,66 @@ from pathlib import Path
 from project_invest import runtime
 
 
+def test_shutdown_retires_reused_pids_and_keeps_reparented_children(monkeypatch):
+    import psutil
+    from types import SimpleNamespace
+
+    stopped = []
+
+    def child(pid, started, running):
+        return SimpleNamespace(
+            pid=pid, create_time=lambda: started, is_running=lambda: running,
+            terminate=lambda: stopped.append((pid, started)),
+        )
+
+    current = child(42, 2, True)
+    parent = SimpleNamespace(
+        pid=10, poll=lambda: None, terminate=lambda: None, wait=lambda timeout: 0,
+        _invest_descendants={
+            (42, 1): child(42, 1, False),  # PID reused
+            (42, 2): current,             # also present in fresh snapshot
+            (43, 1): child(43, 1, True),   # still alive after reparenting
+        },
+    )
+    monkeypatch.setattr(psutil, "Process", lambda pid: SimpleNamespace(children=lambda recursive: [current]))
+    waited = []
+
+    def wait(procs, timeout):
+        waited.extend((p.pid, p.create_time()) for p in procs)
+        return procs, []
+
+    monkeypatch.setattr(psutil, "wait_procs", wait)
+    runtime._stop_process(parent)
+    assert stopped == waited == [(42, 2), (43, 1)]
+    assert set(parent._invest_descendants) == set(stopped)
+
+
+@pytest.mark.parametrize("still_owned", [False, True])
+def test_shutdown_rechecks_identity_after_timeout(monkeypatch, still_owned):
+    import psutil
+    from types import SimpleNamespace
+
+    killed = []
+    alive = [True]
+    child = SimpleNamespace(is_running=lambda: alive[0], terminate=lambda: None,
+                            kill=lambda: killed.append(True))
+    parent = SimpleNamespace(poll=lambda: 0, wait=lambda timeout: 0,
+                             _invest_descendants={(123, 1): child})
+
+    def wait(procs, timeout):
+        alive[0] = still_owned
+        return [], procs
+
+    monkeypatch.setattr(psutil, "wait_procs", wait)
+    if still_owned:
+        with pytest.raises(RuntimeError, match="could not be stopped"):
+            runtime._stop_process(parent)
+        assert killed == [True]
+    else:
+        runtime._stop_process(parent)
+        assert not killed
+
+
 def test_occupied_port_rejected_before_workers_start():
     with socket.socket() as listener:
         listener.bind(('127.0.0.1', 0))

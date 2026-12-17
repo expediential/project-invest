@@ -586,10 +586,9 @@ def _stop_process(process: subprocess.Popen[str] | None) -> None:
         return
     import psutil
 
-    descendants = list(getattr(process, "_invest_descendants", {}).values())
-    if process.poll() is None and getattr(process, "pid", None) is not None:
-        with suppress(psutil.NoSuchProcess):
-            descendants.extend(psutil.Process(process.pid).children(recursive=True))
+    from project_invest.services.runtime_supervisor import owned_descendants
+
+    descendants = owned_descendants(process)
     if process.poll() is None:
         process.terminate()
     for descendant in descendants:
@@ -600,12 +599,15 @@ def _stop_process(process: subprocess.Popen[str] | None) -> None:
     except subprocess.TimeoutExpired:
         process.kill()
         process.wait(timeout=5)
-    _, alive = psutil.wait_procs(descendants, timeout=3)
+    # Windows can reuse a PID between signalling and waiting. wait_procs
+    # can then wait on an unrelated process, blocking a clean handoff.
+    _, alive = psutil.wait_procs([p for p in descendants if p.is_running()], timeout=3)
+    alive = [p for p in alive if p.is_running()]
     for descendant in alive:
         with suppress(psutil.NoSuchProcess):
             descendant.kill()
     _, alive = psutil.wait_procs(alive, timeout=3)
-    if alive:
+    if any(p.is_running() for p in alive):
         raise RuntimeError(
             "A child compute process could not be stopped; replacement was not started"
         )
