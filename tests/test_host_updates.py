@@ -68,6 +68,28 @@ def test_dirty_or_foreign_checkout_does_not_update(monkeypatch):
             releases.checkout()
 
 
+def test_gpu_dependency_update_accepts_installed_cuda_and_checks_numpy(monkeypatch):
+    old = {"optional-dependencies": {"gpu": ["torch==2.11.0"]}}
+    new = {"optional-dependencies": {"gpu": ["torch==2.11.0", "numpy>=2.3.3,<3"]}}
+    packages = {}
+
+    def installed(name):
+        if name not in packages:
+            raise releases.PackageNotFoundError(name)
+        return packages[name]
+
+    monkeypatch.setattr(releases, "version", installed)
+    releases._check_environment(old, new)  # CPU-only host
+    packages["torch"] = "2.11.0+cu128"
+    with pytest.raises(releases.UpdateError, match="missing GPU dependency numpy"):
+        releases._check_environment(old, new)
+    packages["numpy"] = "2.2.0"
+    with pytest.raises(releases.UpdateError, match="incompatible GPU dependency numpy"):
+        releases._check_environment(old, new)
+    packages["numpy"] = "2.5.5"
+    releases._check_environment(old, new)
+
+
 def test_snapshot_rejects_environment_changes_and_unsafe_paths(tmp_path, monkeypatch):
     config = Path("pyproject.toml").read_text(encoding="utf8")
     monkeypatch.setattr(releases, "_text", lambda *args: '[project]\ndependencies=["unexpected"]')
@@ -104,6 +126,7 @@ def test_switch_holds_all_gates_and_defers_active_work(tmp_path):
 
 @pytest.mark.parametrize("fail", [False, True])
 def test_managed_handoff_and_startup_fallback(tmp_path, monkeypatch, fail):
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
     args = ["launch", "--auto-update", "--compute", "cuda", "--port", "8888"]
     launches = []
     monkeypatch.setenv(releases.TOKEN, "test-only")

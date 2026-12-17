@@ -1,5 +1,6 @@
 """Read-only GitHub CI verification and isolated source snapshots for managed hosts."""
 import io
+from importlib.metadata import PackageNotFoundError, version
 import os
 from pathlib import Path
 import re
@@ -123,15 +124,45 @@ def child_env(src, channel, revision):
     return env
 
 
+def _check_environment(old, new):
+    """A GPU extra can change without invalidating a compatible host environment."""
+    for key in ("dependencies", "requires-python"):
+        if old.get(key) != new.get(key):
+            raise UpdateError("dependency change requires a new environment before activation")
+    previous = old.get("optional-dependencies", {})
+    required = new.get("optional-dependencies", {})
+    if previous.get("gpu") == required.get("gpu"):
+        return
+    try:
+        version("torch")
+    except PackageNotFoundError:
+        # CPU-only hosts don't need the optional CUDA packages.
+        return
+    try:
+        from packaging.requirements import Requirement
+    except ImportError as exc:
+        raise UpdateError("install packaging to check GPU dependency changes") from exc
+    for spec in required.get("gpu", []):
+        requirement = Requirement(spec)
+        if requirement.marker and not requirement.marker.evaluate({"extra":"gpu"}):
+            continue
+        if requirement.url or requirement.extras:
+            raise UpdateError("GPU dependency requires manual verification")
+        try:
+            installed = version(requirement.name)
+        except PackageNotFoundError as exc:
+            raise UpdateError(f"missing GPU dependency {requirement.name}, see docs/CRYPTO_COMPUTE.md") from exc
+        if installed not in requirement.specifier:
+            raise UpdateError(f"incompatible GPU dependency {requirement.name}, see docs/CRYPTO_COMPUTE.md")
+
+
 def stage(sha, directory):
     """Extract only the Python package and assets, never the checkout or account."""
     if not SHA.fullmatch(sha):
         raise UpdateError("invalid revision")
     old = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]
     new = tomllib.loads(_text("show", sha + ":pyproject.toml"))["project"]
-    for key in ("dependencies", "requires-python", "optional-dependencies"):
-        if old.get(key) != new.get(key):
-            raise UpdateError("dependency change requires a new environment before activation")
+    _check_environment(old, new)
     raw = git("archive", "--format=zip", sha, "src/project_invest")
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         for entry in archive.infolist():
