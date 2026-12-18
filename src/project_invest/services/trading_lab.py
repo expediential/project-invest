@@ -169,8 +169,9 @@ class TradingLab:
             strategy_registry = self.strategy_registry_repository.load_strategy_registry(symbol)
             base_evolution = report_results.get(symbol).evolution if report_results.get(symbol) else None
 
-            research_error = latest_report.symbol_data_errors.get(symbol) if latest_report else None
-            evolution = base_evolution or self._fallback_evolution(symbol, research_error)
+            evolution = base_evolution or self._fallback_evolution(
+                symbol, getattr(latest_report, "symbol_data_errors", {}).get(symbol)
+            )
             latest_signal: TradeSignal
 
             if existing_position is not None:
