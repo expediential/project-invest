@@ -101,9 +101,9 @@ class StrategyRegistryService:
                         entry.cumulative_realized_pnl + latest_order.realized_pnl,
                         4,
                     )
-                    if latest_order.realized_pnl >= 0:
+                    if latest_order.realized_pnl > 0:
                         entry.win_count += 1
-                    else:
+                    elif latest_order.realized_pnl < 0:
                         entry.loss_count += 1
 
             entries_by_id[entry.genome.strategy_id] = entry

@@ -136,6 +136,14 @@ def test_update_registry_tracks_realized_sell_outcome_and_demotes_closed_strateg
     assert executed_entry.status == StrategyRegistryStatus.CANDIDATE
     assert champion_entry.last_score == 2.8
 
+    # Break-even after costs counts as a closed trade, never as a profitable exit.
+    for pnl, wins, losses in ((0., 0, 0), (-.01, 0, 1)):
+        result = service.update_registry(
+            "RELIANCE.NS", previous, evolution, executed_genome,
+            sell_order.model_copy(update={"realized_pnl": pnl}), False, finished_at, research_cycle=False)
+        entry = next(e for e in result if e.genome.strategy_id == executed_genome.strategy_id)
+        assert (entry.paper_exit_count, entry.win_count, entry.loss_count) == (1, wins, losses)
+
     # A fill can refer to an older snapshot than the current research registry.
     latest = StrategyRegistryEntry(symbol="RELIANCE.NS", genome=champion.genome,
                                    last_score=4.1, stale_cycles=2)
