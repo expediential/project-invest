@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import isfinite
 
 from project_invest.domain.models import SignalAction, StrategyEvaluation, TradeSignal
 
@@ -27,10 +28,27 @@ class PromotionAssessment:
 
 
 class StrategyPromotionGate:
-    def __init__(self, thresholds: PromotionThresholds) -> None:
+    def __init__(self, thresholds: PromotionThresholds, *, require_holdout: bool = False) -> None:
         self.thresholds = thresholds
+        self.require_holdout = require_holdout
 
     def assess(self, evaluation: StrategyEvaluation) -> PromotionAssessment:
+        decision = self.assess_validation(evaluation)
+        if not decision.approved or not self.require_holdout:
+            return decision
+        recent = evaluation.holdout_metrics
+        if recent is None:
+            return PromotionAssessment(False, True, "Missing recent holdout. Waiting for a new research cycle.")
+        if recent.trades < 1 or not all(isfinite(v) for v in (recent.total_return, recent.max_drawdown)):
+            return PromotionAssessment(False, True, "No valid closed-trade evidence in the recent holdout.")
+        if recent.total_return <= 0:
+            return PromotionAssessment(False, True, f"Recent holdout returned {recent.total_return:.3%} after costs.")
+        if recent.max_drawdown > self.thresholds.max_validation_drawdown:
+            return PromotionAssessment(False, True, "Recent holdout exceeded the drawdown limit.")
+        return decision
+
+    def assess_validation(self, evaluation: StrategyEvaluation) -> PromotionAssessment:
+        """Decide eligibility for the final check without consulting later prices."""
         metrics = evaluation.validation_metrics
         if metrics is None or evaluation.metrics is None:
             return PromotionAssessment(False, True, "Walk-forward validation is missing. Run a new research cycle.")

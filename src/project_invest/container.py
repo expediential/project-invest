@@ -125,7 +125,8 @@ def build_container(active_settings: Settings | None = None) -> ServiceContainer
             min_validation_trade_coverage=current_settings.min_validation_trade_coverage,
             max_validation_return_gap=current_settings.max_validation_return_gap,
             max_validation_sharpe_gap=current_settings.max_validation_sharpe_gap,
-        )
+        ),
+        require_holdout=crypto_intraday,
     )
     evolution_engine = StrategyEvolutionEngine(
         backtester=backtester,

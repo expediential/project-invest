@@ -675,6 +675,38 @@ def test_candidate_generation_uses_only_training_regime(tmp_path, monkeypatch):
         container.close()
 
 
+def test_holdout_only_checks_frozen_finalists_without_changing_search(tmp_path, monkeypatch):
+    from project_invest.domain.models import EvolutionReport
+    container = configured(tmp_path)
+    try:
+        engine = container.evolution_engine
+        engine.promotion_gate.require_holdout = True
+        rows = candles(1200)
+        evaluations = [engine._evaluate("BTC/USDT", rows, g) for g in catalog_genomes()[:2]]
+        first, second = evaluations
+        first.score, second.score = 2., 1.
+        first.validation_metrics = first.metrics.model_copy(update={
+            "trades": 40, "total_return": .01, "win_rate": .6, "profit_factor": 2., "sharpe_ratio": 1.})
+        first.metrics = first.validation_metrics
+        second.validation_metrics = None
+        monkeypatch.setattr(engine, "_evaluate", lambda symbol, bars, g: next(e for e in evaluations if e.genome == g))
+        calls = []
+        run = engine.backtester.run
+        def record(*args, **kwargs):
+            calls.append((args[2].strategy_id, kwargs["trade_start_index"]))
+            return run(*args, **kwargs)
+        monkeypatch.setattr(engine.backtester, "run", record)
+        report = engine._evolve_population("BTC/USDT", rows, [e.genome for e in evaluations], False, None, 2, [])
+        assert calls == [(first.genome.strategy_id, 960)]
+        saved = EvolutionReport.model_validate_json(report.model_dump_json())
+        assert saved.champion.score == 2.
+        assert saved.champion.holdout_metrics is not None
+        assert saved.selection_candidates()[0].holdout_metrics == saved.catalog_trials[0].holdout_metrics
+        assert saved.leaderboard[1].holdout_metrics is None
+    finally:
+        container.close()
+
+
 def test_gpu_screen_never_sees_validation_or_final_holdout(tmp_path, monkeypatch):
     container = configured(tmp_path, compute_mode="cuda")
     engine = container.evolution_engine

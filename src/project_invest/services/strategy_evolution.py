@@ -183,7 +183,7 @@ class StrategyEvolutionEngine:
                 if family not in family_best or candidate.score > family_best[family].score:
                     family_best[family] = candidate
                 # Two validated rules in the same family can enter on different bars.
-                if self.promotion_gate and self.promotion_gate.assess(candidate).approved:
+                if self.promotion_gate and self.promotion_gate.assess_validation(candidate).approved:
                     approved[candidate.genome.strategy_id] = candidate
 
             if generation + 1 == self.generations:
@@ -217,6 +217,14 @@ class StrategyEvolutionEngine:
             population = next_population
 
         champion = evaluations[0]  # The highest scoring candidate survives each generation.
+        # Freeze the shortlist and scores before opening the reserved period.
+        # The same evaluation objects populate the leaderboard and catalog.
+        if self.promotion_gate and self.promotion_gate.require_holdout:
+            for candidate in approved.values():
+                start = len(self.backtester.development_slice(candles, candidate.genome))
+                candidate.holdout_metrics = self.backtester.run(
+                    symbol, candles, candidate.genome, self.initial_capital, trade_start_index=start
+                ).metrics
         latest_signal = self.signal_engine.generate_signal(champion.genome, candles, has_position=has_position)
         return EvolutionReport(
             symbol=symbol,

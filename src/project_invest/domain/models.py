@@ -256,6 +256,7 @@ class StrategyEvaluation(BaseModel):
     genome: StrategyGenome
     metrics: BacktestMetrics | None
     validation_metrics: BacktestMetrics | None = None
+    holdout_metrics: BacktestMetrics | None = None
     robustness_score: float = 0.0
     score: float
 

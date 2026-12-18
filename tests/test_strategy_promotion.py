@@ -77,6 +77,24 @@ def test_payoff_entry_requires_observed_repeatable_net_gains_and_all_other_check
     assert not assess().approved
 
 
+def test_recent_holdout_can_only_veto_a_validated_entry():
+    thresholds = PromotionThresholds(0, 0, .1, 20, 1.1, .5, .4, .02, .6)
+    gate = StrategyPromotionGate(thresholds, require_holdout=True)
+    candidate = make_evaluation(validation_sharpe=1, validation_return=.01,
+                                validation_drawdown=.02, validation_trades=30)
+    assert gate.assess_validation(candidate).approved
+    assert not gate.assess(candidate).approved
+    recent = candidate.validation_metrics
+    for change in ({"trades": 0}, {"total_return": 0}, {"total_return": -.01},
+                   {"total_return": float("nan")}, {"max_drawdown": .11}):
+        candidate.holdout_metrics = recent.model_copy(update=change)
+        assert gate.apply(candidate, make_buy_signal()).action == SignalAction.HOLD
+    candidate.holdout_metrics = recent
+    assert gate.assess(candidate).approved
+    candidate.validation_metrics = recent.model_copy(update={"trades": 19})
+    assert not gate.assess(candidate).approved
+
+
 def test_promotion_gate_blocks_weak_buy_candidates() -> None:
     gate = StrategyPromotionGate(
         PromotionThresholds(
