@@ -9,6 +9,8 @@
 #SBATCH --time=08:00:00
 #SBATCH --output=invest-%j.log
 set -euo pipefail
+umask 077
+export INVEST_MANAGED_DEPS="${INVEST_MANAGED_DEPS:-1}"
 cd "${SLURM_SUBMIT_DIR:?Submit from the project checkout}"
 # Activate site-approved CUDA/Python modules here, if required.
 # Keep the checkout/runtime directory on storage whose locking semantics the site supports.

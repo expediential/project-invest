@@ -80,14 +80,10 @@ Neither mode promises continuous 100% GPU usage or a speedup for small jobs. Dow
 
 The scheduler and site rules are unknown. Ask the administrator for the scheduler name; an interactive GPU allocation command; account/partition and GPU resource syntax; permitted Python/container modules; persistent storage location and file-lock support; outbound market-data access; and whether a Cloudflare tunnel may run inside a compute job. Do not run research on a shared login node. Do not install a system service on a managed node.
 
-Once an allocation is approved, clone the repository onto approved persistent storage and install:
+Once an allocation is approved, clone the repository onto approved persistent storage. Use the [managed dependency and update instructions](HOST_UPDATES.md#managed-cosmos-job) if package downloads need to run on a different node. Inside a connected GPU allocation with a compatible wheel index, run the following.
 
 ```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install -e '.[dev]'
-cp .env.example .env
-# For GPU mode, install and verify the CUDA wheel above inside the allocation.
-bash scripts/run-crypto.sh --compute cuda --host 127.0.0.1 --port 8000
+INVEST_MANAGED_DEPS=1 bash scripts/run-crypto.sh --compute cuda --host 127.0.0.1 --port 8000
 ```
 
 For CPU-only allocations use `--compute full-cpu`. This runs entirely in the terminal. Keep the job alive through the scheduler, not a laptop browser tab. Allocation expiry stops service; stored paper state survives only if the directory is persistent. Run one stack against that directory. NFS/shared filesystem locking must be supported by the site.
