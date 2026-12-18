@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import timedelta, timezone
 from statistics import fmean
 
 from project_invest.domain.models import Candle, SignalAction, TradeSignal
@@ -25,6 +26,34 @@ class MultiTimeframeGate:
         self.short_window = max(3, short_window)
         self.long_window = max(self.short_window + 2, long_window)
         self.min_trend_strength = max(0.0, min_trend_strength)
+
+    def hourly_entries(self, candles: list[Candle]) -> list[bool]:
+        """Reconstruct the completed-hour close filter on 15-minute open timestamps."""
+        if self.intervals != ["1h"]:
+            raise ValueError("Hourly reconstruction requires a single 1h gate")
+        step = timedelta(minutes=15)
+        closes = []
+        allowed = False
+        mask = []
+        previous = None
+        count = 0
+        for bar in candles:
+            stamp = bar.timestamp
+            if stamp.utcoffset() is None or stamp.minute % 15 or stamp.second or stamp.microsecond:
+                raise ValueError("Expected timezone-aware 15-minute candles")
+            stamp = stamp.astimezone(timezone.utc)
+            if previous is None or stamp != previous + step:
+                closes.clear()
+                count = 0
+                allowed = False
+            count += 1
+            previous = stamp
+            if stamp.minute == 45 and count >= 4:
+                closes.append(bar)
+                if len(closes) >= self.long_window:
+                    allowed = self._trend_direction(closes)[0] != "down"
+            mask.append(allowed)
+        return mask
 
     def apply(
         self,
@@ -89,7 +118,7 @@ class MultiTimeframeGate:
         if len(candles) < self.long_window:
             return "flat", 0.0
 
-        closes = [candle.close for candle in candles]
+        closes = [candle.close for candle in candles[-self.long_window:]]
         short_ma = fmean(closes[-self.short_window :])
         long_ma = fmean(closes[-self.long_window :])
         if long_ma == 0:

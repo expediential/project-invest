@@ -75,7 +75,7 @@ def cuda_info():
     }
 
 
-def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda", min_entries=0):
+def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda", min_entries=0, entry_mask=None):
     """Training-only indicator exposure screen, not the execution simulator or a promotion gate.
 
     Selected candidates still pass the ordinary cost-aware walk-forward simulator afterwards.
@@ -205,6 +205,10 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda", mi
         groups.setdefault(genome.family.value, []).append((index, genome))
     batch_size = max(1, min(256, 2_000_000 // len(candles)))
     bar_index = torch.arange(len(candles), device=device)
+    if entry_mask is not None:
+        if len(entry_mask) != len(candles):
+            raise ValueError("Entry mask must match training candles")
+        entry_mask = torch.tensor(entry_mask, dtype=torch.bool, device=device)
     channels = {}
     prior_volumes, momentum = {}, {}
     library = StrategyLibrary()
@@ -302,6 +306,8 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda", mi
 
             warmup = bar_index.new_tensor([library.required_bars(g) - 1 for g in candidates])
             active &= bar_index >= warmup[:, None]
+            if entry_mask is not None:
+                active &= entry_mask
             if any(g.entry_filter != "none" for g in candidates):
                 active &= torch.stack([confirmations.get(g.entry_filter, unfiltered) for g in candidates])
             # HOLD carries the previous position. Entry confirmations never cause

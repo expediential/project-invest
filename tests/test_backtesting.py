@@ -54,6 +54,24 @@ def test_crypto_protective_exit_uses_observable_close(close, expected):
     assert engine._determine_exit_price(bar, {"entry_price": 100}, genome) == expected
 
 
+def test_hourly_filter_waits_for_complete_hours_and_recovers_after_gap():
+    from project_invest.services.multi_timeframe import MultiTimeframeGate
+    gate = MultiTimeframeGate(["1h"], short_window=3, long_window=5)
+    rows = make_trending_candles(48)
+    start = rows[0].timestamp
+    for i, row in enumerate(rows):
+        row.timestamp = start + timedelta(minutes=15*i)
+    mask = gate.hourly_entries(rows)
+    assert mask == [False]*19 + [True]*29
+    rows[23].close = 50
+    assert gate.hourly_entries(rows)[:24] == mask[:23] + [False]
+    assert gate.hourly_entries(rows[:24]+rows[25:])[24:] == [False]*22 + [True]
+    engine = BacktestingEngine(StrategySignalEngine(), 0, 0, .05, hourly_gate=gate)
+    result = engine.run("TREND", rows, StrategyGenome(family=StrategyFamily.ROC, long_window=10), 10000)
+    assert result.trades[0].entry_time == rows[19].timestamp
+    assert result.trades[0].exit_time == rows[23].timestamp
+
+
 def test_backtester_finds_positive_result_on_clean_trend() -> None:
     signal_engine = StrategySignalEngine()
     backtester = BacktestingEngine(

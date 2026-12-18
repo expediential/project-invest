@@ -95,6 +95,14 @@ def build_container(active_settings: Settings | None = None) -> ServiceContainer
     )
     risk_manager = RiskManager(risk_limits, quantity_step=current_settings.paper_quantity_step)
 
+    crypto_intraday = (current_settings.market_data_provider == "binance"
+                       and current_settings.research_interval == "15m")
+    multi_timeframe_gate = MultiTimeframeGate(
+        intervals=current_settings.confirmation_intervals,
+        short_window=current_settings.confirmation_short_window,
+        long_window=current_settings.confirmation_long_window,
+        min_trend_strength=current_settings.confirmation_min_trend_strength,
+    )
     backtester = BacktestingEngine(
         signal_engine=signal_engine,
         slippage_bps=current_settings.order_slippage_bps,
@@ -103,6 +111,7 @@ def build_container(active_settings: Settings | None = None) -> ServiceContainer
         quantity_step=current_settings.paper_quantity_step,
         periods_per_year=365*86400/RESOLUTIONS[current_settings.research_interval] if current_settings.market_data_provider == 'binance' else 252,
         close_only_exits=current_settings.market_data_provider == "binance",
+        hourly_gate=multi_timeframe_gate if crypto_intraday and multi_timeframe_gate.intervals == ["1h"] else None,
     )
     promotion_gate = StrategyPromotionGate(
         PromotionThresholds(
@@ -128,8 +137,7 @@ def build_container(active_settings: Settings | None = None) -> ServiceContainer
         processes=current_settings.research_processes,
         compute_mode=current_settings.compute_mode,
         promotion_gate=promotion_gate,
-        crypto_intraday=(current_settings.market_data_provider == "binance"
-                         and current_settings.research_interval == "15m"),
+        crypto_intraday=crypto_intraday,
     )
     strategy_registry = StrategyRegistryService()
     trade_memory = TradeMemoryService(storage)
@@ -140,12 +148,6 @@ def build_container(active_settings: Settings | None = None) -> ServiceContainer
         lookback=current_settings.regime_lookback,
     )
     meta_strategy = MetaStrategySelector()
-    multi_timeframe_gate = MultiTimeframeGate(
-        intervals=current_settings.confirmation_intervals,
-        short_window=current_settings.confirmation_short_window,
-        long_window=current_settings.confirmation_long_window,
-        min_trend_strength=current_settings.confirmation_min_trend_strength,
-    )
 
     paper_broker = PaperBroker(
         portfolio_repository=storage,

@@ -12,6 +12,7 @@ from project_invest.domain.models import (
     StrategyGenome,
 )
 from project_invest.services.strategy_signals import StrategySignalEngine
+from project_invest.services.multi_timeframe import MultiTimeframeGate
 
 
 class BacktestingEngine:
@@ -24,6 +25,7 @@ class BacktestingEngine:
         quantity_step: float = 1,
         periods_per_year: float = 252,
         close_only_exits: bool = False,
+        hourly_gate: MultiTimeframeGate | None = None,
     ) -> None:
         self.signal_engine = signal_engine
         self.slippage_multiplier = slippage_bps / 10_000
@@ -32,6 +34,7 @@ class BacktestingEngine:
         self.quantity_step = quantity_step
         self.periods_per_year = periods_per_year
         self.close_only_exits = close_only_exits
+        self.hourly_gate = hourly_gate
 
     def run(
         self,
@@ -62,6 +65,7 @@ class BacktestingEngine:
             signal_for_bar = self.signal_engine.signal_for_window
 
         position: dict[str, object] | None = None
+        allowed = self.hourly_gate.hourly_entries(candles) if self.hourly_gate else None
         warmup_start_index = max(0, required_bars - 1)
         entry_start_index = max(warmup_start_index, trade_start_index or warmup_start_index)
 
@@ -101,7 +105,7 @@ class BacktestingEngine:
 
             # A completed candle supports one decision. The final close liquidates
             # existing positions and offers no holding period for a new position.
-            elif index < len(candles) - 1:
+            elif index < len(candles) - 1 and (allowed is None or allowed[index]):
                 signal = signal_for_bar(genome, window, has_position=False)
                 if signal.action == SignalAction.BUY:
                     fill_price = candle.close * (1 + self.slippage_multiplier)
@@ -171,7 +175,9 @@ class BacktestingEngine:
             if validation_end - test_end < max(10, min(required_bars, 20)):
                 test_end = validation_end
 
-            warmup_start = max(0, train_end - required_bars)
+            # The first validation bar may fall partway through an hour.
+            history = max(required_bars, 4 * self.hourly_gate.long_window + 3) if self.hourly_gate else required_bars
+            warmup_start = max(0, train_end - history)
             segment = candles[warmup_start:test_end]
             cash = self._simulate(symbol, segment, genome, cash, equity_curve, trades,
                                   trade_start_index=train_end - warmup_start)

@@ -504,6 +504,12 @@ def test_screen_counts_exposure_starts_and_charges_final_exit():
     returns[-1] -= .0011
     expected = fmean(returns)/(pstdev(returns)+1e-12)
     assert screen_candidates(rows, [genome], 3, 8, "cpu")[0] == pytest.approx(expected)
+    allowed = [False]*len(rows)
+    assert screen_candidates(rows, [genome], 3, 8, "cpu", entry_mask=allowed) == [0.]
+    allowed[genome.long_window] = True
+    assert screen_candidates(rows, [genome], 3, 8, "cpu", entry_mask=allowed)[0] == pytest.approx(expected)
+    with pytest.raises(ValueError, match="Entry mask"):
+        screen_candidates(rows, [genome], 3, 8, "cpu", entry_mask=allowed[1:])
     supported = screen_candidates(rows, [genome], 3, 8, "cpu", min_entries=20)[0]
     assert supported == pytest.approx(expected - .95 * (expected + .1))
 
