@@ -12,6 +12,7 @@ from project_invest.domain.clock import utc_now
 from project_invest.domain.candle_witness import CHILD_INTERVALS, reconcile_binance_candle
 from project_invest.domain.instruments import HistoricalBar, Instrument, RESOLUTIONS
 from project_invest.providers.base import MarketDataIntegrityError, MarketDataProviderError
+from project_invest.providers.spot_history import BLOCK, research_history
 from project_invest.domain.models import Candle
 from project_invest.services.market_quotes import MarketQuote
 
@@ -23,7 +24,8 @@ class BinanceSpotProvider:
     witness_intervals = CHILD_INTERVALS
     instrument_ttl_seconds = 300
 
-    def __init__(self, transport=None, sleep=asyncio.sleep):
+    def __init__(self, transport=None, sleep=asyncio.sleep, *, history_root=None):
+        self.history_root = history_root
         self.transport = transport
         self.sleep = sleep
         self._instruments = {}
@@ -56,7 +58,10 @@ class BinanceSpotProvider:
         step = RESOLUTIONS[interval]
         end = datetime.fromtimestamp(int(await self.verified_market_time()) // step * step, timezone.utc)
         start = end - timedelta(seconds=step * lookback_bars)
-        rows = await self.history(instrument, interval, start, end)
+        if self.history_root is not None and interval == "15m" and lookback_bars > BLOCK:
+            rows = await research_history(self, self.history_root, instrument, start, end)
+        else:
+            rows = await self.history(instrument, interval, start, end)
         candles = [Candle(symbol=symbol, timestamp=row.open_time, open=row.open, high=row.high,
             low=row.low, close=row.close, volume=row.volume, data_source=self.name) for row in rows[-lookback_bars:]]
         child_interval = self.witness_intervals.get(interval)

@@ -66,6 +66,8 @@ def build_container(active_settings: Settings | None = None) -> ServiceContainer
     storage = build_storage(current_settings)
 
     primary_provider = _build_market_provider(current_settings.market_data_provider)
+    if isinstance(primary_provider, BinanceSpotProvider):
+        primary_provider.history_root = current_settings.data_root / "binance-history"
     ingestion = MarketDataIngestionService(primary_provider, storage)
 
     if current_settings.sentiment_provider == "local":

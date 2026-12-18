@@ -54,6 +54,57 @@ def fixture_feed(interval, fault=None):
     return BinanceSpotProvider(httpx.MockTransport(respond), lambda _: asyncio.sleep(0))
 
 
+def test_year_cache_reuses_only_complete_blocks_and_refetches_corruption(tmp_path, monkeypatch):
+    from project_invest.providers.spot_history import BLOCK, STEP
+
+    feed = fixture_feed("15m")
+    feed.history_root = tmp_path
+    width = int(STEP.total_seconds()) * BLOCK
+    end = (int(datetime.now(timezone.utc).timestamp()) // width - 1) * width
+    calls = []
+    original = feed.history
+
+    async def clock():
+        return end
+
+    async def count(instrument, interval, start, stop):
+        calls.append((interval, start, stop))
+        return await original(instrument, interval, start, stop)
+
+    monkeypatch.setattr(feed, "verified_market_time", clock)
+    monkeypatch.setattr(feed, "history", count)
+    size = BLOCK * 2 + 1
+    first = asyncio.run(feed.fetch_candles(PAIR, "15m", size))
+    assert len(first) == size and first[-1].witness
+    assert [x[0] for x in calls] == ["15m", "15m", "15m", "5m"]
+    assert len(list(tmp_path.glob("*.bars"))) == 2
+    calls.clear()
+    assert asyncio.run(feed.fetch_candles(PAIR, "15m", size)) == first
+    assert [x[0] for x in calls] == ["15m", "5m"]
+    next(tmp_path.glob("*.bars")).write_bytes(b"damaged")
+    calls.clear()
+    assert asyncio.run(feed.fetch_candles(PAIR, "15m", size)) == first
+    assert [x[0] for x in calls] == ["15m", "15m", "5m"]
+    end += int(STEP.total_seconds())
+    advanced = asyncio.run(feed.fetch_candles(PAIR, "15m", size))
+    assert advanced[0].timestamp == first[1].timestamp
+    assert advanced[-1].timestamp == first[-1].timestamp + STEP
+
+
+def test_missing_leading_bar_is_not_saved_or_silently_shortened(tmp_path, monkeypatch):
+    feed = fixture_feed("15m")
+    feed.history_root = tmp_path
+    original = feed.history
+
+    async def incomplete(*args):
+        return (await original(*args))[1:]
+
+    monkeypatch.setattr(feed, "history", incomplete)
+    with pytest.raises(MarketDataProviderError, match="incomplete 15m"):
+        asyncio.run(feed.fetch_candles(PAIR, "15m", 2500))
+    assert not list(tmp_path.iterdir())
+
+
 def test_verified_cache_rechecks_market_time_before_reuse(tmp_path, monkeypatch):
     provider = fixture_feed("15m")
     service = MarketDataIngestionService(provider, LocalDataLake(tmp_path))
