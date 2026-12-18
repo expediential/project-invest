@@ -77,6 +77,7 @@ class StrategyEvolutionEngine:
         processes: int = 1,
         compute_mode: str = "cpu",
         promotion_gate: StrategyPromotionGate | None = None,
+        crypto_intraday: bool = False,
     ) -> None:
         self.backtester = backtester
         self.signal_engine = signal_engine
@@ -87,6 +88,7 @@ class StrategyEvolutionEngine:
         self.processes = processes
         self.compute_mode = compute_mode
         self.promotion_gate = promotion_gate
+        self.crypto_intraday = crypto_intraday
 
     def evolve(
         self,
@@ -157,7 +159,7 @@ class StrategyEvolutionEngine:
     def _evolve_population(self, symbol, candles, population, has_position, executor, catalog_size, pending):
         retained = []
         family_best = {}
-        eligible_best = {}
+        approved = {}
         catalog_trials = []
         tried = {trading_rule(g) for g in population}
         family_order = list(dict.fromkeys(genome.family for genome in population))
@@ -178,9 +180,9 @@ class StrategyEvolutionEngine:
                 family = candidate.genome.family
                 if family not in family_best or candidate.score > family_best[family].score:
                     family_best[family] = candidate
-                if self.promotion_gate and (family not in eligible_best or candidate.score > eligible_best[family].score):
-                    if self.promotion_gate.assess(candidate).approved:
-                        eligible_best[family] = candidate
+                # Two validated rules in the same family can enter on different bars.
+                if self.promotion_gate and self.promotion_gate.assess(candidate).approved:
+                    approved[candidate.genome.strategy_id] = candidate
 
             if generation + 1 == self.generations:
                 break
@@ -221,7 +223,7 @@ class StrategyEvolutionEngine:
             champion=champion,
             leaderboard=evaluations[:5],
             family_finalists=sorted(family_best.values(), key=lambda item: item.score, reverse=True),
-            promotion_finalists=list(eligible_best.values()),
+            promotion_finalists=sorted(approved.values(), key=lambda item: item.score, reverse=True),
             catalog_trials=catalog_trials,
             latest_signal=latest_signal,
         )
@@ -297,24 +299,37 @@ class StrategyEvolutionEngine:
 
     def _random_genome(self, market_regime: MarketRegime | None = None) -> StrategyGenome:
         family = self._choose_family(market_regime)
+        # Reserve a share of 15-minute trials for slower, lower-turnover rules.
+        slow = self.crypto_intraday and self.random.randrange(3) == 0
         short_window = self.random.randint(3, 12)
         long_window = self.random.randint(short_window + 3, 42)
-        if family == StrategyFamily.MEAN_REVERSION:
+        if slow:
+            short_window = self.random.randint(12, 32)
+            long_window = self.random.randint(48, 96)
+        elif family == StrategyFamily.MEAN_REVERSION:
             short_window = self.random.randint(3, 10)
             long_window = self.random.randint(max(short_window + 3, 12), 48)
         elif family == StrategyFamily.BREAKOUT:
             short_window = self.random.randint(4, 10)
             long_window = self.random.randint(max(short_window + 4, 14), 52)
 
+        entry_filter = EntryFilter.NONE
+        if self.crypto_intraday and self.random.random() < .5:
+            choices = [rule for rule in EntryFilter if rule != EntryFilter.NONE]
+            if family in (StrategyFamily.MEAN_REVERSION, StrategyFamily.BOLLINGER):
+                choices.remove(EntryFilter.POSITIVE_CLOSE)
+            entry_filter = self.random.choice(choices)
+
         genome = StrategyGenome(
             family=family,
+            entry_filter=entry_filter,
             short_window=short_window,
             long_window=long_window,
             momentum_threshold=round(self.random.uniform(0.0, 0.018), 4),
             mean_reversion_threshold=round(self.random.uniform(0.0005, 0.014), 4),
             rsi_entry_threshold=round(self.random.uniform(34.0, 62.0), 2),
             rsi_exit_threshold=round(self.random.uniform(42.0, 72.0), 2),
-            breakout_lookback=self.random.randint(6, 28),
+            breakout_lookback=self.random.randint(32, 72) if slow else self.random.randint(6, 28),
             breakout_buffer=round(self.random.uniform(0.0, 0.004), 4),
             volume_confirmation=round(self.random.uniform(0.65, 1.15), 2),
             stop_loss_pct=round(self.random.uniform(0.006, 0.03), 4),

@@ -128,6 +128,8 @@ def build_container(active_settings: Settings | None = None) -> ServiceContainer
         processes=current_settings.research_processes,
         compute_mode=current_settings.compute_mode,
         promotion_gate=promotion_gate,
+        crypto_intraday=(current_settings.market_data_provider == "binance"
+                         and current_settings.research_interval == "15m"),
     )
     strategy_registry = StrategyRegistryService()
     trade_memory = TradeMemoryService(storage)
