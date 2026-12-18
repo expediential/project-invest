@@ -112,6 +112,7 @@ def build_container(active_settings: Settings | None = None) -> ServiceContainer
         periods_per_year=365*86400/RESOLUTIONS[current_settings.research_interval] if current_settings.market_data_provider == 'binance' else 252,
         close_only_exits=current_settings.market_data_provider == "binance",
         hourly_gate=multi_timeframe_gate if crypto_intraday and multi_timeframe_gate.intervals == ["1h"] else None,
+        risk_manager=risk_manager if crypto_intraday else None,
     )
     promotion_gate = StrategyPromotionGate(
         PromotionThresholds(

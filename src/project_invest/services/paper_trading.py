@@ -120,7 +120,7 @@ class PaperBroker:
         genome: StrategyGenome,
         portfolio: PortfolioSnapshot,
     ) -> ExecutionOrder:
-        desired_quantity = floor_quantity((portfolio.cash * max(genome.risk_fraction, 0.02) * max(signal.confidence, 0.25)) / market_price, self.risk_manager.quantity_step)
+        desired_quantity = self.risk_manager.desired_quantity(portfolio.cash, market_price, genome, signal.confidence)
         decision = self.risk_manager.evaluate_entry(signal.symbol, portfolio, market_price, desired_quantity, genome)
         quantity = decision.allowed_quantity
         if not decision.approved or quantity <= 0:

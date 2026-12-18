@@ -9,6 +9,23 @@ class RiskManager:
         self.limits = limits
         self.quantity_step = quantity_step
 
+    def entry_quantity(self, cash: float, equity: float, exposure: float, price: float,
+                       genome: StrategyGenome, confidence: float) -> float:
+        desired = self.desired_quantity(cash, price, genome, confidence)
+        return self._cap_quantity(equity, exposure, price, genome, desired)
+
+    def desired_quantity(self, cash, price, genome, confidence):
+        return floor_quantity(cash * max(genome.risk_fraction, .02) * max(confidence, .25) / price,
+                              self.quantity_step)
+
+    def _cap_quantity(self, equity, exposure, price, genome, desired):
+        per_unit = price * max(genome.stop_loss_pct, .005)
+        remaining = max(0., equity * self.limits.max_gross_exposure - exposure)
+        return min(desired,
+                   floor_quantity(equity * self.limits.max_risk_per_trade / per_unit, self.quantity_step),
+                   floor_quantity(remaining / price, self.quantity_step),
+                   floor_quantity(equity * self.limits.max_position_pct / price, self.quantity_step))
+
     def evaluate_entry(
         self,
         symbol: str,
@@ -34,18 +51,8 @@ class RiskManager:
         if portfolio.total_equity <= drawdown_limit:
             return RiskDecision(approved=False, allowed_quantity=0, reason="Max drawdown limit breached.")
 
-        risk_budget = portfolio.total_equity * self.limits.max_risk_per_trade
-        per_share_risk = price * max(genome.stop_loss_pct, 0.005)
-        quantity_by_risk = floor_quantity(risk_budget / per_share_risk, self.quantity_step) if per_share_risk > 0 else desired_quantity
-
-        exposure_cap = portfolio.total_equity * self.limits.max_gross_exposure
-        remaining_exposure = max(0.0, exposure_cap - portfolio.open_exposure)
-        quantity_by_exposure = floor_quantity(remaining_exposure / price, self.quantity_step) if price > 0 else 0
-
-        position_cap = portfolio.total_equity * self.limits.max_position_pct
-        quantity_by_position = floor_quantity(position_cap / price, self.quantity_step) if price > 0 else 0
-
-        allowed_quantity = min(desired_quantity, quantity_by_risk, quantity_by_exposure, quantity_by_position)
+        allowed_quantity = self._cap_quantity(portfolio.total_equity, portfolio.open_exposure, price,
+                                              genome, desired_quantity) if price > 0 else 0
         if allowed_quantity <= 0:
             return RiskDecision(approved=False, allowed_quantity=0, reason="Risk rules allow no additional exposure.")
 

@@ -72,6 +72,21 @@ def test_hourly_filter_waits_for_complete_hours_and_recovers_after_gap():
     assert result.trades[0].exit_time == rows[23].timestamp
 
 
+def test_intraday_backtest_sizes_at_quote_under_paper_position_cap():
+    from project_invest.domain.models import RiskLimits
+    from project_invest.domain.quantity import floor_quantity
+    from project_invest.services.risk import RiskManager
+    manager = RiskManager(RiskLimits(max_risk_per_trade=.01, max_daily_loss=.03, max_positions=4,
+                          max_gross_exposure=.8, max_position_pct=.08, max_drawdown=.2), quantity_step=.000001)
+    engine = BacktestingEngine(StrategySignalEngine(), 8, 3, .01, quantity_step=.000001, risk_manager=manager)
+    genome = StrategyGenome(family=StrategyFamily.ROC, long_window=10, risk_fraction=.25)
+    bars = make_trending_candles(40)
+    trade = engine.run("TREND", bars, genome, 10000).trades[0]
+    assert trade.quantity == floor_quantity(800 / bars[10].close, .000001)
+    assert trade.entry_price > bars[10].close
+    assert manager.entry_quantity(10000, 10000, 0, 100, genome.model_copy(update={"risk_fraction":.01}), .1) == .5
+
+
 def test_backtester_finds_positive_result_on_clean_trend() -> None:
     signal_engine = StrategySignalEngine()
     backtester = BacktestingEngine(

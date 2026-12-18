@@ -13,6 +13,7 @@ from project_invest.domain.models import (
 )
 from project_invest.services.strategy_signals import StrategySignalEngine
 from project_invest.services.multi_timeframe import MultiTimeframeGate
+from project_invest.services.risk import RiskManager
 
 
 class BacktestingEngine:
@@ -26,6 +27,7 @@ class BacktestingEngine:
         periods_per_year: float = 252,
         close_only_exits: bool = False,
         hourly_gate: MultiTimeframeGate | None = None,
+        risk_manager: RiskManager | None = None,
     ) -> None:
         self.signal_engine = signal_engine
         self.slippage_multiplier = slippage_bps / 10_000
@@ -35,6 +37,7 @@ class BacktestingEngine:
         self.periods_per_year = periods_per_year
         self.close_only_exits = close_only_exits
         self.hourly_gate = hourly_gate
+        self.risk_manager = risk_manager
 
     def run(
         self,
@@ -109,7 +112,16 @@ class BacktestingEngine:
                 signal = signal_for_bar(genome, window, has_position=False)
                 if signal.action == SignalAction.BUY:
                     fill_price = candle.close * (1 + self.slippage_multiplier)
-                    quantity = self._position_size(cash, fill_price, genome, signal.confidence)
+                    if self.risk_manager:
+                        # A single-symbol backtest is flat at entry. Paper sizing
+                        # uses the quote, then charges slippage and fees on fills.
+                        quantity = self.risk_manager.entry_quantity(cash, cash, 0., candle.close,
+                                                                   genome, signal.confidence)
+                        if fill_price * quantity * (1 + self.fee_multiplier) > cash:
+                            quantity = floor_quantity(cash / (fill_price * (1 + self.fee_multiplier)),
+                                                      self.quantity_step)
+                    else:
+                        quantity = self._position_size(cash, fill_price, genome, signal.confidence)
                     if quantity > 0:
                         fee = fill_price * quantity * self.fee_multiplier
                         total_cost = (fill_price * quantity) + fee
