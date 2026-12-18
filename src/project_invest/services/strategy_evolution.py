@@ -146,7 +146,8 @@ class StrategyEvolutionEngine:
         from project_invest.services.compute import screen_candidates
         begin = perf_counter()
         scores = screen_candidates(training, candidates, self.backtester.fee_multiplier * 10000,
-                                   self.backtester.slippage_multiplier * 10000)
+                                   self.backtester.slippage_multiplier * 10000, "cuda",
+                                   self.promotion_gate.thresholds.min_validation_trades if self.promotion_gate else 0)
         if len(scores) != len(candidates) or not all(isfinite(score) for score in scores):
             raise ValueError("Incomplete or nonfinite CUDA scores; research ranking stopped")
         print(f"CUDA screen | {len(candidates)} candidates x {len(training)} training bars in "

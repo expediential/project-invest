@@ -73,7 +73,7 @@ def cuda_info():
     }
 
 
-def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda"):
+def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda", min_entries=0):
     """Training-only indicator exposure screen, not the execution simulator or a promotion gate.
 
     Selected candidates still pass the ordinary cost-aware walk-forward simulator afterwards.
@@ -92,6 +92,12 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda"):
          [b.volume for b in candles]], dtype=torch.float64, device=device
     )
     returns = close[1:] / close[:-1] - 1
+    rsi = torch.full_like(close, 50.)
+    if len(close) > 14 and any(g.family == "mean_reversion" for g in genomes):
+        changes = (close[1:] - close[:-1]).unfold(0, 14, 1)
+        gains = changes.clamp_min(0).sum(1)
+        losses = (-changes).clamp_min(0).sum(1)
+        rsi[14:] = torch.where(gains + losses > 0, 100 * gains / (gains + losses), 50.)
     sums = torch.cat(
         [close.new_zeros(1), (close-close[0]).cumsum(0)]
     )
@@ -173,6 +179,12 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda"):
         for start in range(0, len(entries), batch_size):
             batch = entries[start:start + batch_size]
             candidates = [g for _, g in batch]
+            if family in {"trend_following", "breakout"}:
+                for period in {g.short_window for g in candidates} - momentum.keys():
+                    lag = period - 1
+                    change = torch.zeros_like(close)
+                    change[lag:] = close[lag:] / close[:-lag] - 1
+                    momentum[period] = change
             if family in exact_families:
                 active = torch.stack([indicator_entries(family, g.long_window) for g in candidates])
             elif family == "two_horizon_momentum":
@@ -188,8 +200,12 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda"):
                 active = close < means - 2 * spread
             elif family == "mean_reversion":
                 short = torch.stack([rolling_mean(g.short_window) for g in candidates])
-                threshold = close.new_tensor([1 - g.mean_reversion_threshold for g in candidates])
-                active = close < short * threshold[:, None]
+                long = torch.stack([rolling_mean(g.long_window) for g in candidates])
+                threshold = close.new_tensor([max(.0005, .25 * g.mean_reversion_threshold) for g in candidates])
+                ceiling = close.new_tensor([min(g.rsi_entry_threshold + 10, g.rsi_exit_threshold - 4)
+                                            for g in candidates])
+                active = ((close >= .9 * long) & (rsi <= ceiling[:, None])
+                          & (close - short <= -short * threshold[:, None]))
             elif family in {"breakout", "donchian"}:
                 windows = [g.long_window if family == "donchian" else g.breakout_lookback for g in candidates]
                 values = highs if family == "donchian" else close
@@ -207,11 +223,6 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda"):
                         if len(volume) > window:
                             baseline[window:] = volume[:-1].unfold(0, window, 1).mean(1)
                         prior_volumes[window] = baseline
-                    for period in {g.short_window for g in candidates} - momentum.keys():
-                        lag = period - 1
-                        change = torch.zeros_like(close)
-                        change[lag:] = close[lag:] / close[:-lag] - 1
-                        momentum[period] = change
                     baseline = torch.stack([prior_volumes[w] for w in windows])
                     change = torch.stack([momentum[g.short_window] for g in candidates])
                     buffer = close.new_tensor([1 + .08 * g.breakout_buffer for g in candidates])
@@ -227,6 +238,10 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda"):
                 long = torch.stack([rolling_mean(g.long_window) for g in candidates])
                 threshold = close.new_tensor([1 + g.momentum_threshold / 28 for g in candidates])
                 active = short > long * threshold[:, None]
+                if family == "trend_following":
+                    change = torch.stack([momentum[g.short_window] for g in candidates])
+                    floor = close.new_tensor([max(0., g.momentum_threshold * .08) for g in candidates])
+                    active &= change >= floor[:, None]
             else:
                 raise ValueError(f"Unsupported strategy family for candidate screening: {family}")
 
@@ -237,7 +252,15 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda"):
             positions = active[:, :-1].to(close.dtype)
             previous = torch.nn.functional.pad(positions[:, :-1], (1, 0))
             net = positions * returns - (positions - previous).abs() * cost
-            scores.append(net.mean(1) / (net.std(1, correction=0) + 1e-12))
+            net[:, -1] -= positions[:, -1] * cost
+            score = net.mean(1) / (net.std(1, correction=0) + 1e-12)
+            if min_entries:
+                # Count distinct exposure starts, not repeated bars in one run.
+                # This is a training proxy only. CPU validation counts real exits.
+                starts = (positions > previous).sum(1, dtype=close.dtype)
+                support = (starts / min_entries).clamp_max(1)
+                score = score - (1 - support) * (score.clamp_min(0) + len(candles)**-.5)
+            scores.append(score)
             indices.extend(i for i, _ in batch)
 
     ordered = [0.0] * len(genomes)

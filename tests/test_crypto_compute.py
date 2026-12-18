@@ -435,7 +435,8 @@ def test_new_tensor_screens_match_signal_engine_entry_scores():
     rows = [b.model_copy(update={"low":b.close-(30 if i%40<20 else 1),
                                  "high":b.close+(1 if i%40<20 else 30)}) for i,b in enumerate(rows)]
     genomes = [g for page in range(6) for g in catalog_genomes(page)
-               if g.family.value in {"aroon","chaikin_money_flow","roc","cci","breakout","two_horizon_momentum","sma_cross"}]
+               if g.family.value in {"aroon","chaikin_money_flow","roc","cci","breakout","two_horizon_momentum",
+                                     "sma_cross","trend_following","mean_reversion"}]
     expected = []
     for genome in genomes:
         pnl, previous = [], 0
@@ -443,10 +444,27 @@ def test_new_tensor_screens_match_signal_engine_entry_scores():
             active = int(engine.generate_signal(genome,rows[:i+1]).action == SignalAction.BUY)
             pnl.append(active * (rows[i+1].close/rows[i].close-1) - abs(active-previous)*.0011)
             previous = active
+        pnl[-1] -= previous * .0011
         if genome.entry_filter == "none":
             assert any(pnl)
         expected.append(fmean(pnl)/(pstdev(pnl)+1e-12))
     assert screen_candidates(rows,genomes,3,8,device="cpu") == pytest.approx(expected)
+
+
+def test_screen_counts_exposure_starts_and_charges_final_exit():
+    pytest.importorskip("torch")
+    from statistics import fmean, pstdev
+
+    rows = [b.model_copy(update={"close": 100 + i}) for i, b in enumerate(candles(100))]
+    genome = next(g for g in catalog_genomes() if g.family == "roc")
+    returns = [0. if i < genome.long_window else rows[i+1].close / rows[i].close - 1
+               for i in range(len(rows)-1)]
+    returns[genome.long_window] -= .0011
+    returns[-1] -= .0011
+    expected = fmean(returns)/(pstdev(returns)+1e-12)
+    assert screen_candidates(rows, [genome], 3, 8, "cpu")[0] == pytest.approx(expected)
+    supported = screen_candidates(rows, [genome], 3, 8, "cpu", min_entries=20)[0]
+    assert supported == pytest.approx(expected - .95 * (expected + .1))
 
 
 def test_breakout_screen_has_no_exposure_without_observed_volume():
@@ -474,6 +492,7 @@ def test_bollinger_screen_preserves_small_price_variation_and_candidate_order():
                      and prices[i] < fmean(window) - 2*pstdev(window))
         returns.append(active*(prices[i+1]/prices[i]-1) - abs(active-previous)*.0011)
         previous = active
+    returns[-1] -= previous * .0011
     assert any(returns)
     single = screen_candidates(rows, genomes, 3, 8, device="cpu")
     assert single[genomes.index(bollinger)] == pytest.approx(fmean(returns)/(pstdev(returns)+1e-12))
