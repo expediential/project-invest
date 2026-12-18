@@ -2,6 +2,8 @@
 
 import os
 import sys
+from math import frexp, ldexp
+from statistics import fmean
 
 from project_invest.services.strategy_library import StrategyLibrary
 
@@ -87,8 +89,9 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda", mi
         return []
     if len(candles) < 2:
         raise ValueError("Candidate screening requires at least two candles")
+    prices = [b.close for b in candles]
     close, highs, lows, volume = torch.tensor(
-        [[b.close for b in candles], [b.high for b in candles], [b.low for b in candles],
+        [prices, [b.high for b in candles], [b.low for b in candles],
          [b.volume for b in candles]], dtype=torch.float64, device=device
     )
     returns = close[1:] / close[:-1] - 1
@@ -97,10 +100,18 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda", mi
         changes = (close[1:] - close[:-1]).unfold(0, 14, 1)
         gains = changes.clamp_min(0).sum(1)
         losses = (-changes).clamp_min(0).sum(1)
-        rsi[14:] = torch.where(gains + losses > 0, 100 * gains / (gains + losses), 50.)
-    sums = torch.cat(
-        [close.new_zeros(1), (close-close[0]).cumsum(0)]
-    )
+        ratio = (gains / close.new_tensor(14)) / (losses / close.new_tensor(14))
+        rsi[14:] = torch.where(gains + losses > 0, 100 - 100 / (1 + ratio), 50.)
+    # A cumulative float sum can turn an exact SMA tie into a crossover.
+    # Every binary64 price is an integer multiple of the smallest price's
+    # unit in the last place. Accumulate in those units, then round once
+    # before division, as statistics.fmean does in the execution engine.
+    exponent = frexp(min(prices))[1] - 53
+    scale = ldexp(1., -exponent) if -1023 <= exponent <= 0 else None
+    units = None
+    max_window = max(g.long_window for g in genomes)
+    if scale and min(prices) > 0 and max(prices) * scale * max_window < 2**63:
+        units = (close * scale).to(torch.int64)
     averages, deviations = {}, {}
     ranges = highs - lows
     money_flow = torch.where(ranges > 0, ((close - lows) - (highs - close)) / ranges, 0.0) * volume
@@ -169,7 +180,13 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda", mi
         if window not in averages:
             mean = torch.zeros_like(close)
             if len(close) >= window:
-                mean[window - 1 :] = (sums[window:] - sums[:-window]) / window + close[0]
+                if units is not None:
+                    sums = units.unfold(0, window, 1).sum(1)
+                    mean[window - 1:] = sums.to(close.dtype) / scale / close.new_tensor(window)
+                else:
+                    # Very wide price ranges exceed the exact int64 sum budget.
+                    mean[window - 1:] = close.new_tensor([
+                        fmean(prices[i-window:i]) for i in range(window, len(prices)+1)])
             averages[window] = mean
         return averages[window]
 

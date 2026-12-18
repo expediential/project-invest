@@ -470,6 +470,28 @@ def test_tensor_screens_match_signal_engine_entries_holds_and_exits():
     assert screen_candidates(rows,genomes,3,8,device="cpu") == pytest.approx(expected)
 
 
+@pytest.mark.parametrize("outlier", [False, True])
+def test_screen_respects_exact_moving_average_ties_on_decimal_ticks(outlier):
+    pytest.importorskip("torch")
+    from statistics import fmean, pstdev
+    from project_invest.services.strategy_signals import StrategySignalEngine
+    engine = StrategySignalEngine()
+    prices = [128.31 + ((i * 7) % 11) / 100 for i in range(170)] + [128.37]*30 + [128.45,128.48,128.11]*10
+    if outlier:
+        prices[0] = 100000
+    rows = [c.model_copy(update={"close": p}) for c,p in zip(candles(len(prices)), prices, strict=True)]
+    genome = next(g for g in catalog_genomes() if g.family == "sma_cross")
+    held, pnl = 0, []
+    for i in range(len(rows)-1):
+        action = engine.generate_signal(genome, rows[:i+1], has_position=bool(held)).action
+        active = held if action == SignalAction.HOLD else int(action == SignalAction.BUY)
+        pnl.append(active*(prices[i+1]/prices[i]-1) - abs(active-held)*.0011)
+        held = active
+    pnl[-1] -= held*.0011
+    assert any(pnl)
+    assert screen_candidates(rows, [genome], 3, 8, "cpu")[0] == pytest.approx(fmean(pnl)/(pstdev(pnl)+1e-12))
+
+
 def test_screen_counts_exposure_starts_and_charges_final_exit():
     pytest.importorskip("torch")
     from statistics import fmean, pstdev
