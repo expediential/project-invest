@@ -111,6 +111,10 @@ def sync(current, *, confirm_current=False):
     git("fetch", "--no-tags", "--no-write-fetch-head", "origin", "refs/heads/main")
     if _text("rev-parse", "refs/remotes/origin/main") != tip or not descendant(current, tip):
         raise UpdateError("main moved or history diverged")
+    # Prepare wheels on the connected host before advertising a revision to
+    # compute jobs. Never install into a running worker's environment.
+    if confirm_current and os.getenv("INVEST_MANAGED_DEPS") == "build":
+        release_python(tip)
     git("update-ref", VERIFIED, tip)
     return tip
 
@@ -118,7 +122,10 @@ def sync(current, *, confirm_current=False):
 def child_env(src, channel, revision):
     env = dict(os.environ)
     env.pop(TOKEN, None)
-    env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(src), env.get("PYTHONPATH"))))
+    if env.get("INVEST_MANAGED_DEPS") in {"build", "shared"}:
+        env["PYTHONPATH"] = str(src)
+    else:
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(src), env.get("PYTHONPATH"))))
     env[CHANNEL] = str(channel)
     env[REVISION] = revision
     return env
@@ -156,13 +163,26 @@ def _check_environment(old, new):
             raise UpdateError(f"incompatible GPU dependency {requirement.name}, see docs/CRYPTO_COMPUTE.md")
 
 
-def stage(sha, directory):
+def release_python(sha):
+    from project_invest.services.host_environment import EnvironmentFailure, selected_python
+
+    if not SHA.fullmatch(sha):
+        raise UpdateError("invalid revision")
+    try:
+        project = tomllib.loads(_text("show", sha + ":pyproject.toml"))["project"]
+        return selected_python(project)
+    except (EnvironmentFailure, ValueError, KeyError, TypeError, OSError) as exc:
+        raise UpdateError(str(exc) if isinstance(exc, EnvironmentFailure) else "cannot prepare release dependencies") from exc
+
+
+def stage(sha, directory, *, python=None):
     """Extract only the Python package and assets, never the checkout or account."""
     if not SHA.fullmatch(sha):
         raise UpdateError("invalid revision")
-    old = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]
-    new = tomllib.loads(_text("show", sha + ":pyproject.toml"))["project"]
-    _check_environment(old, new)
+    if python is None:
+        old = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]
+        new = tomllib.loads(_text("show", sha + ":pyproject.toml"))["project"]
+        _check_environment(old, new)
     raw = git("archive", "--format=zip", sha, "src/project_invest")
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         for entry in archive.infolist():
@@ -177,9 +197,12 @@ def stage(sha, directory):
             "sys_path=pathlib.Path(project_invest.__file__).resolve().parent;"
             "sys_path==local.resolve() or sys.exit(1);"
             "import project_invest.runtime,project_invest.api.app,project_invest.api.viewer")
+    gpu = python is not None and env.get("INVEST_HOST_GPU") == "1"
+    if gpu:
+        code += ";from project_invest.services.compute import cuda_info;cuda_info()"
     try:
-        subprocess.run([sys.executable, "-P", "-c", code], env=env, check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
+        subprocess.run([str(python or sys.executable), "-P", "-c", code], env=env, check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90 if gpu else 45)
     except (OSError, subprocess.SubprocessError) as exc:
-        raise UpdateError("release failed its local import check") from exc
+        raise UpdateError("release failed import or CUDA preflight" if gpu else "release failed its local import check") from exc
     return src

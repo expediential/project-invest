@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 import time
 
 from project_invest.services.releases import (
-    CHANNEL, RESTART, UpdateError, checkout, child_env, stage, sync, verified,
+    CHANNEL, RESTART, UpdateError, checkout, child_env, release_python, stage, sync, verified,
 )
 from project_invest.storage.operation_lock import OperationBusyError
 
@@ -68,10 +68,11 @@ def request_restart(channel, storage, locks, statuses):
 
 
 class Release:
-    def __init__(self, revision, source, folder=None):
+    def __init__(self, revision, source, folder=None, python=None):
         self.revision = revision
         self.source = source
         self.folder = folder
+        self.python = str(python or sys.executable)
 
     def close(self):
         if self.folder:
@@ -81,7 +82,10 @@ class Release:
 def prepare(revision):
     directory = TemporaryDirectory(prefix="invest-release-", ignore_cleanup_errors=True)
     try:
-        return Release(revision, stage(revision, Path(directory.name)), directory)
+        managed = os.getenv("INVEST_MANAGED_DEPS") in {"build", "shared"}
+        python = release_python(revision) if managed else None
+        source = stage(revision, Path(directory.name), python=python)
+        return Release(revision, source, directory, python)
     except BaseException:
         directory.cleanup()
         raise
@@ -123,7 +127,8 @@ def run_host(args, offline=False):
             try:
                 pending = prepare(cached)
             except Exception as exc:
-                rejected = cached
+                # A shared environment can still be under construction. Retry
+                # staging on the next poll, without restarting the active code.
                 notice(str(exc) if isinstance(exc, UpdateError) else "cached release unavailable")
         while not stopping:
             trial = pending or active
@@ -132,7 +137,7 @@ def run_host(args, offline=False):
                 env = child_env(trial.source, channel, trial.revision)
                 notice(f"starting {trial.revision[:10]} · {'shared checkout' if offline else 'GitHub main'}")
                 try:
-                    child = subprocess.Popen([sys.executable, "-P", "-m", "project_invest", *args], env=env)
+                    child = subprocess.Popen([trial.python, "-P", "-m", "project_invest", *args], env=env)
                 except OSError:
                     if not pending:
                         raise

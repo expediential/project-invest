@@ -134,7 +134,8 @@ def test_managed_handoff_and_startup_fallback(tmp_path, monkeypatch, fail):
     monkeypatch.setattr(host, "checkout", lambda: BASE)
     monkeypatch.setattr(host, "verified", lambda current: current)
     monkeypatch.setattr(host, "sync", lambda current: NEXT)
-    monkeypatch.setattr(host, "prepare", lambda sha: host.Release(sha, tmp_path if sha == NEXT else tmp_path / "base"))
+    monkeypatch.setattr(host, "prepare", lambda sha: host.Release(
+        sha, tmp_path if sha == NEXT else tmp_path / "base", python=tmp_path / sha / "python"))
     monkeypatch.setattr(host.time, "sleep", lambda *_: None)
 
     class Child:
@@ -143,6 +144,7 @@ def test_managed_handoff_and_startup_fallback(tmp_path, monkeypatch, fail):
             assert releases.TOKEN not in env
             self.channel = Path(env[releases.CHANNEL])
             self.rev = env[releases.REVISION]
+            assert command[0] == str(tmp_path / self.rev / "python")
             launches.append(self.rev)
             self.returncode = None
             self.first = True
