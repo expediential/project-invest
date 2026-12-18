@@ -135,6 +135,10 @@ class ResearchLab:
             strategy_registry = self.strategy_registry_repository.load_strategy_registry(symbol)
 
             market_regime = self.market_regime_detector.detect(candles)
+            # Even the longest eligible warmup leaves at least two thirds for
+            # development, half of which precedes validation. Only this common
+            # prefix may steer generation. Live selection uses today's regime.
+            training_regime = self.market_regime_detector.detect(candles[:len(candles)//3])
             catalog_round = catalog_rounds.get(symbol, 0)
             seed_genomes = self.strategy_registry_service.seed_genomes(
                 strategy_registry,
@@ -146,7 +150,7 @@ class ResearchLab:
                 candles,
                 has_position=False,
                 seed_genomes=seed_genomes,
-                market_regime=market_regime,
+                market_regime=training_regime,
                 catalog_round=catalog_round,
             )
             catalog_rounds[symbol] = catalog_round + 1

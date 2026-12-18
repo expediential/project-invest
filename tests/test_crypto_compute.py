@@ -620,6 +620,33 @@ def test_evolution_validates_through_the_last_development_bar(tmp_path, monkeypa
         container.close()
 
 
+def test_candidate_generation_uses_only_training_regime(tmp_path, monkeypatch):
+    from project_invest.domain.models import MarketRegime
+    container = configured(tmp_path)
+    try:
+        lab = container.research_lab
+        rows = candles(360)
+        lab.multi_timeframe_gate = None
+        async def ingest(*args):
+            return "mock", rows
+        monkeypatch.setattr(lab.ingestion, "ingest_symbol", ingest)
+        def detect(bars):
+            if bars == rows:
+                return MarketRegime.TRENDING
+            assert bars == rows[:120]
+            return MarketRegime.SIDEWAYS
+        monkeypatch.setattr(lab.market_regime_detector, "detect", detect)
+        evolve = lab.evolution_engine.evolve
+        def check(*args, **kwargs):
+            assert kwargs["market_regime"] == MarketRegime.SIDEWAYS
+            return evolve(*args, **kwargs)
+        monkeypatch.setattr(lab.evolution_engine, "evolve", check)
+        report = asyncio.run(lab.run_cycle(["BTC/USDT"]))
+        assert report.results[0].evolution.market_regime == MarketRegime.TRENDING
+    finally:
+        container.close()
+
+
 def test_gpu_screen_never_sees_validation_or_final_holdout(tmp_path, monkeypatch):
     container = configured(tmp_path, compute_mode="cuda")
     engine = container.evolution_engine
