@@ -168,6 +168,17 @@ def test_mean_reversion_family_buys_after_deep_pullback() -> None:
     assert signal.action == SignalAction.BUY
 
 
+def test_pullback_cannot_be_its_own_recovery_exit():
+    engine = StrategySignalEngine()
+    genome = StrategyGenome(family=StrategyFamily.MEAN_REVERSION, short_window=5, long_window=20,
+                            mean_reversion_threshold=.01, rsi_entry_threshold=40, rsi_exit_threshold=55)
+    bars = make_candles("MEAN", [100.] * 21 + [99.5])
+    assert engine.generate_signal(genome, bars).action == SignalAction.BUY
+    assert engine.generate_signal(genome, bars, has_position=True).action == SignalAction.HOLD
+    recovered = make_candles("MEAN", [100.] * 21 + [99.5, 100.1])
+    assert engine.generate_signal(genome, recovered, has_position=True).action == SignalAction.SELL
+
+
 def test_breakout_family_buys_on_volume_confirmed_breakout() -> None:
     signal_engine = StrategySignalEngine()
     closes = [

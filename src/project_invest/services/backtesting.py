@@ -23,6 +23,7 @@ class BacktestingEngine:
         max_risk_per_trade: float,
         quantity_step: float = 1,
         periods_per_year: float = 252,
+        close_only_exits: bool = False,
     ) -> None:
         self.signal_engine = signal_engine
         self.slippage_multiplier = slippage_bps / 10_000
@@ -30,6 +31,7 @@ class BacktestingEngine:
         self.max_risk_per_trade = max_risk_per_trade
         self.quantity_step = quantity_step
         self.periods_per_year = periods_per_year
+        self.close_only_exits = close_only_exits
 
     def run(
         self,
@@ -239,6 +241,10 @@ class BacktestingEngine:
         entry_price = float(position["entry_price"])
         stop_price = entry_price * (1 - genome.stop_loss_pct)
         target_price = entry_price * (1 + genome.take_profit_pct)
+        if self.close_only_exits:
+            # The crypto paper worker acts on completed closes. Do not give a
+            # simulation fills at intrabar extrema that worker cannot observe.
+            return candle.close if candle.close <= stop_price or candle.close >= target_price else None
         # The open precedes either intrabar extreme, even when both levels trade.
         if candle.open <= stop_price or candle.open >= target_price:
             return candle.open

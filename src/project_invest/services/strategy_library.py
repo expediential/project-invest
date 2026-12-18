@@ -232,7 +232,9 @@ class StrategyLibrary:
         deviation = ((current_close - short_ma) / short_ma) if short_ma else 0.0
 
         trend_ok = current_close >= long_ma * 0.9
-        oversold = rsi is not None and rsi <= (genome.rsi_entry_threshold + 10.0)
+        # Leave a gap between entry and recovery, even after crossover
+        # produces nearby RSI thresholds.
+        oversold = rsi is not None and rsi <= min(genome.rsi_entry_threshold + 10.0, genome.rsi_exit_threshold - 4.0)
         recovered = rsi is not None and rsi >= genome.rsi_exit_threshold
         entry_deviation = -max(0.0005, genome.mean_reversion_threshold * 0.25)
         confidence = min(
@@ -245,7 +247,9 @@ class StrategyLibrary:
         )
 
         bullish = trend_ok and oversold and deviation <= entry_deviation
-        bearish = recovered or current_close >= short_ma * 0.992 or deviation >= -(genome.mean_reversion_threshold * 0.02)
+        # A pullback of 0.4% could trigger both a buy and a recovery exit
+        # under the former 0.992 multiplier. Require an actual recovery.
+        bearish = recovered or current_close >= short_ma
 
         if not has_position and bullish:
             return TradeSignal(

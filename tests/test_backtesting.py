@@ -45,6 +45,15 @@ def test_protective_exit_respects_opening_price(opening, high, low, expected):
     assert engine._determine_exit_price(candle, {"entry_price": 100}, genome) == expected
 
 
+@pytest.mark.parametrize("close,expected", [(100, None), (92, 92), (114, 114)])
+def test_crypto_protective_exit_uses_observable_close(close, expected):
+    engine = BacktestingEngine(StrategySignalEngine(), 0, 0, .05, close_only_exits=True)
+    genome = StrategyGenome(stop_loss_pct=.05, take_profit_pct=.10)
+    bar = make_trending_candles(1)[0].model_copy(
+        update={"open": 100, "high": 115, "low": 90, "close": close})
+    assert engine._determine_exit_price(bar, {"entry_price": 100}, genome) == expected
+
+
 def test_backtester_finds_positive_result_on_clean_trend() -> None:
     signal_engine = StrategySignalEngine()
     backtester = BacktestingEngine(
