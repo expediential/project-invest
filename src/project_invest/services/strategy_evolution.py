@@ -12,6 +12,7 @@ from uuid import uuid4
 from project_invest.domain.models import (
     BacktestMetrics,
     Candle,
+    EntryFilter,
     EvolutionReport,
     MarketRegime,
     StrategyEvaluation,
@@ -26,6 +27,23 @@ from project_invest.services.compute import process_pool_limit
 
 
 _worker_context = None
+
+
+def trading_rule(genome: StrategyGenome) -> tuple:
+    """Identify normalized entry/exit rules independently of IDs and position sizing."""
+    common = (genome.family, genome.entry_filter, genome.stop_loss_pct, genome.take_profit_pct)
+    if genome.family == StrategyFamily.MEAN_REVERSION:
+        return (*common, genome.short_window, genome.long_window, genome.mean_reversion_threshold,
+                genome.rsi_entry_threshold, genome.rsi_exit_threshold)
+    if genome.family == StrategyFamily.BREAKOUT:
+        return (*common, genome.short_window, genome.breakout_lookback, genome.breakout_buffer,
+                genome.momentum_threshold, max(.7, .5 * genome.volume_confirmation))
+    if genome.family == StrategyFamily.TREND_FOLLOWING:
+        return (*common, genome.short_window, genome.long_window, genome.momentum_threshold)
+    if genome.family in (StrategyFamily.BOLLINGER, StrategyFamily.AROON, StrategyFamily.CCI,
+                         StrategyFamily.ROC, StrategyFamily.CHAIKIN_MONEY_FLOW):
+        return (*common, genome.long_window)
+    return (*common, genome.short_window, genome.long_window)
 
 # Keep family order stable for seeded research runs.
 REGIME_MIX = {
@@ -83,10 +101,14 @@ class StrategyEvolutionEngine:
         seeds = catalog_genomes(catalog_round)
         catalog_size = len(seeds)
         seed_ids = {genome.strategy_id for genome in seeds}
+        rules = {trading_rule(self.signal_engine.normalize_genome(g)) for g in seeds}
         for genome in seed_genomes or ():
-            if genome.strategy_id not in seed_ids:
+            genome = self.signal_engine.normalize_genome(genome)
+            key = trading_rule(genome)
+            if genome.strategy_id not in seed_ids and key not in rules:
                 seeds.append(genome)
                 seed_ids.add(genome.strategy_id)
+                rules.add(key)
         workers = process_pool_limit(min(self.processes, self.population_size))
         pool_context = ProcessPoolExecutor(
             max_workers=workers, mp_context=multiprocessing.get_context("spawn"),
@@ -136,6 +158,7 @@ class StrategyEvolutionEngine:
         family_best = {}
         eligible_best = {}
         catalog_trials = []
+        tried = {trading_rule(g) for g in population}
         family_order = list(dict.fromkeys(genome.family for genome in population))
         self.random.shuffle(family_order)
 
@@ -168,7 +191,14 @@ class StrategyEvolutionEngine:
             trials = min(len(family_order), max(1, self.population_size // 4))
             for offset in range(trials):
                 family = family_order[(generation * trials + offset) % len(family_order)]
-                next_population.append(self._mutate(family_best[family].genome, keep_family=True))
+                parent = family_best[family]
+                child = self._mutate(parent.genome, keep_family=True)
+                if (self.promotion_gate and parent.validation_metrics is not None
+                        and parent.validation_metrics.trades < self.promotion_gate.thresholds.min_validation_trades):
+                    # Try a different entry condition when a filter starves the sample.
+                    choices = [rule for rule in EntryFilter if rule != parent.genome.entry_filter]
+                    child = child.model_copy(update={"entry_filter": self.random.choice(choices)})
+                next_population.append(self._distinct(child, tried))
 
             selection_pool = evaluations[: max(3, len(evaluations) // 2)]
             while len(next_population) + len(retained) < self.population_size:
@@ -177,7 +207,7 @@ class StrategyEvolutionEngine:
                 child = self._crossover(parent_a, parent_b)
                 if self.random.random() < 0.35:
                     child = self._mutate(child)
-                next_population.append(child)
+                next_population.append(self._distinct(child, tried))
 
             population = next_population
 
@@ -195,6 +225,17 @@ class StrategyEvolutionEngine:
             latest_signal=latest_signal,
         )
 
+    def _distinct(self, genome, tried):
+        # A crossover can change unused indicators while duplicating both
+        # parents' trades. Mutate an actual rule instead of spending a trial.
+        for _ in range(12):
+            key = trading_rule(genome)
+            if key not in tried:
+                tried.add(key)
+                return genome
+            genome = self._mutate(genome, keep_family=True)
+        raise ValueError("Could not generate a distinct strategy rule")
+
     def _build_initial_population(
         self,
         seed_genomes: list[StrategyGenome],
@@ -202,18 +243,21 @@ class StrategyEvolutionEngine:
     ) -> list[StrategyGenome]:
         population: list[StrategyGenome] = []
         seen: set[str] = set()
+        tried = set()
 
         for genome in seed_genomes:
             normalized = self.signal_engine.normalize_genome(genome)
-            if normalized.strategy_id in seen:
+            key = trading_rule(normalized)
+            if normalized.strategy_id in seen or key in tried:
                 continue
+            tried.add(key)
             population.append(normalized)
             seen.add(normalized.strategy_id)
             if len(population) >= self.population_size:
                 return population
 
         while len(population) < self.population_size:
-            genome = self._random_genome(market_regime)
+            genome = self._distinct(self._random_genome(market_regime), tried)
             if genome.strategy_id in seen:
                 continue
             population.append(genome)
@@ -235,6 +279,12 @@ class StrategyEvolutionEngine:
         robustness_score = self._robustness_score(full_backtest.metrics, validation_metrics)
         validation_penalty = 0.25 if validation_metrics.trades == 0 else 0.0
         score = (validation_score * 0.7) + (full_score * 0.3) + robustness_score - validation_penalty
+        if self.promotion_gate:
+            minimum = max(1, self.promotion_gate.thresholds.min_validation_trades)
+            support = min(1.0, validation_metrics.trades / minimum)
+            # A single lucky exit must not earn the same selection weight as
+            # a full sample. Preserve losses and the unmodified audit metrics.
+            score -= (1 - support) * (1 + max(0.0, score))
 
         return StrategyEvaluation(
             genome=full_backtest.genome,

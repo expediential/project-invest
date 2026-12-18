@@ -322,7 +322,7 @@ def test_process_parallel_evolution_matches_serial_metrics(tmp_path):
     rows = candles(160)
     engine = container.evolution_engine
     # Identical initial genomes: all catalog entries plus two fixed exploration seeds.
-    seeds = [StrategyGenome(strategy_id="extra-one"), StrategyGenome(strategy_id="extra-two")]
+    seeds = [StrategyGenome(strategy_id="extra-one"), StrategyGenome(strategy_id="extra-two", long_window=30)]
     serial = engine.evolve("BTC/USDT", rows, seed_genomes=seeds)
     engine.processes = 2
     parallel = engine.evolve("BTC/USDT", rows, seed_genomes=seeds)
@@ -499,6 +499,43 @@ def test_cuda_evolution_runs_cpu_validation_after_screening(tmp_path):
     container.close()
 
 
+def test_duplicate_bollinger_rules_free_slots_for_distinct_trials(tmp_path):
+    from project_invest.services.strategy_evolution import trading_rule
+
+    container = configured(tmp_path)
+    try:
+        engine = container.evolution_engine
+        original = next(g for g in catalog_genomes() if g.family == "bollinger")
+        clones = [original.model_copy(update={"strategy_id": str(i), "momentum_threshold": i/1000,
+                                             "risk_fraction": (i+1)/100}) for i in range(8)]
+        population = engine._build_initial_population([original, *clones], None)
+        assert population[0] == original
+        assert len(set(map(trading_rule, population))) == engine.population_size
+        assert trading_rule(original) != trading_rule(original.model_copy(update={"long_window": 35}))
+    finally:
+        container.close()
+
+
+def test_small_validation_samples_do_not_get_full_ranking_credit(tmp_path, monkeypatch):
+    from project_invest.domain.models import BacktestMetrics
+
+    container = configured(tmp_path)
+    try:
+        engine = container.evolution_engine
+        rows = candles(300)
+        metric = BacktestMetrics(trades=20, win_rate=1, profit_factor=None, gross_profit=100, gross_loss=0, total_return=.01,
+                                 sharpe_ratio=2, max_drawdown=.005, final_equity=10100)
+        monkeypatch.setattr(engine.backtester, "run_walk_forward", lambda *args: metric)
+        supported = engine._evaluate("BTC/USDT", rows, catalog_genomes()[0])
+        metric = metric.model_copy(update={"trades": 1})
+        lucky = engine._evaluate("BTC/USDT", rows, catalog_genomes()[0])
+        assert lucky.score < supported.score
+        assert lucky.validation_metrics == metric
+        assert not engine.promotion_gate.assess(lucky).approved
+    finally:
+        container.close()
+
+
 def test_each_family_keeps_its_best_trial_across_generations(tmp_path, monkeypatch):
     container = configured(tmp_path)
     engine = container.evolution_engine
@@ -514,6 +551,8 @@ def test_each_family_keeps_its_best_trial_across_generations(tmp_path, monkeypat
     elite_count = max(2, engine.population_size // 4)
     assert len(seen) == engine.population_size * 3 - 2 * elite_count
     assert len({item.genome.strategy_id for item in seen}) == len(seen)
+    from project_invest.services.strategy_evolution import trading_rule
+    assert len({trading_rule(item.genome) for item in seen}) == len(seen)
     assert report.champion.score == max(item.score for item in seen)
     assert {c.genome.family for c in report.family_finalists} == {g.family for g in catalog_genomes()}
     for finalist in report.family_finalists:
