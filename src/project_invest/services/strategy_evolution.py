@@ -29,6 +29,16 @@ from project_invest.services.compute import process_pool_limit
 _worker_context = None
 
 
+def family_first(ranked, family_of):
+    """Give distinct families first access to a limited search budget."""
+    first, remaining, seen = [], [], set()
+    for item in ranked:
+        family = family_of(item)
+        (remaining if family in seen else first).append(item)
+        seen.add(family)
+    return first + remaining
+
+
 def trading_rule(genome: StrategyGenome) -> tuple:
     """Identify normalized entry/exit rules independently of IDs and position sizing."""
     common = (genome.family, genome.entry_filter, genome.stop_loss_pct, genome.take_profit_pct)
@@ -111,6 +121,8 @@ class StrategyEvolutionEngine:
                 seeds.append(genome)
                 seed_ids.add(genome.strategy_id)
                 rules.add(key)
+        if self.crypto_intraday:
+            seeds[catalog_size:] = family_first(seeds[catalog_size:], lambda g: g.family)
         workers = process_pool_limit(min(self.processes, self.population_size))
         pool_context = ProcessPoolExecutor(
             max_workers=workers, mp_context=multiprocessing.get_context("spawn"),
@@ -156,7 +168,8 @@ class StrategyEvolutionEngine:
             raise ValueError("Incomplete or nonfinite CUDA scores; research ranking stopped")
         print(f"CUDA screen | {len(candidates)} candidates x {len(training)} training bars in "
               f"{perf_counter()-begin:.3f}s", flush=True)
-        return [g for _, g in sorted(zip(scores, candidates), key=lambda item: item[0], reverse=True)]
+        ranked = [g for _, g in sorted(zip(scores, candidates), key=lambda item: item[0], reverse=True)]
+        return family_first(ranked, lambda g: g.family) if self.crypto_intraday else ranked
 
     def _evolve_population(self, symbol, candles, population, has_position, executor, catalog_size, pending):
         retained = []
@@ -190,7 +203,8 @@ class StrategyEvolutionEngine:
                 break
 
             elite_count = max(2, self.population_size // 4)
-            retained = evaluations[:elite_count]
+            breeders = family_first(evaluations, lambda e: e.genome.family) if self.crypto_intraday else evaluations
+            retained = breeders[:elite_count]
             next_population = []
             # Reserve trials for within-family tuning even when one family dominates.
             trials = min(len(family_order), max(1, self.population_size // 4))
@@ -205,7 +219,7 @@ class StrategyEvolutionEngine:
                     child = child.model_copy(update={"entry_filter": self.random.choice(choices)})
                 next_population.append(self._distinct(child, tried))
 
-            selection_pool = evaluations[: max(3, len(evaluations) // 2)]
+            selection_pool = breeders[: max(3, len(evaluations) // 2)]
             while len(next_population) + len(retained) < self.population_size:
                 parent_a = self.random.choice(selection_pool).genome
                 parent_b = self.random.choice(selection_pool).genome

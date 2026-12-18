@@ -95,6 +95,23 @@ def test_all_eligible_rules_survive_higher_scoring_ineligible_family_members(tmp
         container.close()
 
 
+def test_intraday_screen_shares_limited_trials_without_changing_within_family_rank(tmp_path, monkeypatch):
+    container = configured(tmp_path)
+    try:
+        engine = container.evolution_engine
+        engine.crypto_intraday = True
+        aroon = next(g for g in catalog_genomes() if g.family == "aroon")
+        other = next(g for g in catalog_genomes() if g.family == "mean_reversion")
+        another = aroon.model_copy(update={"long_window": 32, "strategy_id": "second"})
+        candidates = [another, other, aroon]
+        monkeypatch.setattr("project_invest.services.compute.screen_candidates", lambda *args: [.5, .4, .6])
+        assert engine._rank_screened(candles(200), candidates) == [aroon, other, another]
+        engine.crypto_intraday = False
+        assert engine._rank_screened(candles(200), candidates) == [aroon, another, other]
+    finally:
+        container.close()
+
+
 def test_intraday_search_samples_reproducible_longer_windows_and_filters(tmp_path):
     from project_invest.services.strategy_evolution import trading_rule
 
