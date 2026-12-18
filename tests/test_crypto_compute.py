@@ -445,23 +445,22 @@ def test_cuda_screen_agrees_with_cpu():
     assert gpu == pytest.approx(cpu, abs=1e-7)
 
 
-def test_new_tensor_screens_match_signal_engine_entry_scores():
+def test_tensor_screens_match_signal_engine_entries_holds_and_exits():
     pytest.importorskip("torch")
     from statistics import fmean, pstdev
     from project_invest.services.strategy_signals import StrategySignalEngine
     engine = StrategySignalEngine()
-    rows = candles(110)
+    rows = candles(225)
     # Alternate where the close falls inside the observed range across regimes.
     rows = [b.model_copy(update={"low":b.close-(30 if i%40<20 else 1),
                                  "high":b.close+(1 if i%40<20 else 30)}) for i,b in enumerate(rows)]
-    genomes = [g for page in range(6) for g in catalog_genomes(page)
-               if g.family.value in {"aroon","chaikin_money_flow","roc","cci","breakout","two_horizon_momentum",
-                                     "sma_cross","trend_following","mean_reversion"}]
+    genomes = [g for page in range(6) for g in catalog_genomes(page)]
     expected = []
     for genome in genomes:
         pnl, previous = [], 0
         for i in range(len(rows)-1):
-            active = int(engine.generate_signal(genome,rows[:i+1]).action == SignalAction.BUY)
+            action = engine.generate_signal(genome, rows[:i+1], has_position=bool(previous)).action
+            active = previous if action == SignalAction.HOLD else int(action == SignalAction.BUY)
             pnl.append(active * (rows[i+1].close/rows[i].close-1) - abs(active-previous)*.0011)
             previous = active
         pnl[-1] -= previous * .0011
@@ -508,8 +507,8 @@ def test_bollinger_screen_preserves_small_price_variation_and_candidate_order():
     previous, returns = 0, []
     for i in range(len(prices)-1):
         window = prices[max(0,i-bollinger.long_window+1):i+1]
-        active = int(i >= max(bollinger.long_window, 14)
-                     and prices[i] < fmean(window) - 2*pstdev(window))
+        active = int(i >= max(bollinger.long_window, 14) and
+                     prices[i] < (fmean(window) if previous else fmean(window) - 2*pstdev(window)))
         returns.append(active*(prices[i+1]/prices[i]-1) - abs(active-previous)*.0011)
         previous = active
     returns[-1] -= previous * .0011

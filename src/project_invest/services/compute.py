@@ -104,7 +104,7 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda", mi
     averages, deviations = {}, {}
     ranges = highs - lows
     money_flow = torch.where(ranges > 0, ((close - lows) - (highs - close)) / ranges, 0.0) * volume
-    entry_windows = {}
+    signal_windows = {}
     exact_families = {"aroon", "chaikin_money_flow", "roc", "cci"}
     typical = (highs + lows + close) / 3 if any(g.family == "cci" for g in genomes) else None
     confirmations = {}
@@ -121,30 +121,49 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda", mi
                 mask[20:] = (current > 0) & (current < prior) if key == "contracting_range" else current > prior
             confirmations[key] = mask
 
-    def indicator_entries(family, period):
-        key = (family, period)
-        if key in entry_windows:
-            return entry_windows[key]
+    def indicator_signals(family, period, fast=None):
+        key = (family, period, fast)
+        if key in signal_windows:
+            return signal_windows[key]
         active = torch.zeros_like(close, dtype=torch.bool)
+        exit_mask = torch.zeros_like(active)
         if family == "aroon" and len(close) > period:
             # Newest first makes the first extremum index its age, including ties.
             high_age = highs.unfold(0, period + 1, 1).flip([1]).argmax(1)
             low_age = lows.unfold(0, period + 1, 1).flip([1]).argmin(1)
             active[period:] = 2 * (low_age - high_age) >= period
+            exit_mask[period:] = low_age < high_age
         elif family == "chaikin_money_flow" and len(close) >= period:
             total = volume.unfold(0, period, 1).sum(1)
             flow = money_flow.unfold(0, period, 1).sum(1)
             active[period-1:] = (total > 0) & (flow > 0.05 * total)
+            exit_mask[period-1:] = (total > 0) & (flow < -0.05 * total)
         elif family == "roc" and len(close) > period:
             active[period:] = (close[:-period] > 0) & (close[period:] > close[:-period])
+            exit_mask[period:] = (close[:-period] > 0) & (close[period:] < close[:-period])
         elif family == "cci" and len(close) >= period:
             windows = typical.unfold(0, period, 1)
             offsets = windows - windows[:, -1:]
             mean = offsets.mean(1)
             deviation = (offsets - mean[:, None]).abs().mean(1)
             active[period-1:] = (deviation > 0) & (-mean / (0.015 * deviation) > 100)
-        entry_windows[key] = active
-        return active
+            exit_mask[period-1:] = (deviation > 0) & (mean > 0)
+        elif family == "macd" and len(close) >= period * 3 + 9:
+            # The scalar strategy resets both EMAs at the start of each window.
+            # Express its line as a weighted sum of close changes, then apply
+            # the nine-period signal EMA to each change's response.
+            width = period * 3 + 8
+            weights = []
+            signal = 0.
+            for age in range(1, width + 1):
+                line = (1 - 2/(period+1))**age - (1 - 2/(fast+1))**age
+                signal += .2 * (line - signal)
+                weights.append((line, signal))
+            lines = close.diff().unfold(0, width, 1) @ close.new_tensor(weights[::-1])
+            active[width:] = (lines[:, 0] > 0) & (lines[:, 0] > lines[:, 1])
+            exit_mask[width:] = lines[:, 0] < lines[:, 1]
+        signal_windows[key] = active, exit_mask
+        return active, exit_mask
 
     def rolling_mean(window):
         if window not in averages:
@@ -185,19 +204,26 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda", mi
                     change = torch.zeros_like(close)
                     change[lag:] = close[lag:] / close[:-lag] - 1
                     momentum[period] = change
-            if family in exact_families:
-                active = torch.stack([indicator_entries(family, g.long_window) for g in candidates])
+            if family in exact_families or family == "macd":
+                signals = [indicator_signals(family, g.long_window, g.short_window if family == "macd" else None)
+                           for g in candidates]
+                active, exits = (torch.stack(group) for group in zip(*signals))
             elif family == "two_horizon_momentum":
-                active = torch.stack([indicator_entries("roc", g.short_window) & indicator_entries("roc", g.long_window)
-                                      for g in candidates])
+                pairs = [(indicator_signals("roc", g.short_window), indicator_signals("roc", g.long_window))
+                         for g in candidates]
+                active = torch.stack([fast[0] & slow[0] for fast, slow in pairs])
+                exits = torch.stack([fast[1] | slow[1] for fast, slow in pairs])
             elif family == "sma_cross":
                 spreads = torch.stack([rolling_mean(g.short_window) - rolling_mean(g.long_window) for g in candidates])
                 active = torch.zeros_like(spreads, dtype=torch.bool)
                 active[:, 1:] = (spreads[:, :-1] < 0) & (spreads[:, 1:] > 0)
+                exits = torch.zeros_like(active)
+                exits[:, 1:] = (spreads[:, :-1] > 0) & (spreads[:, 1:] < 0)
             elif family == "bollinger":
                 means = torch.stack([rolling_mean(g.long_window) for g in candidates])
                 spread = torch.stack([rolling_std(g.long_window) for g in candidates])
                 active = close < means - 2 * spread
+                exits = close >= means
             elif family == "mean_reversion":
                 short = torch.stack([rolling_mean(g.short_window) for g in candidates])
                 long = torch.stack([rolling_mean(g.long_window) for g in candidates])
@@ -206,6 +232,8 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda", mi
                                             for g in candidates])
                 active = ((close >= .9 * long) & (rsi <= ceiling[:, None])
                           & (close - short <= -short * threshold[:, None]))
+                recovered = close.new_tensor([g.rsi_exit_threshold for g in candidates])
+                exits = (rsi >= recovered[:, None]) | (close >= short)
             elif family in {"breakout", "donchian"}:
                 windows = [g.long_window if family == "donchian" else g.breakout_lookback for g in candidates]
                 values = highs if family == "donchian" else close
@@ -230,18 +258,28 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda", mi
                     min_momentum = close.new_tensor([max(0, g.momentum_threshold / 8) for g in candidates])
                     active = ((close >= levels * buffer[:, None]) & (baseline > 0)
                               & (volume >= baseline * min_volume[:, None]) & (change >= min_momentum[:, None]))
+                    short = torch.stack([rolling_mean(g.short_window) for g in candidates])
+                    exits = (close < .997 * short) | (change <= -min_momentum.clamp_min(.0006)[:, None])
                 else:
                     active = close > levels
-            elif family in {"trend_following", "macd"}:
-                # MACD screening uses the documented MA-spread proxy.
+                    for window in {g.short_window for g in candidates}:
+                        if ("lower", window) not in channels:
+                            prior = torch.full_like(close, -float("inf"))
+                            if len(close) > window:
+                                prior[window:] = lows[:-1].unfold(0, window, 1).amin(1)
+                            channels["lower", window] = prior
+                    exits = close < torch.stack([channels["lower", g.short_window] for g in candidates])
+            elif family == "trend_following":
                 short = torch.stack([rolling_mean(g.short_window) for g in candidates])
                 long = torch.stack([rolling_mean(g.long_window) for g in candidates])
                 threshold = close.new_tensor([1 + g.momentum_threshold / 28 for g in candidates])
                 active = short > long * threshold[:, None]
-                if family == "trend_following":
-                    change = torch.stack([momentum[g.short_window] for g in candidates])
-                    floor = close.new_tensor([max(0., g.momentum_threshold * .08) for g in candidates])
-                    active &= change >= floor[:, None]
+                change = torch.stack([momentum[g.short_window] for g in candidates])
+                floor = close.new_tensor([max(0., g.momentum_threshold * .08) for g in candidates])
+                active &= change >= floor[:, None]
+                spread_limit = close.new_tensor([1 - g.momentum_threshold / 26 for g in candidates])
+                reverse = close.new_tensor([max(.0006, g.momentum_threshold * .1) for g in candidates])
+                exits = (short < long * spread_limit[:, None]) | (change <= -reverse[:, None])
             else:
                 raise ValueError(f"Unsupported strategy family for candidate screening: {family}")
 
@@ -249,7 +287,11 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda", mi
             active &= bar_index >= warmup[:, None]
             if any(g.entry_filter != "none" for g in candidates):
                 active &= torch.stack([confirmations.get(g.entry_filter, unfiltered) for g in candidates])
-            positions = active[:, :-1].to(close.dtype)
+            # HOLD carries the previous position. Entry confirmations never cause
+            # an exit. A prefix scan uses only signals known at the current bar.
+            last_buy = torch.where(active, bar_index, -1).cummax(1).values
+            last_sell = torch.where(exits, bar_index, -1).cummax(1).values
+            positions = (last_buy[:, :-1] > last_sell[:, :-1]).to(close.dtype)
             previous = torch.nn.functional.pad(positions[:, :-1], (1, 0))
             net = positions * returns - (positions - previous).abs() * cost
             net[:, -1] -= positions[:, -1] * cost
