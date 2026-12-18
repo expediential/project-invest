@@ -59,6 +59,7 @@ class StrategyRegistryService:
         latest_order: ExecutionOrder,
         position_active: bool,
         finished_at: datetime,
+        research_cycle: bool = True,
     ) -> list[StrategyRegistryEntry]:
         entries_by_id = {
             entry.genome.strategy_id: entry.model_copy(deep=True)
@@ -66,7 +67,7 @@ class StrategyRegistryService:
         }
         touched_ids: set[str] = set()
 
-        for evaluation in evolution.selection_candidates():
+        for evaluation in evolution.selection_candidates() if research_cycle else ():
             if evaluation.metrics is None:
                 continue
             entry = entries_by_id.get(evaluation.genome.strategy_id) or StrategyRegistryEntry(
@@ -109,7 +110,7 @@ class StrategyRegistryService:
             touched_ids.add(entry.genome.strategy_id)
 
         for strategy_id, entry in entries_by_id.items():
-            if strategy_id not in touched_ids:
+            if research_cycle and strategy_id not in touched_ids:
                 entry.stale_cycles += 1
             if active_strategy_id is not None and strategy_id == active_strategy_id:
                 entry.status = StrategyRegistryStatus.ACTIVE

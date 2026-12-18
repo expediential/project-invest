@@ -326,7 +326,8 @@ class TradingLab:
                 elif order.action == SignalAction.SELL:
                     self.active_strategy_repository.delete_active_strategy(symbol)
 
-            if base_evolution is not None or existing_position is not None:
+                # The research worker already recorded the evaluations. Replaying
+                # them on every HOLD ages unrelated seeds and overwrites newer scores.
                 updated_registry = self.strategy_registry_service.update_registry(
                     symbol=symbol,
                     previous_entries=strategy_registry,
@@ -335,6 +336,7 @@ class TradingLab:
                     latest_order=order,
                     position_active=position_active,
                     finished_at=utc_now(),
+                    research_cycle=False,
                 )
                 self.strategy_registry_repository.save_strategy_registry(symbol, updated_registry)
 

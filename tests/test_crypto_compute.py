@@ -670,7 +670,9 @@ def test_duplicate_candle_cannot_fill_twice(tmp_path, monkeypatch, interrupt_rep
     else:
         first = asyncio.run(lab.run_cycle())
         assert first.results[0].latest_order.status.value == "FILLED"
+    registry_after_fill = container.storage.load_strategy_registry("BTC/USDT")
     second = asyncio.run(lab.run_cycle())
     assert second.results[0].latest_order.status.value == "SKIPPED"
+    assert container.storage.load_strategy_registry("BTC/USDT") == registry_after_fill
     assert len(container.storage.load_trades()) == 1
     container.close()

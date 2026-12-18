@@ -135,3 +135,17 @@ def test_update_registry_tracks_realized_sell_outcome_and_demotes_closed_strateg
     assert executed_entry.cumulative_realized_pnl == 3.8
     assert executed_entry.status == StrategyRegistryStatus.CANDIDATE
     assert champion_entry.last_score == 2.8
+
+    # A fill can refer to an older snapshot than the current research registry.
+    latest = StrategyRegistryEntry(symbol="RELIANCE.NS", genome=champion.genome,
+                                   last_score=4.1, stale_cycles=2)
+    untouched = StrategyRegistryEntry(symbol="RELIANCE.NS", genome=StrategyGenome(),
+                                      last_score=1, stale_cycles=9)
+    filled = service.update_registry(
+        "RELIANCE.NS", [*previous, latest, untouched], evolution, executed_genome,
+        sell_order, False, finished_at, research_cycle=False,
+    )
+    by_id = {entry.genome.strategy_id: entry for entry in filled}
+    assert by_id["strat-executed"].paper_exit_count == 1
+    assert by_id["strat-fresh"] == latest
+    assert by_id[untouched.genome.strategy_id] == untouched
