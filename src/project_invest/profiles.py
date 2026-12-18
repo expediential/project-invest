@@ -1,4 +1,5 @@
 from pathlib import Path
+from project_invest.providers.spot_history import YEAR_BARS
 from project_invest.services.compute import allocated_cpus, cuda_info, process_pool_limit
 
 
@@ -37,7 +38,7 @@ def profile_environment(profile: str, compute: str, root: Path):
                 "PROJECT_INVEST_PAPER_QUANTITY_STEP": "0.000001",
                 "PROJECT_INVEST_RESEARCH_INTERVAL": "15m",
                 "PROJECT_INVEST_TRADING_INTERVAL": "15m",
-                "PROJECT_INVEST_LOOKBACK_BARS": "12000",
+                "PROJECT_INVEST_LOOKBACK_BARS": str(YEAR_BARS),
                 "PROJECT_INVEST_TRADING_LOOKBACK_BARS": "480",
                 "PROJECT_INVEST_CONFIRMATION_INTERVALS": "1h",
                 "PROJECT_INVEST_TRADING_LOOP_SECONDS": "60",

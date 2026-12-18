@@ -32,6 +32,8 @@ def test_crypto_profile_is_isolated_and_consistent(tmp_path):
     assert configured.market_data_provider == "binance"
     assert configured.research_interval == configured.trading_interval == "15m"
     assert configured.trading_loop_seconds == 60
+    assert configured.lookback_bars == 365 * 96
+    assert configured.trading_lookback_bars == 480
     assert configured.data_root == tmp_path / "runtime" / "crypto_paper"
     assert configured.execution_markets == ["CRYPTO"]
 
