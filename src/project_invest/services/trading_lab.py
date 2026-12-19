@@ -26,7 +26,7 @@ from project_invest.services.feature_engineering import FeatureEngineeringEngine
 from project_invest.services.ingestion import MarketDataIngestionService
 from project_invest.services.market_regime import MarketRegimeDetector
 from project_invest.services.meta_strategy import MetaStrategySelector
-from project_invest.services.multi_timeframe import MultiTimeframeGate
+from project_invest.services.multi_timeframe import MultiTimeframeGate, check_spot_confirmation
 from project_invest.services.sentiment_overlay import SentimentSignalAdjuster
 from project_invest.services.trade_memory import TradeMemoryService
 from project_invest.services.strategy_promotion import StrategyPromotionGate
@@ -259,6 +259,7 @@ class TradingLab:
                             raise MarketDataProviderError(f"{interval} confirmation refresh failed")
                         rows = self._completed_candles(rows, interval)
                         self._assert_tradable_market_data(symbol, rows)
+                        check_spot_confirmation(candles[-1], self.interval, rows[-1], interval)
                         if (utc_now()-rows[-1].timestamp).total_seconds() > RESOLUTIONS.get(interval,86400)*3:
                             raise ValueError("Stale confirmation history")
                         if len(rows) < self.multi_timeframe_gate.long_window:
@@ -293,6 +294,13 @@ class TradingLab:
             latest_signal = self._apply_execution_market_gate(latest_signal, existing_position is not None)
 
             latest_price = candles[-1].close
+            # Fetching confirmation can straddle a 15m boundary. Wait for the
+            # next verified bar instead of filling against the superseded quote.
+            if (not data_is_stale and candles[-1].data_source == "binance_public_spot"
+                    and utc_now() >= candles[-1].timestamp + timedelta(seconds=2 * step)):
+                data_is_stale = True
+                latest_signal = latest_signal.model_copy(update={"action": SignalAction.HOLD, "confidence": 0.0,
+                    "reason": "Another spot candle has closed. Waiting for its verified price."})
             if not data_is_stale:
                 latest_prices[symbol] = latest_price
                 price_observed_at[symbol] = candles[-1].timestamp + timedelta(seconds=step)

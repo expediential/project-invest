@@ -179,6 +179,23 @@ def test_fractional_crypto_fill_close_and_cash_reconcile(tmp_path):
     container.close()
 
 
+def test_spot_confirmation_requires_hour_current_at_decision_close():
+    from project_invest.providers.base import MarketDataIntegrityError
+    from project_invest.services.multi_timeframe import check_spot_confirmation
+
+    close = datetime(2026, 5, 1, 15, tzinfo=timezone.utc)
+    def bar(minutes):
+        return candles(1)[0].model_copy(update={
+            "timestamp": close - timedelta(minutes=minutes), "data_source": "binance_public_spot"})
+
+    check_spot_confirmation(bar(15), "15m", bar(60), "1h")
+    check_spot_confirmation(bar(30), "15m", bar(120), "1h")
+    with pytest.raises(MarketDataIntegrityError):
+        check_spot_confirmation(bar(30), "15m", bar(60), "1h")
+    with pytest.raises(MarketDataIntegrityError):
+        check_spot_confirmation(bar(15), "15m", bar(120), "1h")
+
+
 @pytest.mark.parametrize("finalist_only", [False, True])
 def test_automatic_crypto_worker_fills_with_one_unavailable_pair(tmp_path, monkeypatch, capsys, finalist_only):
     from project_invest.domain.models import BacktestMetrics, ResearchCycleReport, StrategyFamily, SymbolResearchResult, ExecutionOrder
@@ -254,6 +271,26 @@ def test_automatic_crypto_worker_fills_with_one_unavailable_pair(tmp_path, monke
             await worker.stop()
 
     try:
+        # A previously current bar expires during confirmation, even if the
+        # hourly trend itself remains valid across this quarter-hour boundary.
+        boundary = now.replace(minute=15, second=0, microsecond=0)
+        clock = [boundary - timedelta(seconds=1)]
+        async def delayed(symbol, interval, lookback):
+            step = timedelta(minutes=15 if interval == "15m" else 60)
+            if interval == "1h":
+                clock[0] = boundary
+            _, history = await ingest(symbol, interval, lookback)
+            return "binance_public_spot", [bar.model_copy(update={
+                "timestamp": boundary - timedelta(minutes=15) - step * (100 - i),
+                "data_source": "binance_public_spot"}) for i, bar in enumerate(history)]
+
+        with monkeypatch.context() as during:
+            during.setattr("project_invest.services.trading_lab.utc_now", lambda: clock[0])
+            during.setattr(lab.ingestion, "ingest_symbol", delayed)
+            expired = asyncio.run(lab.run_cycle(["BTC/USDT"]))
+            assert "Another spot candle" in expired.results[0].latest_order.note
+            assert not container.storage.load_trades()
+
         asyncio.run(scenario())
         orders = container.storage.load_trades()
         assert [o.action.value for o in orders] == ["BUY", "SELL"]
@@ -779,10 +816,11 @@ def test_previous_paper_rule_survives_registry_cut_but_must_requalify(tmp_path, 
         rows = [bar.model_copy(update=dict(open=100, high=100, low=100, close=100)) for bar in candles(480)]
 
         async def ingest(*args):
-            return "mock", rows
+            return "cache", rows
 
         monkeypatch.setattr(lab.ingestion, "ingest_symbol", ingest)
         previous = asyncio.run(lab.run_cycle(["BTC/USDT"]))
+        assert previous.provider == "mock"
         metrics = BacktestMetrics(trades=50, win_rate=.7, profit_factor=2, total_return=.08,
                                   sharpe_ratio=1.2, max_drawdown=.03, final_equity=10800)
         def prior(name, length):

@@ -4,7 +4,21 @@ from dataclasses import dataclass
 from datetime import timedelta, timezone
 from statistics import fmean
 
+from project_invest.domain.instruments import RESOLUTIONS
 from project_invest.domain.models import Candle, SignalAction, TradeSignal
+from project_invest.providers.base import MarketDataIntegrityError
+
+
+def check_spot_confirmation(base: Candle, base_interval: str, latest: Candle, interval: str) -> None:
+    """Use only the witnessed interval that was current at the signal close."""
+    if base.data_source != "binance_public_spot":
+        return
+    decision_at = base.timestamp + timedelta(seconds=RESOLUTIONS[base_interval])
+    step = timedelta(seconds=RESOLUTIONS[interval])
+    closed_at = latest.timestamp + step
+    if (latest.symbol != base.symbol or latest.data_source != base.data_source
+            or not closed_at <= decision_at < closed_at + step):
+        raise MarketDataIntegrityError(f"{interval} confirmation does not match the decision close")
 
 
 @dataclass(frozen=True)

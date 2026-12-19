@@ -22,7 +22,7 @@ from project_invest.services.feature_engineering import FeatureEngineeringEngine
 from project_invest.services.ingestion import MarketDataIngestionService
 from project_invest.services.market_regime import MarketRegimeDetector
 from project_invest.services.meta_strategy import MetaStrategySelector
-from project_invest.services.multi_timeframe import MultiTimeframeGate
+from project_invest.services.multi_timeframe import MultiTimeframeGate, check_spot_confirmation
 from project_invest.services.sentiment_overlay import SentimentSignalAdjuster
 from project_invest.services.strategy_evolution import StrategyEvolutionEngine
 from project_invest.services.strategy_catalog import catalog_genomes, intraday_regime_trials
@@ -122,10 +122,12 @@ class ResearchLab:
                         if interval != self.interval:
                             _, confirmation_candles[interval] = await self._research_candles(
                                 symbol, interval, self.confirmation_lookback_bars)
+                            check_spot_confirmation(candles[-1], self.interval, confirmation_candles[interval][-1], interval)
             except MarketDataProviderError as exc:
                 symbol_data_errors[symbol] = str(exc)[:200]
                 continue
-            provider_name = source
+            # A verified in-memory hit still belongs to the original spot feed.
+            provider_name = candles[-1].data_source if self.evolution_engine.crypto_intraday else source
             features = self.feature_engine.build_feature_rows(candles)
             self.feature_repository.store_features(symbol, self.interval, features)
             latest_feature = features[-1] if features else None
@@ -144,7 +146,7 @@ class ResearchLab:
             excluded = {g.strategy_id for g in (*catalog_genomes(catalog_round), *intraday_regime_trials())}
             rechecks = []
             if (self.evolution_engine.crypto_intraday and previous is not None
-                    and previous.interval == self.interval and previous.provider == source):
+                    and previous.interval == self.interval and previous.provider == provider_name):
                 # A previously eligible rule can rank below the registry cut.
                 # Carry only the parameters, never its old scores or permission.
                 excluded.update(e.genome.strategy_id for e in strategy_registry
