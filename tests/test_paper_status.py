@@ -39,7 +39,21 @@ def test_status_distinguishes_stale_workers_prior_reports_and_holdout_losses(tmp
     assert "trading_worker running" in output
     assert "Previous session only" in output
     assert "1/2 flat or negative after costs | 1 missing" in output
+    assert "2 unknown" in output
     assert "trading_worker STALE" in "\n".join(snapshot(tmp_path, now=now, stale_seconds=60))
+
+
+def test_cutoff_audit_keeps_both_return_checks(tmp_path):
+    (tmp_path / "state").mkdir()
+    (tmp_path / "reports").mkdir()
+    finalists = [{"holdout_metrics": {"total_return": total,
+                  "rule_exits": {"gross_profit": profit, "gross_loss": 10}}}
+                 for total, profit in ((-.01, 20), (.01, 5), (.01, 10), (.01, 20))]
+    row = {"symbol": "SOL", "latest_order": {"action": "HOLD", "status": "SKIPPED", "note": "wait"},
+           "evolution": {"promotion_finalists": finalists}}
+    (tmp_path / "reports/latest-trading.json").write_text(json.dumps({"results": [row]}))
+    output = "\n".join(snapshot(tmp_path))
+    assert "1 profitable with and without cutoff sales | 2 relied on a cutoff sale | 0 unknown" in output
 
 
 def test_status_separates_fills_from_holds_and_scoring_from_adjustments(tmp_path):

@@ -68,6 +68,11 @@ def snapshot(root, *, now=None, stale_seconds=120):
             losses = sum(m["total_return"] <= 0 for m in recent)
             lines.append(f"    Recent holdout | {losses}/{len(recent)} flat or negative after costs"
                          f" | {len(finalists)-len(recent)} missing")
+            known = [m for m in recent if m.get("rule_exits") is not None]
+            positive = [m["rule_exits"] for m in known if m["total_return"] > 0]
+            both = sum(round(e["gross_profit"] - e["gross_loss"], 4) > 0 for e in positive)
+            lines.append(f"    Exit audit | {both} profitable with and without cutoff sales"
+                         f" | {len(positive)-both} relied on a cutoff sale | {len(recent)-len(known)} unknown")
     for symbol, reason in report.get("symbol_data_errors", {}).items():
         lines.append(f"  {symbol} data unavailable | {reason}")
 

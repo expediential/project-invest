@@ -419,6 +419,14 @@ def strategy_readiness(request: Request):
             candidates = result.evolution.selection_candidates()
             assessments = [container.promotion_gate.assess(item) for item in candidates]
             eligible = sum(item.approved for item in assessments)
+            holdouts = [e.holdout_metrics for e in result.evolution.promotion_finalists if e.holdout_metrics]
+            known = [h for h in holdouts if h.rule_exits is not None]
+            exit_summary = {
+                "tested": len(holdouts),
+                "unknown": len(holdouts) - len(known),
+                "profitable_on_both": sum(h.total_return > 0 and h.rule_exits.pnl > 0 for h in known),
+                "cutoff_dependent": sum(h.total_return > 0 and h.rule_exits.pnl <= 0 for h in known),
+            }
             trials = []
             for trial in result.evolution.regime_trials:
                 verdict = container.promotion_gate.assess(trial)
@@ -429,11 +437,14 @@ def strategy_readiness(request: Request):
                     "condition": trial.genome.entry_filter.value,
                     "validation_trades": metrics.trades if metrics else None,
                     "validation_return": metrics.total_return if metrics else None,
+                    "rule_exit_return": metrics.rule_exits.total_return if metrics and metrics.rule_exits else None,
+                    "rule_exit_trades": metrics.rule_exits.trades if metrics and metrics.rule_exits else None,
                     "holdout_return": trial.holdout_metrics.total_return if trial.holdout_metrics else None,
                     "eligible": verdict.approved,
                     "reason": verdict.reason,
                 })
             rows.append({'symbol':result.symbol, 'eligible':eligible, 'candidates':len(candidates),
+                'exit_summary': exit_summary,
                 'regime_trials': trials,
                 'family_finalists': [{'family': item.genome.family.value,
                     'validation_return': item.validation_metrics.total_return,
