@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from statistics import fmean, stdev
+from math import fsum
 from project_invest.domain.quantity import floor_quantity
 
 from project_invest.domain.models import (
@@ -8,6 +9,7 @@ from project_invest.domain.models import (
     BacktestResult,
     BacktestTrade,
     Candle,
+    RuleExitStats,
     SignalAction,
     StrategyGenome,
 )
@@ -100,7 +102,7 @@ class BacktestingEngine:
                             entry_price=float(position["entry_price"]),
                             exit_price=round(fill_price, 4),
                             quantity=quantity,
-                            pnl=round(pnl, 4),
+                            pnl=pnl,
                             return_pct=round(pnl / entry_cost if entry_cost else 0.0, 6),
                         )
                     )
@@ -155,8 +157,9 @@ class BacktestingEngine:
                     entry_price=float(position["entry_price"]),
                     exit_price=round(fill_price, 4),
                     quantity=quantity,
-                    pnl=round(pnl, 4),
+                    pnl=pnl,
                     return_pct=round(pnl / entry_cost if entry_cost else 0.0, 6),
+                    cutoff_exit=True,
                 )
             )
             equity_curve[-1] = round(cash, 4)
@@ -283,8 +286,19 @@ class BacktestingEngine:
         drawdown = self._max_drawdown(equity_curve)
         sharpe = self._sharpe_ratio(equity_curve)
 
-        wins = [trade.pnl for trade in trades if trade.pnl > 0]
-        losses = [trade.pnl for trade in trades if trade.pnl < 0]
+        # Keep the existing all-in score, including losses on liquidation.
+        # A genuine sell on the last bar remains an ordinary exit. Walk-forward
+        # may have several forced liquidations, one at the end of each fold.
+        realized = [t.pnl for t in trades if not getattr(t, "cutoff_exit", False)]
+        gains = [pnl for pnl in realized if pnl > 0]
+        rule_exits = RuleExitStats(
+            trades=len(realized), wins=len(gains), gross_profit=fsum(gains),
+            gross_loss=-fsum(pnl for pnl in realized if pnl < 0),
+            largest_win=max(gains, default=0.0), initial_capital=initial_capital,
+        ) if initial_capital > 0 else None
+        posted = [round(trade.pnl, 4) for trade in trades]
+        wins = [pnl for pnl in posted if pnl > 0]
+        losses = [pnl for pnl in posted if pnl < 0]
         win_rate = (len(wins) / len(trades)) if trades else 0.0
         gross_profit = sum(wins)
         gross_loss = abs(sum(losses))
@@ -301,6 +315,7 @@ class BacktestingEngine:
             gross_loss=gross_loss,
             trades=len(trades),
             final_equity=round(final_equity, 4),
+            rule_exits=rule_exits,
         )
 
     def _max_drawdown(self, equity_curve: list[float]) -> float:

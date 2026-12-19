@@ -219,6 +219,37 @@ class BacktestTrade(BaseModel):
     quantity: float
     pnl: float
     return_pct: float
+    cutoff_exit: bool = False
+
+
+class RuleExitStats(BaseModel):
+    """After-cost outcomes from actual strategy, stop and target exits only."""
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    trades: int = Field(ge=0)
+    wins: int = Field(ge=0)
+    gross_profit: float = Field(ge=0)
+    gross_loss: float = Field(ge=0)
+    largest_win: float = Field(ge=0)
+    initial_capital: float = Field(gt=0)
+
+    @property
+    def pnl(self) -> float:
+        return round(self.gross_profit - self.gross_loss, 4)
+
+    @property
+    def total_return(self) -> float:
+        return self.pnl / self.initial_capital
+
+    @property
+    def win_rate(self) -> float:
+        return self.wins / self.trades if self.trades else 0.0
+
+    @property
+    def profit_factor(self) -> float | None:
+        if self.gross_loss:
+            return self.gross_profit / self.gross_loss
+        return None if self.gross_profit else 0.0
 
 
 class BacktestMetrics(BaseModel):
@@ -234,6 +265,7 @@ class BacktestMetrics(BaseModel):
     gross_loss: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     trades: int
     final_equity: float
+    rule_exits: RuleExitStats | None = None
 
     @model_validator(mode="after")
     def validate_lossless_profit_factor(self):

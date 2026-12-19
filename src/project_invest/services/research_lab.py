@@ -154,7 +154,11 @@ class ResearchLab:
                 prior = next((r.evolution for r in previous.results if r.symbol == symbol), None)
                 if prior:
                     for trial in prior.promotion_finalists:
-                        if (trial.genome.strategy_id not in excluded and self.promotion_gate.assess(trial).approved):
+                        recent = trial.holdout_metrics
+                        # Legacy finalists lack an exit breakdown. Their parameters
+                        # may be rerun once, but never authorize a new paper buy.
+                        legacy = recent is not None and recent.rule_exits is None and recent.total_return > 0
+                        if trial.genome.strategy_id not in excluded and (legacy or self.promotion_gate.assess(trial).approved):
                             rechecks.append(trial.genome)
                             excluded.add(trial.genome.strategy_id)
                             if len(rechecks) >= self.strategy_registry_service.max_seed_genomes:

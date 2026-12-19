@@ -849,7 +849,7 @@ def test_previous_paper_rule_survives_registry_cut_but_must_requalify(tmp_path, 
 
 
 def test_holdout_only_checks_frozen_finalists_without_changing_search(tmp_path, monkeypatch):
-    from project_invest.domain.models import EvolutionReport
+    from project_invest.domain.models import EvolutionReport, RuleExitStats
     container = configured(tmp_path)
     try:
         engine = container.evolution_engine
@@ -859,7 +859,9 @@ def test_holdout_only_checks_frozen_finalists_without_changing_search(tmp_path, 
         first, second = evaluations
         first.score, second.score = 2., 1.
         first.validation_metrics = first.metrics.model_copy(update={
-            "trades": 40, "total_return": .01, "win_rate": .6, "profit_factor": 2., "sharpe_ratio": 1.})
+            "trades": 40, "total_return": .01, "win_rate": .6, "profit_factor": 2., "sharpe_ratio": 1.,
+            "rule_exits": RuleExitStats(trades=40, wins=24, gross_profit=200, gross_loss=100,
+                                        largest_win=20, initial_capital=10000)})
         first.metrics = first.validation_metrics
         second.validation_metrics = None
         monkeypatch.setattr(engine, "_evaluate", lambda symbol, bars, g: next(e for e in evaluations if e.genome == g))

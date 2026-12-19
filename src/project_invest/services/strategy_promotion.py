@@ -3,7 +3,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 from math import isfinite
 
-from project_invest.domain.models import SignalAction, StrategyEvaluation, TradeSignal
+from project_invest.domain.models import BacktestMetrics, SignalAction, StrategyEvaluation, TradeSignal
+
+
+def invalid_metric(metrics: BacktestMetrics) -> str | None:
+    for field, value in metrics:
+        if field == "rule_exits":
+            if value is not None and any(not isfinite(v) for _, v in value):
+                return field
+        elif value is not None and not isfinite(value):
+            return field
+    return None
 
 
 @dataclass(frozen=True)
@@ -39,12 +49,18 @@ class StrategyPromotionGate:
         recent = evaluation.holdout_metrics
         if recent is None:
             return PromotionAssessment(False, True, "Missing recent holdout. Waiting for a new research cycle.")
-        if recent.trades < 1 or any(v is not None and not isfinite(v) for _, v in recent):
+        if recent.trades < 1 or invalid_metric(recent):
             return PromotionAssessment(False, True, "No valid closed-trade evidence in the recent holdout.")
         if recent.total_return <= 0:
             return PromotionAssessment(False, True, f"Recent holdout returned {recent.total_return:.3%} after costs.")
         if recent.max_drawdown > self.thresholds.max_validation_drawdown:
             return PromotionAssessment(False, True, "Recent holdout exceeded the drawdown limit.")
+        exits = recent.rule_exits
+        if exits is None:
+            return PromotionAssessment(False, True, "Holdout exit breakdown missing. Waiting for fresh research.")
+        if exits.trades < 1 or exits.trades > recent.trades or exits.pnl <= 0:
+            return PromotionAssessment(False, True,
+                f"Holdout returned {exits.total_return:.3%} on {exits.trades} strategy exits without the cutoff sale.")
         return decision
 
     def assess_validation(self, evaluation: StrategyEvaluation) -> PromotionAssessment:
@@ -55,9 +71,8 @@ class StrategyPromotionGate:
         # NaN passes both upper and lower threshold checks. Optional evidence
         # such as a lossless sample's undefined profit factor can still be None.
         for period, evidence in (("Development", evaluation.metrics), ("Validation", metrics)):
-            for field, value in evidence:
-                if value is not None and not isfinite(value):
-                    return PromotionAssessment(False, True, f"{period} metric {field} is non-finite.")
+            if field := invalid_metric(evidence):
+                return PromotionAssessment(False, True, f"{period} metric {field} is non-finite.")
         if metrics.trades == 0:
             return PromotionAssessment(False, True, "No trades closed during walk-forward validation.")
         full_metrics = evaluation.metrics
@@ -136,6 +151,25 @@ class StrategyPromotionGate:
                 hard_failure=False,
                 reason=soft_reason,
             )
+        if self.require_holdout:
+            # Fold liquidations still affect account returns, Sharpe and drawdown.
+            # They cannot supply missing wins, trade count or net profitability.
+            exits = metrics.rule_exits
+            if exits is None:
+                return PromotionAssessment(False, True, "Validation exit breakdown missing. Waiting for fresh research.")
+            if not max(1, self.thresholds.min_validation_trades) <= exits.trades <= metrics.trades:
+                return PromotionAssessment(False, True, f"Validation has only {exits.trades} strategy exits without cutoff sales.")
+            if exits.pnl <= 0 or exits.total_return < self.thresholds.min_validation_return:
+                return PromotionAssessment(False, True, f"Validation returned {exits.total_return:.3%} without cutoff sales.")
+            if exits.profit_factor is not None and exits.profit_factor < self.thresholds.min_validation_profit_factor:
+                return PromotionAssessment(False, True, "Validation profit factor is too low without cutoff sales.")
+            if exits.win_rate < self.thresholds.min_validation_win_rate and not (
+                self.thresholds.allow_payoff_validation and exits.trades >= 20 and metrics.sharpe_ratio > 0
+                and exits.largest_win > 0 and exits.gross_profit - exits.largest_win > exits.gross_loss
+            ):
+                return PromotionAssessment(False, True, "Validation win rate and payoff checks failed without cutoff sales.")
+            if exits.trades / max(full_metrics.trades, 1) < self.thresholds.min_validation_trade_coverage:
+                return PromotionAssessment(False, True, "Insufficient validation trade coverage without cutoff sales.")
         reason = "Promoted for paper trading."
         if payoff_qualified:
             reason = f"Paper entry approved at {metrics.win_rate:.2%} wins. Closed validation trades stayed profitable after excluding the largest win."

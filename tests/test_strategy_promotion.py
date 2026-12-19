@@ -4,6 +4,7 @@ import pytest
 
 from project_invest.domain.models import (
     BacktestMetrics,
+    RuleExitStats,
     SignalAction,
     StrategyEvaluation,
     StrategyGenome,
@@ -37,6 +38,8 @@ def make_evaluation(
         win_rate=validation_win_rate,
         profit_factor=1.2,
         trades=validation_trades,
+        rule_exits=RuleExitStats(trades=validation_trades, wins=int(validation_trades*validation_win_rate),
+                                 gross_profit=200, gross_loss=100, largest_win=20, initial_capital=10000),
         final_equity=100500.0,
     )
     return StrategyEvaluation(
@@ -77,6 +80,30 @@ def test_payoff_entry_requires_observed_repeatable_net_gains_and_all_other_check
         assert not assess(**changes).approved
     gate = StrategyPromotionGate(replace(thresholds, allow_payoff_validation=False))
     assert not assess().approved
+
+
+def test_cutoff_sales_cannot_rescue_losses_or_supply_validation_evidence():
+    gate = StrategyPromotionGate(PromotionThresholds(0, 0, .1, 20, 1.1, .5, .4, .02, .6), require_holdout=True)
+    candidate = make_evaluation(validation_sharpe=1, validation_return=.01,
+                                validation_drawdown=.02, validation_trades=21)
+    good = candidate.validation_metrics
+    candidate.holdout_metrics = good
+    assert gate.assess(candidate).approved
+    for changes in ({"trades":19}, {"gross_profit":90}, {"gross_profit":105},
+                    {"wins":7, "largest_win":110}, {"gross_loss":float("nan")}):
+        candidate.validation_metrics = good.model_copy(update={"rule_exits":good.rule_exits.model_copy(update=changes)})
+        assert not gate.assess(candidate).approved
+    candidate.validation_metrics = good
+    for exits in (None, good.rule_exits.model_copy(update={"gross_loss":210}),
+                  good.rule_exits.model_copy(update={"gross_loss":200})):
+        candidate.holdout_metrics = good.model_copy(update={"rule_exits":exits})
+        assert not gate.assess(candidate).approved
+        assert gate.apply(candidate, make_buy_signal()).action == SignalAction.HOLD
+    candidate.holdout_metrics = good.model_copy(update={"total_return":-.01})
+    assert not gate.assess(candidate).approved
+    legacy = BacktestMetrics.model_validate(good.model_dump(exclude={"rule_exits"}))
+    candidate.validation_metrics = legacy
+    assert not gate.assess_validation(candidate).approved
 
 
 def test_recent_holdout_can_only_veto_a_validated_entry():

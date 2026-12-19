@@ -123,6 +123,32 @@ def test_final_close_cannot_generate_fee_only_trade():
     assert len(result.trades) == 1
     assert result.trades[0].entry_time == rows[-2].timestamp
     assert result.trades[0].exit_time == rows[-1].timestamp
+    assert result.trades[0].cutoff_exit
+    assert result.metrics.rule_exits.trades == 0
+    assert result.metrics.rule_exits.pnl == 0
+    assert result.metrics.total_return > 0
+
+
+def test_last_bar_target_is_not_a_forced_exit():
+    rows = make_trending_candles(80)
+    rows[-1].close = rows[-2].close * 1.08
+    genome = StrategyGenome(family=StrategyFamily.ROC, short_window=3, long_window=8, take_profit_pct=.05)
+    engine = BacktestingEngine(StrategySignalEngine(), 8, 3, .05, close_only_exits=True)
+    result = engine.run("TREND", rows, genome, 10000, trade_start_index=78)
+    assert not result.trades[0].cutoff_exit
+    assert result.metrics.rule_exits.trades == 1
+    assert result.metrics.rule_exits.pnl == pytest.approx(result.metrics.final_equity - 10000)
+
+
+def test_every_walk_forward_boundary_is_excluded_from_rule_exit_profits():
+    rows = make_trending_candles(360)
+    for i, bar in enumerate(rows):
+        bar.close = 100 + i * .01
+    genome = StrategyGenome(family=StrategyFamily.ROC, short_window=3, long_window=8, take_profit_pct=.15)
+    engine = BacktestingEngine(StrategySignalEngine(), 0, 0, .05, close_only_exits=True)
+    result = engine.run_walk_forward("TREND", rows, genome, 10000)
+    assert result.trades == 3 and result.total_return > 0
+    assert result.rule_exits.trades == 0 and result.rule_exits.pnl == 0
 
 
 def test_walk_forward_equity_samples_cover_only_evaluated_bars(monkeypatch):
