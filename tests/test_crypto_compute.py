@@ -669,6 +669,56 @@ def test_each_family_keeps_its_best_trial_across_generations(tmp_path, monkeypat
     container.close()
 
 
+def test_intraday_breeding_is_blind_to_validation_holdout_and_prior_ranks(tmp_path, monkeypatch):
+    from project_invest.services.strategy_evolution import trading_rule
+
+    container = configured(tmp_path)
+    engine = container.evolution_engine
+    engine.crypto_intraday = True
+    engine.generations = 3
+    rows = candles(1600)
+    cutoff = engine._common_training_end(len(rows))
+    assert cutoff == 640
+    assert engine._common_training_end(35040) == 14016
+    changed = rows[:cutoff] + [
+        bar.model_copy(update=dict(open=90000, high=90001, low=89999, close=90000))
+        for bar in rows[cutoff:]
+    ]
+    fit, evaluate = engine._fit, engine._evaluate
+    trained, checked = [], []
+
+    def record_fit(symbol, bars, g):
+        assert not checked
+        trained.append(trading_rule(g))
+        return fit(symbol, bars, g)
+
+    def record_check(symbol, bars, g):
+        checked.append(trading_rule(g))
+        return evaluate(symbol, bars, g)
+
+    monkeypatch.setattr(engine, "_fit", record_fit)
+    monkeypatch.setattr(engine, "_evaluate", record_check)
+    seed = StrategyGenome(strategy_id="prior-rank", short_window=5, long_window=41, stop_loss_pct=.068)
+    try:
+        state = engine.random.getstate()
+        first = engine.evolve("BTC/USDT", rows, seed_genomes=[seed])
+        assert trading_rule(seed) not in trained
+        assert checked.count(trading_rule(seed)) == 1
+        assert len(checked) == len(set(checked))
+        assert len(trained) == 2 * engine.population_size - engine.population_size // 4
+        assert [item.genome for item in first.catalog_trials] == catalog_genomes()
+        original = [rule for rule in checked if rule != trading_rule(seed)]
+        parents = trained.copy()
+        checked.clear()
+        trained.clear()
+        engine.random.setstate(state)
+        second = engine.evolve("BTC/USDT", changed)
+        assert parents == trained and original == checked
+        assert first.catalog_trials[0].validation_metrics != second.catalog_trials[0].validation_metrics
+    finally:
+        container.close()
+
+
 def test_evolution_validates_through_the_last_development_bar(tmp_path, monkeypatch):
     container = configured(tmp_path)
     try:

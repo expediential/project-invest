@@ -75,6 +75,11 @@ def _evaluate_candidate(genome):
     return engine._evaluate(symbol, candles, genome)
 
 
+def _fit_candidate(genome):
+    engine, symbol, candles = _worker_context
+    return engine._fit(symbol, candles, genome)
+
+
 class StrategyEvolutionEngine:
     def __init__(
         self,
@@ -124,8 +129,12 @@ class StrategyEvolutionEngine:
                 seeds.append(genome)
                 seed_ids.add(genome.strategy_id)
                 rules.add(key)
+        rechecks = []
         if self.crypto_intraday:
-            seeds[catalog_size:] = family_first(seeds[catalog_size:], lambda g: g.family)
+            # Registry ranks can reflect overlapping validation windows. Retest
+            # those rules unchanged, outside the population that breeds children.
+            rechecks = family_first(seeds[catalog_size:], lambda g: g.family)
+            seeds = seeds[:catalog_size]
         workers = process_pool_limit(min(self.processes, self.population_size))
         pool_context = ProcessPoolExecutor(
             max_workers=workers, mp_context=multiprocessing.get_context("spawn"),
@@ -138,7 +147,10 @@ class StrategyEvolutionEngine:
                 lengths = [self.backtester.initial_training_count(len(candles), g) for g in pool]
                 eligible = [g for g, n in zip(pool, lengths, strict=True) if n >= 2]
                 if eligible:
-                    training = candles[:min(n for n in lengths if n >= 2)]
+                    limit = min(n for n in lengths if n >= 2)
+                    if self.crypto_intraday:
+                        limit = min(limit, self._common_training_end(len(candles)))
+                    training = candles[:limit]
                     learned_slots = (self.population_size - catalog_size) // 2
                     seeds = seeds[:catalog_size + learned_slots]
                     print(f"Research {symbol} | CUDA screening {len(eligible)}/{len(pool)} candidates "
@@ -147,7 +159,8 @@ class StrategyEvolutionEngine:
                         # These seeds are guaranteed places regardless of GPU rank. Evaluate each once.
                         with ThreadPoolExecutor(max_workers=1) as screen_thread:
                             ranking = screen_thread.submit(self._rank_screened, training, eligible)
-                            pending = [executor.submit(_evaluate_candidate, self.signal_engine.normalize_genome(g))
+                            work = _fit_candidate if self.crypto_intraday and self.generations > 1 else _evaluate_candidate
+                            pending = [executor.submit(work, self.signal_engine.normalize_genome(g))
                                        for g in seeds]
                             seeds.extend(ranking.result())
                     else:
@@ -157,7 +170,7 @@ class StrategyEvolutionEngine:
             population = self._build_initial_population(seeds, market_regime)
             print(f"Research {symbol} | CPU validation pool {workers} | {len(population)} candidates "
                   f"in the first of {self.generations} generations", flush=True)
-            return self._evolve_population(symbol, candles, population, has_position, executor, catalog_size, pending)
+            return self._evolve_population(symbol, candles, population, has_position, executor, catalog_size, pending, rechecks)
 
     def _rank_screened(self, training, candidates):
         from project_invest.services.compute import screen_candidates
@@ -174,8 +187,27 @@ class StrategyEvolutionEngine:
         ranked = [g for _, g in sorted(zip(scores, candidates), key=lambda item: item[0], reverse=True)]
         return family_first(ranked, lambda g: g.family) if self.crypto_intraday else ranked
 
-    def _evolve_population(self, symbol, candles, population, has_position, executor, catalog_size, pending):
+    def _common_training_end(self, count: int) -> int:
+        # Different warmups can move the first validation fold on short
+        # histories. The longest normalized MACD needs 297 bars, more than
+        # any other intraday rule. Every valid fold begins at least halfway
+        # through development, which always spans at least 2/3 of history.
+        longest = StrategyGenome(family=StrategyFamily.MACD, long_window=96)
+        maximum = self.signal_engine.required_bars(longest)
+        return max(count // 3, (count - max(maximum, count // 5, 20)) // 2)
+
+    def _fit(self, symbol, candles, genome):
+        end = min(self._common_training_end(len(candles)),
+                  self.backtester.initial_training_count(len(candles), genome))
+        result = self.backtester.run(symbol, candles[:end], genome, self.initial_capital)
+        metrics = result.metrics
+        score = self._support_adjusted(self._metrics_score(metrics), metrics.trades)
+        return StrategyEvaluation(genome=result.genome, metrics=metrics, score=score)
+
+    def _evolve_population(self, symbol, candles, population, has_position, executor, catalog_size, pending,
+                           rechecks=()):
         retained = []
+        frozen = []
         family_best = {}
         approved = {}
         catalog_trials = []
@@ -184,14 +216,26 @@ class StrategyEvolutionEngine:
         self.random.shuffle(family_order)
 
         for generation in range(self.generations):
+            fitting = self.crypto_intraday and generation + 1 < self.generations
+            if self.crypto_intraday:
+                frozen.extend(population)
+                if not fitting:
+                    # Only now open validation. No score, trade count or family
+                    # winner from this pass can affect any generated rule.
+                    population = frozen
+                    population.extend(g for g in rechecks if trading_rule(g) not in tried)
+                    retained = []
+                    family_best = {}
             if executor:
-                remaining = executor.map(_evaluate_candidate, population[len(pending):])
+                work = _fit_candidate if fitting else _evaluate_candidate
+                remaining = executor.map(work, population[len(pending):])
                 new_results = chain((future.result() for future in pending), remaining)
             else:
-                new_results = (self._evaluate(symbol, candles, genome) for genome in population)
+                evaluate = self._fit if fitting else self._evaluate
+                new_results = (evaluate(symbol, candles, genome) for genome in population)
             evaluations = [*retained, *new_results]
             pending = []
-            if generation == 0:
+            if not fitting and (self.crypto_intraday or generation == 0):
                 catalog_trials = evaluations[:catalog_size]
             evaluations.sort(key=lambda item: item.score, reverse=True)
             for candidate in evaluations:
@@ -199,7 +243,7 @@ class StrategyEvolutionEngine:
                 if family not in family_best or candidate.score > family_best[family].score:
                     family_best[family] = candidate
                 # Two validated rules in the same family can enter on different bars.
-                if self.promotion_gate and self.promotion_gate.assess_validation(candidate).approved:
+                if not fitting and self.promotion_gate and self.promotion_gate.assess_validation(candidate).approved:
                     approved[candidate.genome.strategy_id] = candidate
 
             if generation + 1 == self.generations:
@@ -215,8 +259,9 @@ class StrategyEvolutionEngine:
                 family = family_order[(generation * trials + offset) % len(family_order)]
                 parent = family_best[family]
                 child = self._mutate(parent.genome, keep_family=True)
-                if (self.promotion_gate and parent.validation_metrics is not None
-                        and parent.validation_metrics.trades < self.promotion_gate.thresholds.min_validation_trades):
+                evidence = parent.metrics if fitting else parent.validation_metrics
+                if (self.promotion_gate and evidence is not None
+                        and evidence.trades < self.promotion_gate.thresholds.min_validation_trades):
                     # Try a different entry condition when a filter starves the sample.
                     choices = [rule for rule in FILTERS if rule != parent.genome.entry_filter]
                     child = child.model_copy(update={"entry_filter": self.random.choice(choices)})
@@ -233,7 +278,7 @@ class StrategyEvolutionEngine:
 
             population = next_population
 
-        champion = evaluations[0]  # The highest scoring candidate survives each generation.
+        champion = evaluations[0]
         regime_trials = []
         if self.crypto_intraday:
             fixed = intraday_regime_trials()
@@ -320,12 +365,7 @@ class StrategyEvolutionEngine:
         robustness_score = self._robustness_score(full_backtest.metrics, validation_metrics)
         validation_penalty = 0.25 if validation_metrics.trades == 0 else 0.0
         score = (validation_score * 0.7) + (full_score * 0.3) + robustness_score - validation_penalty
-        if self.promotion_gate:
-            minimum = max(1, self.promotion_gate.thresholds.min_validation_trades)
-            support = min(1.0, validation_metrics.trades / minimum)
-            # A single lucky exit must not earn the same selection weight as
-            # a full sample. Preserve losses and the unmodified audit metrics.
-            score -= (1 - support) * (1 + max(0.0, score))
+        score = self._support_adjusted(score, validation_metrics.trades)
 
         return StrategyEvaluation(
             genome=full_backtest.genome,
@@ -334,6 +374,14 @@ class StrategyEvolutionEngine:
             robustness_score=round(robustness_score, 6),
             score=round(score, 6),
         )
+
+    def _support_adjusted(self, score: float, trades: int) -> float:
+        if not self.promotion_gate:
+            return score
+        minimum = max(1, self.promotion_gate.thresholds.min_validation_trades)
+        support = min(1.0, trades / minimum)
+        # Penalize small samples without modifying their recorded performance.
+        return score - (1 - support) * (1 + max(0.0, score))
 
     def _random_genome(self, market_regime: MarketRegime | None = None) -> StrategyGenome:
         family = self._choose_family(market_regime)
