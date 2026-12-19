@@ -1,6 +1,7 @@
 """Inspect local crypto paper evidence without starting workers or loading credentials."""
 import argparse
 from contextlib import closing
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import sqlite3
@@ -13,7 +14,19 @@ def read_json(path, default):
         return default
 
 
-def snapshot(root):
+def timestamp(value):
+    if not value:
+        return None
+    parsed = datetime.fromisoformat(value)
+    if parsed.utcoffset() is None:
+        raise ValueError("Expected a timezone-aware runtime timestamp")
+    return parsed
+
+
+def snapshot(root, *, now=None, stale_seconds=120):
+    now = now or datetime.now(timezone.utc)
+    if stale_seconds <= 0:
+        raise ValueError("Heartbeat timeout must be positive")
     if not (root / "state").is_dir():
         raise ValueError("No local paper account found at this path")
     statuses = read_json(root / "state/runtime-status.json", {})
@@ -27,13 +40,34 @@ def snapshot(root):
     for name in ("research_worker", "trading_worker"):
         worker = statuses.get(name)
         if worker:
-            lines.append(f"{name} last reported {worker['state']} at {worker['heartbeat_at']}")
+            heartbeat = timestamp(worker.get("heartbeat_at"))
+            state = worker['state']
+            if state != "stopped":
+                if not heartbeat:
+                    state = "UNKNOWN (no heartbeat)"
+                elif (now - heartbeat).total_seconds() > stale_seconds:
+                    state = f"STALE (last reported {state})"
+                elif (heartbeat - now).total_seconds() > 5:
+                    state = "UNKNOWN (heartbeat in the future)"
+            lines.append(f"{name} {state} | heartbeat {worker.get('heartbeat_at') or 'unavailable'}")
             if worker.get("last_error"):
                 lines.append(f"  Last error: {worker['last_error']}")
+        else:
+            lines.append(f"{name} UNKNOWN (no worker status)")
+    started = timestamp(statuses.get("trading_worker", {}).get("started_at"))
+    finished = timestamp(report.get("finished_at"))
+    if started and finished and finished < started:
+        lines.append("Previous session only. Waiting for the first paper check since restart.")
     lines.append(f"Latest paper check: {report.get('finished_at', 'none recorded')}")
     for row in report.get("results", []):
         order = row["latest_order"]
         lines.append(f"  {row['symbol']} {order['action']} / {order['status']} | {order['note']}")
+        finalists = row.get("evolution", {}).get("promotion_finalists", [])
+        recent = [trial["holdout_metrics"] for trial in finalists if trial.get("holdout_metrics")]
+        if recent:
+            losses = sum(m["total_return"] <= 0 for m in recent)
+            lines.append(f"    Recent holdout | {losses}/{len(recent)} flat or negative after costs"
+                         f" | {len(finalists)-len(recent)} missing")
     for symbol, reason in report.get("symbol_data_errors", {}).items():
         lines.append(f"  {symbol} data unavailable | {reason}")
 
@@ -59,8 +93,9 @@ def snapshot(root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1] / "runtime/crypto_paper")
+    parser.add_argument("--stale-seconds", type=int, default=120, help="Worker heartbeat timeout (default 120)")
     args = parser.parse_args()
     try:
-        print("\n".join(snapshot(args.root)))
+        print("\n".join(snapshot(args.root, stale_seconds=args.stale_seconds)))
     except (ValueError, OSError, KeyError, TypeError, sqlite3.Error) as exc:
         parser.error(f"Unable to read paper evidence: {exc}")

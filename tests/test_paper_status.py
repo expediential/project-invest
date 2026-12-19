@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import runpy
 import sqlite3
+from datetime import datetime, timezone
 
 import pytest
 
@@ -17,6 +18,28 @@ def test_status_missing_account_or_history_is_read_only(tmp_path):
     assert "No forecast database yet." in lines
     assert "Latest paper check: none recorded" in lines
     assert list(tmp_path.iterdir()) == [tmp_path / "state"]
+
+
+def test_status_distinguishes_stale_workers_prior_reports_and_holdout_losses(tmp_path):
+    (tmp_path / "state").mkdir()
+    (tmp_path / "reports").mkdir()
+    now = datetime(2026, 12, 19, 2, 30, tzinfo=timezone.utc)
+    statuses = {
+        "research_worker": {"state": "idle", "heartbeat_at": "2026-12-18T17:13:00Z"},
+        "trading_worker": {"state": "running", "started_at": "2026-12-19T02:28:00Z",
+                           "heartbeat_at": "2026-12-19T07:58:00+05:30"}}
+    (tmp_path / "state/runtime-status.json").write_text(json.dumps(statuses))
+    (tmp_path / "reports/latest-trading.json").write_text(json.dumps({
+        "finished_at": "2026-12-18T17:12:00Z",
+        "results": [{"symbol": "BTC", "latest_order": {"action": "HOLD", "status": "SKIPPED", "note": "wait"},
+                     "evolution": {"promotion_finalists": [{"holdout_metrics": {"total_return": -.02}},
+                                                          {"holdout_metrics": {"total_return": .01}}, {}]}}]}))
+    output = "\n".join(snapshot(tmp_path, now=now))
+    assert "research_worker STALE (last reported idle)" in output
+    assert "trading_worker running" in output
+    assert "Previous session only" in output
+    assert "1/2 flat or negative after costs | 1 missing" in output
+    assert "trading_worker STALE" in "\n".join(snapshot(tmp_path, now=now, stale_seconds=60))
 
 
 def test_status_separates_fills_from_holds_and_scoring_from_adjustments(tmp_path):
