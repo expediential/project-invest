@@ -74,7 +74,7 @@ def test_spot_filters_do_not_block_exits_on_short_histories():
     from project_invest.services.strategy_catalog import intraday_regime_trials
     engine = StrategySignalEngine()
     rules = intraday_regime_trials()
-    assert len(set(g.strategy_id for g in rules)) == 4
+    assert len(set(g.strategy_id for g in rules)) == 5
     g = rules[1]
     first = Candle(symbol="BTC/USDT", timestamp=datetime.now(timezone.utc),
                    open=100, close=100, low=99, high=101, volume=10)

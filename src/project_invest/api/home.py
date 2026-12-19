@@ -134,7 +134,7 @@ if(trials.length){
   const pct=x=>(x*100).toFixed(2)+'%';
   for(const t of trials){
     const context=t.condition==='after_decline'?'Down over 4% in 72h':'Within ±2% over 24h';
-    const name=t.family==='sma_cross'?'MA crossover':'Donchian breakout';
+    const name=t.family==='sma_cross'?'MA crossover':t.midpoint_exit?'Donchian · midpoint exit':'Donchian · channel low exit';
     detail.append(row(context,name));
     const result=document.createElement('p');
     const sample=t.validation_return===null?'Validation unavailable':'Validation '+pct(t.validation_return)+' across '+t.validation_trades+' simulated trades';

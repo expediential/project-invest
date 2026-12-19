@@ -40,6 +40,8 @@ def trading_rule(genome: StrategyGenome) -> tuple:
                 genome.momentum_threshold, max(.7, .5 * genome.volume_confirmation))
     if genome.family == StrategyFamily.TREND_FOLLOWING:
         return (*common, genome.short_window, genome.long_window, genome.momentum_threshold)
+    if genome.family == StrategyFamily.DONCHIAN:
+        return (*common, genome.short_window, genome.long_window, genome.midpoint_exit)
     if genome.family in (StrategyFamily.BOLLINGER, StrategyFamily.AROON, StrategyFamily.CCI,
                          StrategyFamily.ROC, StrategyFamily.CHAIKIN_MONEY_FLOW):
         return (*common, genome.long_window)
@@ -111,7 +113,7 @@ class StrategyEvolutionEngine:
         rules = {trading_rule(self.signal_engine.normalize_genome(g)) for g in seeds}
         for genome in seed_genomes or ():
             if genome.entry_filter in (EntryFilter.AFTER_DECLINE, EntryFilter.RANGE_BOUND):
-                # These four rules have their own trials, outside the breeding pool.
+                # Fixed regime rules have their own trials, outside the breeding pool.
                 continue
             genome = self.signal_engine.normalize_genome(genome)
             key = trading_rule(genome)
@@ -214,6 +216,17 @@ class StrategyEvolutionEngine:
                     # Only now open validation. No score, trade count or family
                     # winner from this pass can affect any generated rule.
                     population = frozen
+                    # Pair the strongest training-only Donchian rule with one
+                    # faster exit. Both keep their original entries and limits.
+                    breakout = family_best.get(StrategyFamily.DONCHIAN)
+                    if breakout is not None and breakout.metrics.trades:
+                        control = breakout.genome
+                        paired = control.model_copy(update={
+                            "midpoint_exit": True, "strategy_id": f"{control.strategy_id}-midpoint",
+                        })
+                        if trading_rule(paired) not in tried:
+                            population.append(paired)
+                            tried.add(trading_rule(paired))
                     population.extend(g for g in rechecks if trading_rule(g) not in tried)
                     retained = []
                     family_best = {}

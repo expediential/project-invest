@@ -425,6 +425,7 @@ def strategy_readiness(request: Request):
                 metrics = trial.validation_metrics
                 trials.append({
                     "family": trial.genome.family.value,
+                    "midpoint_exit": trial.genome.midpoint_exit,
                     "condition": trial.genome.entry_filter.value,
                     "validation_trades": metrics.trades if metrics else None,
                     "validation_return": metrics.total_return if metrics else None,

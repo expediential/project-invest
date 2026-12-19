@@ -178,6 +178,7 @@ class StrategyGenome(BaseModel):
     strategy_id: str = Field(default_factory=lambda: f"strat-{uuid4().hex[:10]}")
     family: StrategyFamily = StrategyFamily.TREND_FOLLOWING
     entry_filter: EntryFilter = EntryFilter.NONE
+    midpoint_exit: bool = False
     short_window: int = 8
     long_window: int = 21
     momentum_threshold: float = 0.01

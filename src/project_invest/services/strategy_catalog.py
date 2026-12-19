@@ -109,7 +109,7 @@ CATALOG_ROUNDS = len(PROFILES) * len(FILTERS)
 
 def intraday_regime_trials():
     """Fixed long-only 15m trials. Preserve existing catalog IDs and rotation."""
-    return [
+    controls = [
         StrategyGenome(strategy_id=f"spot-{family.value}-{fast}-{slow}-{rule.value}",
                        family=family, short_window=fast, long_window=slow, entry_filter=rule)
         for family, fast, slow, rule in (
@@ -119,6 +119,11 @@ def intraday_regime_trials():
             (StrategyFamily.SMA_CROSS, 16, 96, EntryFilter.RANGE_BOUND),
         )
     ]
+    # Keep the breakout, risk and lookbacks identical for the paired exit trial.
+    decline = next(g for g in controls if g.family == StrategyFamily.DONCHIAN
+                   and g.entry_filter == EntryFilter.AFTER_DECLINE)
+    midpoint = decline.model_copy(update={"strategy_id": f"{decline.strategy_id}-midpoint", "midpoint_exit": True})
+    return [*controls, midpoint]
 
 
 def catalog_genomes(round_index: int = 0) -> list[StrategyGenome]:

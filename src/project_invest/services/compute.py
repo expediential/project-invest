@@ -266,7 +266,10 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda", mi
             elif family in {"breakout", "donchian"}:
                 windows = [g.long_window if family == "donchian" else g.breakout_lookback for g in candidates]
                 values = highs if family == "donchian" else close
-                for window in set(windows):
+                required_windows = set(windows)
+                if family == "donchian":
+                    required_windows.update(g.short_window for g in candidates if g.midpoint_exit)
+                for window in required_windows:
                     key = (family, window)
                     if key not in channels:
                         prior = torch.full_like(close, float("inf"))
@@ -297,7 +300,10 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda", mi
                             if len(close) > window:
                                 prior[window:] = lows[:-1].unfold(0, window, 1).amin(1)
                             channels["lower", window] = prior
-                    exits = close < torch.stack([channels["lower", g.short_window] for g in candidates])
+                    exits = close < torch.stack([
+                        (channels["lower", g.short_window] + channels[family, g.short_window]) / 2
+                        if g.midpoint_exit else channels["lower", g.short_window]
+                        for g in candidates])
             elif family == "trend_following":
                 short = torch.stack([rolling_mean(g.short_window) for g in candidates])
                 long = torch.stack([rolling_mean(g.long_window) for g in candidates])

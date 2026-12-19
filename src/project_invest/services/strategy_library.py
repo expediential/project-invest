@@ -133,13 +133,18 @@ class StrategyLibrary:
 
     def _donchian_signal(self, genome, candles, has_position):
         upper = max(bar.high for bar in candles[-genome.long_window-1:-1])
-        lower = min(bar.low for bar in candles[-genome.short_window-1:-1])
+        prior = candles[-genome.short_window-1:-1]
+        exit_level = min(bar.low for bar in prior)
+        if genome.midpoint_exit:
+            exit_level = (max(bar.high for bar in prior) + exit_level) / 2
+        exit_name = "midpoint" if genome.midpoint_exit else "low"
         close = candles[-1].close
-        action = (SignalAction.SELL if has_position and close < lower else
+        action = (SignalAction.SELL if has_position and close < exit_level else
                   SignalAction.BUY if not has_position and close > upper else SignalAction.HOLD)
         return TradeSignal(symbol=candles[-1].symbol, strategy_id=genome.strategy_id,
             action=action, confidence=0.7 if action != SignalAction.HOLD else 0.0,
-            reason=f"Donchian {genome.long_window}/{genome.short_window}: close {close:.4f}, prior high {upper:.4f}, exit low {lower:.4f}. Current bar excluded from channels.")
+            reason=f"Donchian {genome.long_window}/{genome.short_window}: close {close:.4f}, prior high {upper:.4f}, "
+                   f"exit {exit_name} {exit_level:.4f}. Current bar excluded from channels.")
 
     def _bollinger_signal(self, genome, candles, has_position):
         closes = [bar.close for bar in candles[-genome.long_window:]]

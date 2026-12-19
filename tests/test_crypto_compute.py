@@ -922,7 +922,8 @@ def test_readiness_explains_rejected_regime_trials(tmp_path, monkeypatch):
         monkeypatch.setattr(api, "get_container", lambda request: container)
         monkeypatch.setattr(container.storage, "load_latest_report", lambda stream: report)
         trials = api.strategy_readiness(None)["symbols"][0]["regime_trials"]
-        assert len(trials) == 4
+        assert len(trials) == 5
+        assert sum(t["midpoint_exit"] for t in trials) == 1
         assert {t["condition"] for t in trials} == {"range_bound", "after_decline"}
         assert all(t["holdout_return"] is None and not t["eligible"] and t["reason"] for t in trials)
     finally:
