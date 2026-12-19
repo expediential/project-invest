@@ -39,7 +39,7 @@ class StrategyPromotionGate:
         recent = evaluation.holdout_metrics
         if recent is None:
             return PromotionAssessment(False, True, "Missing recent holdout. Waiting for a new research cycle.")
-        if recent.trades < 1 or not all(isfinite(v) for v in (recent.total_return, recent.max_drawdown)):
+        if recent.trades < 1 or any(v is not None and not isfinite(v) for _, v in recent):
             return PromotionAssessment(False, True, "No valid closed-trade evidence in the recent holdout.")
         if recent.total_return <= 0:
             return PromotionAssessment(False, True, f"Recent holdout returned {recent.total_return:.3%} after costs.")
@@ -52,6 +52,12 @@ class StrategyPromotionGate:
         metrics = evaluation.validation_metrics
         if metrics is None or evaluation.metrics is None:
             return PromotionAssessment(False, True, "Walk-forward validation is missing. Run a new research cycle.")
+        # NaN passes both upper and lower threshold checks. Optional evidence
+        # such as a lossless sample's undefined profit factor can still be None.
+        for period, evidence in (("Development", evaluation.metrics), ("Validation", metrics)):
+            for field, value in evidence:
+                if value is not None and not isfinite(value):
+                    return PromotionAssessment(False, True, f"{period} metric {field} is non-finite.")
         if metrics.trades == 0:
             return PromotionAssessment(False, True, "No trades closed during walk-forward validation.")
         full_metrics = evaluation.metrics

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from project_invest.domain.models import (
     BacktestMetrics,
     SignalAction,
@@ -86,13 +88,40 @@ def test_recent_holdout_can_only_veto_a_validated_entry():
     assert not gate.assess(candidate).approved
     recent = candidate.validation_metrics
     for change in ({"trades": 0}, {"total_return": 0}, {"total_return": -.01},
-                   {"total_return": float("nan")}, {"max_drawdown": .11}):
+                   {"total_return": float("nan")}, {"sharpe_ratio": float("inf")}, {"max_drawdown": .11}):
         candidate.holdout_metrics = recent.model_copy(update=change)
         assert gate.apply(candidate, make_buy_signal()).action == SignalAction.HOLD
     candidate.holdout_metrics = recent
     assert gate.assess(candidate).approved
     candidate.validation_metrics = recent.model_copy(update={"trades": 19})
     assert not gate.assess(candidate).approved
+
+
+@pytest.mark.parametrize("period, field", [("Development", "metrics"), ("Validation", "validation_metrics")])
+def test_nonfinite_evidence_blocks_promotion_even_with_a_profitable_holdout(period, field):
+    gate = StrategyPromotionGate(PromotionThresholds(0, 0, .1, 20, 1.1, .5, .4, .02, .6), require_holdout=True)
+    candidate = make_evaluation(validation_sharpe=1, validation_return=.01,
+                                validation_drawdown=.02, validation_trades=30)
+    candidate.holdout_metrics = candidate.validation_metrics
+    assert gate.assess(candidate).approved
+    metrics = getattr(candidate, field)
+    for name in ("total_return", "sharpe_ratio", "max_drawdown", "win_rate", "profit_factor", "final_equity"):
+        for invalid in (float("nan"), float("inf"), float("-inf")):
+            bad = candidate.model_copy(update={field: metrics.model_copy(update={name: invalid})})
+            decision = gate.assess_validation(bad)
+            assert not decision.approved and decision.hard_failure
+            assert period in decision.reason and name in decision.reason
+            assert gate.apply(bad, make_buy_signal()).action == SignalAction.HOLD
+
+
+def test_lossless_validation_allows_undefined_profit_factor():
+    gate = StrategyPromotionGate(PromotionThresholds(0, 0, .1, 20, 1.1, .5, .4, .02, .6))
+    candidate = make_evaluation(validation_sharpe=1, validation_return=.01,
+                                validation_drawdown=.02, validation_trades=30, validation_win_rate=1)
+    candidate.validation_metrics = BacktestMetrics.model_validate({
+        **candidate.validation_metrics.model_dump(), "gross_profit": 500, "gross_loss": 0, "profit_factor": None,
+    })
+    assert gate.assess(candidate).approved
 
 
 def test_promotion_gate_blocks_weak_buy_candidates() -> None:
