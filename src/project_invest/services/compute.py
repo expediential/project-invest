@@ -75,11 +75,14 @@ def cuda_info():
     }
 
 
-def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda", min_entries=0, entry_mask=None):
+def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda", min_entries=0, entry_mask=None,
+                      *, require_rule_exits=False):
     """Training-only indicator exposure screen, not the execution simulator or a promotion gate.
 
     Selected candidates still pass the ordinary cost-aware walk-forward simulator afterwards.
     Processing is chunked so the candidate count does not allocate unbounded GPU memory.
+    With require_rule_exits, an unfinished position cannot improve the score or count
+    toward sample support. This indicator proxy leaves stop and target simulation to CPU validation.
     """
     _, torch = _tensor_packages()
 
@@ -325,11 +328,24 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda", mi
             net = positions * returns - (positions - previous).abs() * cost
             net[:, -1] -= positions[:, -1] * cost
             score = net.mean(1) / (net.std(1, correction=0) + 1e-12)
+            if require_rule_exits or min_entries:
+                # Repeated buy signals in a held position are one exposure.
+                starts = positions > previous
+            if require_rule_exits:
+                # The last interval ends at the last close. A sell there is a
+                # genuine exit even though no further return interval exists.
+                unfinished = positions[:, -1].bool() & ~exits[:, -1]
+                last_start = torch.where(starts, bar_index[:-1], -1).amax(1)
+                tail = unfinished[:, None] & (bar_index[:-1] >= last_start[:, None])
+                closed_net = net.masked_fill(tail, 0.)
+                closed_score = closed_net.mean(1) / (closed_net.std(1, correction=0) + 1e-12)
+                # Keep the all-in downside, including the cost of liquidating.
+                score = torch.minimum(score, closed_score)
             if min_entries:
-                # Count distinct exposure starts, not repeated bars in one run.
-                # This is a training proxy only. CPU validation counts real exits.
-                starts = (positions > previous).sum(1, dtype=close.dtype)
-                support = (starts / min_entries).clamp_max(1)
+                count = starts.sum(1, dtype=close.dtype)
+                if require_rule_exits:
+                    count -= unfinished.to(close.dtype)
+                support = (count / min_entries).clamp_max(1)
                 score = score - (1 - support) * (score.clamp_min(0) + len(candles)**-.5)
             scores.append(score)
             indices.extend(i for i, _ in batch)

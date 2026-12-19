@@ -129,6 +129,21 @@ def test_final_close_cannot_generate_fee_only_trade():
     assert result.metrics.total_return > 0
 
 
+def test_training_excludes_the_entire_unfinished_exposure_but_keeps_prior_gains():
+    bars = make_trending_candles(28)
+    engine = BacktestingEngine(StrategySignalEngine(), 8, 3, .05, close_only_exits=True)
+    g = StrategyGenome(family=StrategyFamily.ROC, short_window=3, long_window=8, take_profit_pct=.11)
+    run = engine.run("TREND", bars, g, 10000)
+    assert [t.cutoff_exit for t in run.trades] == [False, True]
+    full, settled = engine.training_metrics("TREND", bars, g, 10000)
+    assert full == run.metrics and settled.trades == 1
+    assert full.total_return > settled.total_return > 0
+    assert settled.final_equity == round(10000 + run.trades[0].pnl, 4)
+    bars[-1].close *= .97
+    changed, flat = engine.training_metrics("TREND", bars, g, 10000)
+    assert changed != full and flat == settled
+
+
 def test_last_bar_target_is_not_a_forced_exit():
     rows = make_trending_candles(80)
     rows[-1].close = rows[-2].close * 1.08

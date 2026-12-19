@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from statistics import fmean, stdev
+from bisect import bisect_left
 from math import fsum
+from statistics import fmean, stdev
 from project_invest.domain.quantity import floor_quantity
 
 from project_invest.domain.models import (
@@ -49,12 +50,32 @@ class BacktestingEngine:
         initial_capital: float,
         trade_start_index: int | None = None,
     ) -> BacktestResult:
+        result, _ = self._run_with_curve(symbol, candles, genome, initial_capital, trade_start_index)
+        return result
+
+    def _run_with_curve(self, symbol, candles, genome, initial_capital, trade_start_index=None):
         genome = self.signal_engine.normalize_genome(genome)
         equity_curve = [initial_capital]
         trades: list[BacktestTrade] = []
         cash = self._simulate(symbol, candles, genome, initial_capital, equity_curve, trades, trade_start_index)
         metrics = self._build_metrics(initial_capital, cash, equity_curve, trades)
-        return BacktestResult(genome=genome, metrics=metrics, trades=trades)
+        return BacktestResult(genome=genome, metrics=metrics, trades=trades), equity_curve
+
+    def training_metrics(self, symbol, candles, genome, initial_capital):
+        """Score both the liquidated account and the path without its unfinished trade."""
+        result, curve = self._run_with_curve(symbol, candles, genome, initial_capital)
+        if not result.trades or not result.trades[-1].cutoff_exit:
+            return result.metrics, result.metrics
+        # Long-only, one position at a time. Carry the pre-entry cash flat
+        # through the same remaining bars rather than shortening the sample.
+        entry = result.trades[-1].entry_time
+        count = len(candles) - bisect_left(candles, entry, key=lambda bar: bar.timestamp)
+        if not 0 < count < len(curve):
+            raise ValueError("Cutoff entry is outside the training curve")
+        cash = curve[-count-1]
+        curve[-count:] = [cash] * count
+        settled = self._build_metrics(initial_capital, cash, curve, result.trades[:-1])
+        return result.metrics, settled
 
     def _simulate(
         self, symbol: str, candles: list[Candle], genome: StrategyGenome, cash: float,

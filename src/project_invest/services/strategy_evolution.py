@@ -169,7 +169,8 @@ class StrategyEvolutionEngine:
         scores = screen_candidates(training, candidates, self.backtester.fee_multiplier * 10000,
                                    self.backtester.slippage_multiplier * 10000, "cuda",
                                    self.promotion_gate.thresholds.min_validation_trades if self.promotion_gate else 0,
-                                   gate.hourly_entries(training) if gate else None)
+                                   gate.hourly_entries(training) if gate else None,
+                                   require_rule_exits=self.crypto_intraday)
         if len(scores) != len(candidates) or not all(isfinite(score) for score in scores):
             raise ValueError("Incomplete or nonfinite CUDA scores; research ranking stopped")
         print(f"CUDA screen | {len(candidates)} candidates x {len(training)} training bars in "
@@ -189,10 +190,10 @@ class StrategyEvolutionEngine:
     def _fit(self, symbol, candles, genome):
         end = min(self._common_training_end(len(candles)),
                   self.backtester.initial_training_count(len(candles), genome))
-        result = self.backtester.run(symbol, candles[:end], genome, self.initial_capital)
-        metrics = result.metrics
-        score = self._support_adjusted(self._metrics_score(metrics), metrics.trades)
-        return StrategyEvaluation(genome=result.genome, metrics=metrics, score=score)
+        full, settled = self.backtester.training_metrics(symbol, candles[:end], genome, self.initial_capital)
+        score = min(self._metrics_score(full), self._metrics_score(settled))
+        return StrategyEvaluation(genome=genome, metrics=settled,
+                                  score=self._support_adjusted(score, settled.trades))
 
     def _evolve_population(self, symbol, candles, population, has_position, executor, catalog_size, pending,
                            rechecks=()):

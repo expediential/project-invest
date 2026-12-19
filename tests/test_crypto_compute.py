@@ -104,7 +104,10 @@ def test_intraday_screen_shares_limited_trials_without_changing_within_family_ra
         other = next(g for g in catalog_genomes() if g.family == "mean_reversion")
         another = aroon.model_copy(update={"long_window": 32, "strategy_id": "second"})
         candidates = [another, other, aroon]
-        monkeypatch.setattr("project_invest.services.compute.screen_candidates", lambda *args: [.5, .4, .6])
+        def screen(*args, require_rule_exits):
+            assert require_rule_exits == engine.crypto_intraday
+            return [.5, .4, .6]
+        monkeypatch.setattr("project_invest.services.compute.screen_candidates", screen)
         assert engine._rank_screened(candles(200), candidates) == [aroon, other, another]
         engine.crypto_intraday = False
         assert engine._rank_screened(candles(200), candidates) == [aroon, another, other]
@@ -932,7 +935,7 @@ def test_gpu_screen_never_sees_validation_or_final_holdout(tmp_path, monkeypatch
     engine.population_size = len(catalog_genomes()) + 2
     seen = {}
 
-    def screen(rows, genomes, *args):
+    def screen(rows, genomes, *args, **kwargs):
         seen["rows"] = rows
         return [0.0] * len(genomes)
 
@@ -977,7 +980,7 @@ def test_hybrid_screen_excludes_only_short_history_candidates_and_overlaps_cpu(t
         evaluated.append(genome.strategy_id)
         return engine._evaluate("BTC/USDT", rows, genome)
 
-    def screen(training, eligible, *args):
+    def screen(training, eligible, *args, **kwargs):
         assert started.wait(10)
         assert len(eligible) == engine.population_size * 8
         assert all(g.family == StrategyFamily.ROC for g in eligible)
