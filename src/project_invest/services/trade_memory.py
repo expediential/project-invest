@@ -164,7 +164,7 @@ class TradeMemoryService:
         if open_record is None:
             return None
 
-        entry_notional = open_record.entry_price * open_record.quantity + open_record.entry_fee
+        entry_notional = round(open_record.entry_price * open_record.quantity + open_record.entry_fee, 4)
         return_pct = (order.realized_pnl / entry_notional) * 100 if entry_notional else None
         outcome = TradeMemoryOutcome.FLAT
         success_label = 0

@@ -79,6 +79,29 @@ def test_paper_portfolio_includes_entry_and_exit_fees_in_pnl(tmp_path) -> None:
     assert portfolio.realized_pnl == 15.8
 
 
+def test_precise_spot_fill_reconciles_to_posted_cash_and_learning(tmp_path):
+    from project_invest.services.trade_memory import TradeMemoryService
+
+    broker, storage = _broker(tmp_path)
+    broker.slippage_multiplier = .0008
+    broker.fee_multiplier = .0003
+    broker.risk_manager.quantity_step = .000001
+    genome = StrategyGenome(risk_fraction=.2)
+    signal = TradeSignal(symbol="SOL/USDT", action="BUY", confidence=.7,
+                         reason="entry", strategy_id=genome.strategy_id)
+    buy = broker.execute_signal(signal, .012347, genome)
+    opened = storage.load_portfolio()
+    assert buy.fill_price == .012347 * 1.0008
+    assert opened.positions[signal.symbol].cost_basis == round(1000 - opened.cash, 4)
+    assert PortfolioSummaryService().build(opened, [], 1000)["pnl_reconciliation_delta"] == 0
+    sell = broker.execute_signal(signal.model_copy(update={"action": SignalAction.SELL}), .012368, genome)
+    closed = storage.load_portfolio()
+    assert sell.realized_pnl == closed.realized_pnl == round(closed.cash - 1000, 4) < 0
+    TradeMemoryService(storage).reconcile_fills([buy, sell])
+    [record] = storage.load_trade_memory()
+    assert record.realized_pnl == sell.realized_pnl and record.outcome == "loss"
+
+
 def test_portfolio_read_is_non_mutating_and_history_is_persisted(tmp_path) -> None:
     broker, storage = _broker(tmp_path)
     genome = StrategyGenome(

@@ -162,18 +162,18 @@ class PaperBroker:
             symbol=signal.symbol,
             quantity=quantity,
             entry_genome=genome,
-            average_price=round(fill_price, 4),
+            average_price=fill_price,
             opened_at=utc_now(),
             last_price=market_price,
             strategy_id=signal.strategy_id,
-            entry_fee_paid=round(fee, 4),
+            entry_fee_paid=fee,
             last_price_at=utc_now(),
         )
 
         updated_portfolio = portfolio.model_copy(
             update={
                 "as_of": utc_now(),
-                "cash": round(portfolio.cash - total_cost, 4),
+                "cash": round(portfolio.cash - positions[signal.symbol].cost_basis, 4),
                 "positions": positions,
             }
         )
@@ -191,8 +191,8 @@ class PaperBroker:
             strategy_family=genome.family,
             quantity=quantity,
             requested_price=market_price,
-            fill_price=round(fill_price, 4),
-            fee_paid=round(fee, 4),
+            fill_price=fill_price,
+            fee_paid=fee,
             realized_pnl=0.0,
             note=decision.reason,
             strategy_id=signal.strategy_id,
@@ -223,8 +223,10 @@ class PaperBroker:
 
         fill_price = market_price * (1 - self.slippage_multiplier)
         fee = fill_price * existing.quantity * self.fee_multiplier
-        proceeds = (fill_price * existing.quantity) - fee
-        pnl = ((fill_price - existing.average_price) * existing.quantity) - fee - existing.entry_fee_paid
+        # Round the ledger movements, never the price before multiplying by
+        # quantity. Even a small price rounding error can flip a trade's label.
+        proceeds = round(fill_price * existing.quantity - fee, 4)
+        pnl = round(proceeds - existing.cost_basis, 4)
 
         positions = dict(portfolio.positions)
         del positions[signal.symbol]
@@ -251,9 +253,9 @@ class PaperBroker:
             strategy_family=genome.family,
             quantity=existing.quantity,
             requested_price=market_price,
-            fill_price=round(fill_price, 4),
-            fee_paid=round(fee, 4),
-            realized_pnl=round(pnl, 4),
+            fill_price=fill_price,
+            fee_paid=fee,
+            realized_pnl=pnl,
             note="Position closed.",
             strategy_id=signal.strategy_id,
         )

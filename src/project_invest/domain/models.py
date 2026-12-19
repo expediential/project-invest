@@ -310,6 +310,10 @@ class Position(BaseModel):
     entry_fee_paid: float = 0.0
     last_price_at: datetime | None = None
 
+    @property
+    def cost_basis(self) -> float:
+        return round(self.quantity * self.average_price + self.entry_fee_paid, 4)
+
 
 class PortfolioSnapshot(BaseModel):
     model_config = ConfigDict(extra="forbid")

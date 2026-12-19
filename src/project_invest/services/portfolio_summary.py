@@ -27,10 +27,7 @@ class PortfolioSummaryService:
 
         market_value = round(sum(position.quantity * position.last_price for position in portfolio.positions.values()), 4)
         unrealized_pnl = round(
-            sum(
-                ((position.last_price - position.average_price) * position.quantity) - position.entry_fee_paid
-                for position in portfolio.positions.values()
-            ),
+            market_value - sum(position.cost_basis for position in portfolio.positions.values()),
             4,
         )
         total_pnl = round(portfolio.total_equity - portfolio.starting_capital, 4)
@@ -74,7 +71,7 @@ class PortfolioSummaryService:
 
     def _position_summary(self, symbol: str, position, total_equity: float) -> dict[str, object]:
         market_value = round(position.quantity * position.last_price, 4)
-        cost_basis = round((position.quantity * position.average_price) + position.entry_fee_paid, 4)
+        cost_basis = position.cost_basis
         unrealized_pnl = round(market_value - cost_basis, 4)
         return_pct = round((unrealized_pnl / cost_basis) * 100, 4) if cost_basis else None
         weight_pct = round((market_value / total_equity) * 100, 4) if total_equity else None
