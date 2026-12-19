@@ -749,6 +749,30 @@ def test_holdout_only_checks_frozen_finalists_without_changing_search(tmp_path, 
         container.close()
 
 
+def test_fixed_spot_trials_are_independent_of_breeding_and_survive_serialization(tmp_path):
+    from project_invest.domain.models import EvolutionReport
+    from project_invest.services.strategy_catalog import intraday_regime_trials
+    container = configured(tmp_path)
+    try:
+        engine = container.evolution_engine
+        rows = candles(1200)
+        engine.crypto_intraday = True
+        engine.promotion_gate.require_holdout = True
+        fixed = intraday_regime_trials()
+        report = engine.evolve("BTC/USDT", rows, seed_genomes=fixed)
+        restored = EvolutionReport.model_validate_json(report.model_dump_json())
+        assert [trial.genome for trial in restored.regime_trials] == fixed
+        assert [trial.genome for trial in restored.catalog_trials] == catalog_genomes()
+        for trial in restored.regime_trials:
+            assert sum(t.genome.strategy_id == trial.genome.strategy_id for t in restored.selection_candidates()) == 1
+            assert (trial.holdout_metrics is not None) == engine.promotion_gate.assess_validation(trial).approved
+        assert not EvolutionReport.model_validate(report.model_dump(exclude={"regime_trials"})).regime_trials
+        engine.crypto_intraday = False
+        assert not engine.evolve("BTC/USDT", rows).regime_trials
+    finally:
+        container.close()
+
+
 def test_gpu_screen_never_sees_validation_or_final_holdout(tmp_path, monkeypatch):
     container = configured(tmp_path, compute_mode="cuda")
     engine = container.evolution_engine

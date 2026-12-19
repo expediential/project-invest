@@ -21,7 +21,7 @@ from project_invest.domain.models import (
 )
 from project_invest.services.backtesting import BacktestingEngine
 from project_invest.services.strategy_signals import StrategySignalEngine
-from project_invest.services.strategy_catalog import FILTERS, catalog_genomes
+from project_invest.services.strategy_catalog import FILTERS, catalog_genomes, intraday_regime_trials
 from project_invest.services.strategy_promotion import StrategyPromotionGate
 from project_invest.services.compute import process_pool_limit
 
@@ -115,6 +115,9 @@ class StrategyEvolutionEngine:
         seed_ids = {genome.strategy_id for genome in seeds}
         rules = {trading_rule(self.signal_engine.normalize_genome(g)) for g in seeds}
         for genome in seed_genomes or ():
+            if genome.entry_filter in (EntryFilter.AFTER_DECLINE, EntryFilter.RANGE_BOUND):
+                # These four rules have their own trials, outside the breeding pool.
+                continue
             genome = self.signal_engine.normalize_genome(genome)
             key = trading_rule(genome)
             if genome.strategy_id not in seed_ids and key not in rules:
@@ -231,6 +234,16 @@ class StrategyEvolutionEngine:
             population = next_population
 
         champion = evaluations[0]  # The highest scoring candidate survives each generation.
+        regime_trials = []
+        if self.crypto_intraday:
+            fixed = intraday_regime_trials()
+            if executor:
+                regime_trials = list(executor.map(_evaluate_candidate, fixed))
+            else:
+                regime_trials = [self._evaluate(symbol, candles, g) for g in fixed]
+            for candidate in regime_trials:
+                if self.promotion_gate and self.promotion_gate.assess_validation(candidate).approved:
+                    approved[candidate.genome.strategy_id] = candidate
         # Freeze the shortlist and scores before opening the reserved period.
         # The same evaluation objects populate the leaderboard and catalog.
         if self.promotion_gate and self.promotion_gate.require_holdout:
@@ -249,6 +262,7 @@ class StrategyEvolutionEngine:
             family_finalists=sorted(family_best.values(), key=lambda item: item.score, reverse=True),
             promotion_finalists=sorted(approved.values(), key=lambda item: item.score, reverse=True),
             catalog_trials=catalog_trials,
+            regime_trials=regime_trials,
             latest_signal=latest_signal,
         )
 

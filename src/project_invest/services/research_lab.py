@@ -24,7 +24,7 @@ from project_invest.services.meta_strategy import MetaStrategySelector
 from project_invest.services.multi_timeframe import MultiTimeframeGate
 from project_invest.services.sentiment_overlay import SentimentSignalAdjuster
 from project_invest.services.strategy_evolution import StrategyEvolutionEngine
-from project_invest.services.strategy_catalog import catalog_genomes
+from project_invest.services.strategy_catalog import catalog_genomes, intraday_regime_trials
 from project_invest.services.strategy_promotion import StrategyPromotionGate
 from project_invest.services.strategy_registry import StrategyRegistryService
 from project_invest.services.strategy_signals import StrategySignalEngine
@@ -143,7 +143,7 @@ class ResearchLab:
             seed_genomes = self.strategy_registry_service.seed_genomes(
                 strategy_registry,
                 limit=max(2, self.evolution_engine.population_size // 3),
-                exclude_ids={genome.strategy_id for genome in catalog_genomes(catalog_round)},
+                exclude_ids={genome.strategy_id for genome in (*catalog_genomes(catalog_round), *intraday_regime_trials())},
             )
             evolution = await asyncio.to_thread(self.evolution_engine.evolve,
                 symbol,
