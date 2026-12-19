@@ -124,6 +124,26 @@ panel('/api/portfolio/chart',updateRisk,'chart-note'),
 panel('/api/events?limit=12',events=>{el('decisions').replaceChildren(...events.slice().reverse().map(e=>cells([stamp(e.timestamp),e.symbol,tag(e.signal_action),tag(e.order_status),e.order_note||e.signal_reason||'No explanation recorded'])));el('decision-note').textContent=events.length?'Most recent recorded decisions, including blocked and skipped orders.':'No decisions recorded yet. Waiting for the first paper check.';},'decision-note'),
 panel('/api/trading/insights',data=>{workerStatus(data);el('learning').replaceChildren(row('Completed trades',num(data.closed_trades)),row('Observed win rate',data.win_rate===null?'Not enough data':num(data.win_rate*100)+'%'),row('Learning scope','Closed paper outcomes'));el('learning-note').textContent=data.learning_note;el('activity').replaceChildren(row('Automatic recovery',data.automatic_recovery?'Launcher connected':'Launcher not connected'),row('Next paper check',stamp(data.worker?.next_cycle_at)),row('Worker restarts',num(data.worker?.restart_count||0)),...researchActivity(data.research_worker),row('Last completed check',stamp(data.last_cycle_at)),row('Last cycle duration',data.last_cycle_seconds===null?'Not recorded':num(data.last_cycle_seconds)+' s'),row('Symbols checked',num(data.symbols_checked)),...Object.entries(data.symbol_data_errors||{}).map(([symbol,reason])=>row(symbol+' · data unavailable',reason)));el('cadence').textContent='Automatic worker checks every '+num(data.interval_seconds/60)+' minutes when running. Entry requires a validated strategy and risk approval.';},'learning'),
 panel('/api/strategies/readiness',data=>{el('readiness').replaceChildren(...data.symbols.map(item=>{const block=document.createElement('div');block.append(row(item.symbol,item.eligible+' passed out of '+item.candidates+' retained candidates'));const note=document.createElement('p');note.textContent=item.reason+' Best validation trade count: '+item.validation_trades+'; minimum: '+data.required_validation_trades+'.';block.append(note);
+const trials=item.regime_trials||[];
+if(trials.length){
+  const detail=document.createElement('details'), title=document.createElement('summary');
+  detail.dataset.pair=item.symbol;
+  detail.open=Array.from(el('readiness').querySelectorAll('details[open]')).some(d=>d.dataset.pair===item.symbol);
+  title.textContent='After a drop or in a range · '+trials.filter(t=>t.eligible).length+' of '+trials.length+' eligible';
+  detail.append(title);
+  const pct=x=>(x*100).toFixed(2)+'%';
+  for(const t of trials){
+    const context=t.condition==='after_decline'?'Down over 4% in 72h':'Within ±2% over 24h';
+    const name=t.family==='sma_cross'?'MA crossover':'Donchian breakout';
+    detail.append(row(context,name));
+    const result=document.createElement('p');
+    const sample=t.validation_return===null?'Validation unavailable':'Validation '+pct(t.validation_return)+' across '+t.validation_trades+' simulated trades';
+    const recent=t.holdout_return===null?'Holdout unavailable':'Holdout '+pct(t.holdout_return);
+    result.textContent=sample+' · '+recent+'. '+t.reason;
+    detail.append(result);
+  }
+  block.append(detail);
+}
 const finalists=item.family_finalists||[];
 if(finalists.length){
   const detail=document.createElement('details'), title=document.createElement('summary');

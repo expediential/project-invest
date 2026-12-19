@@ -419,7 +419,21 @@ def strategy_readiness(request: Request):
             candidates = result.evolution.selection_candidates()
             assessments = [container.promotion_gate.assess(item) for item in candidates]
             eligible = sum(item.approved for item in assessments)
+            trials = []
+            for trial in result.evolution.regime_trials:
+                verdict = container.promotion_gate.assess(trial)
+                metrics = trial.validation_metrics
+                trials.append({
+                    "family": trial.genome.family.value,
+                    "condition": trial.genome.entry_filter.value,
+                    "validation_trades": metrics.trades if metrics else None,
+                    "validation_return": metrics.total_return if metrics else None,
+                    "holdout_return": trial.holdout_metrics.total_return if trial.holdout_metrics else None,
+                    "eligible": verdict.approved,
+                    "reason": verdict.reason,
+                })
             rows.append({'symbol':result.symbol, 'eligible':eligible, 'candidates':len(candidates),
+                'regime_trials': trials,
                 'family_finalists': [{'family': item.genome.family.value,
                     'validation_return': item.validation_metrics.total_return,
                     'validation_trades': item.validation_metrics.trades}

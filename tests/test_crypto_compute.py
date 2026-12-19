@@ -773,6 +773,26 @@ def test_fixed_spot_trials_are_independent_of_breeding_and_survive_serialization
         container.close()
 
 
+def test_readiness_explains_rejected_regime_trials(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import project_invest.api.app as api
+    from project_invest.services.strategy_catalog import intraday_regime_trials
+    container = configured(tmp_path)
+    try:
+        evolution = container.trading_lab._fallback_evolution("BTC/USDT")
+        evolution.regime_trials = [evolution.champion.model_copy(update={"genome": g})
+                                   for g in intraday_regime_trials()]
+        report = SimpleNamespace(results=[SimpleNamespace(symbol="BTC/USDT", evolution=evolution)])
+        monkeypatch.setattr(api, "get_container", lambda request: container)
+        monkeypatch.setattr(container.storage, "load_latest_report", lambda stream: report)
+        trials = api.strategy_readiness(None)["symbols"][0]["regime_trials"]
+        assert len(trials) == 4
+        assert {t["condition"] for t in trials} == {"range_bound", "after_decline"}
+        assert all(t["holdout_return"] is None and not t["eligible"] and t["reason"] for t in trials)
+    finally:
+        container.close()
+
+
 def test_gpu_screen_never_sees_validation_or_final_holdout(tmp_path, monkeypatch):
     container = configured(tmp_path, compute_mode="cuda")
     engine = container.evolution_engine
