@@ -49,3 +49,34 @@ def test_entry_filter_can_block_family_buy_without_blocking_exit():
     assert engine.generate_signal(filtered.model_copy(update={"entry_filter":EntryFilter.NONE}),trend(False)).action == SignalAction.BUY
     assert engine.generate_signal(filtered,trend(False)).action == SignalAction.HOLD
     assert engine.generate_signal(filtered,trend(True)[-11:],has_position=True).action == SignalAction.SELL
+
+
+@pytest.mark.parametrize("rule,lag,last,expected", [
+    (EntryFilter.AFTER_DECLINE, 288, 95.99, True),
+    (EntryFilter.AFTER_DECLINE, 288, 96, False),
+    (EntryFilter.RANGE_BOUND, 96, 98, True),
+    (EntryFilter.RANGE_BOUND, 96, 102, True),
+    (EntryFilter.RANGE_BOUND, 96, 102.01, False),
+])
+def test_spot_regime_filters_use_only_trailing_closes(rule, lag, last, expected):
+    engine = StrategySignalEngine()
+    genome = StrategyGenome(entry_filter=rule)
+    assert engine.required_bars(genome) == lag + 1
+    first = Candle(symbol="BTC/USDT", timestamp=datetime.now(timezone.utc),
+                   open=100, close=100, low=90, high=110, volume=10)
+    rows = [first.model_copy(update={"timestamp":first.timestamp+timedelta(minutes=15*i)}) for i in range(lag+1)]
+    rows[-1].close = last
+    assert not engine._entry_confirmed(rule, rows[1:])
+    assert engine._entry_confirmed(rule, rows) is expected
+
+
+def test_spot_filters_do_not_block_exits_on_short_histories():
+    from project_invest.services.strategy_catalog import intraday_regime_trials
+    engine = StrategySignalEngine()
+    rules = intraday_regime_trials()
+    assert len(set(g.strategy_id for g in rules)) == 4
+    g = rules[1]
+    first = Candle(symbol="BTC/USDT", timestamp=datetime.now(timezone.utc),
+                   open=100, close=100, low=99, high=101, volume=10)
+    rows = [first] * 96 + [first.model_copy(update={"low":90,"close":90})]
+    assert engine.generate_signal(g, rows, has_position=True).action == SignalAction.SELL

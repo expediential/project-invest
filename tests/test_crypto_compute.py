@@ -462,6 +462,31 @@ def test_cuda_screen_agrees_with_cpu():
     assert gpu == pytest.approx(cpu, abs=1e-7)
 
 
+def test_spot_regime_screens_match_held_positions_on_decimal_prices():
+    pytest.importorskip("torch")
+    from statistics import fmean, pstdev
+    from project_invest.services.strategy_catalog import intraday_regime_trials
+    from project_invest.services.strategy_signals import StrategySignalEngine
+    engine = StrategySignalEngine()
+    rows = candles(1200)
+    for i, bar in enumerate(rows):
+        price = 2000 - i*.5 + 40*math.sin(i/15)
+        bar.close, bar.high, bar.low, bar.open = price, price+.01, price-.01, price
+    rules = intraday_regime_trials()
+    expected = []
+    for g in rules:
+        pnl, held = [], 0
+        for i in range(len(rows)-1):
+            action = engine.generate_signal(g, rows[:i+1], bool(held)).action
+            active = held if action == SignalAction.HOLD else int(action == SignalAction.BUY)
+            pnl.append(active*(rows[i+1].close/rows[i].close-1) - abs(active-held)*.0011)
+            held = active
+        pnl[-1] -= held*.0011
+        expected.append(fmean(pnl)/(pstdev(pnl)+1e-12))
+    assert any(expected)
+    assert screen_candidates(rows, rules, 3, 8, "cpu") == pytest.approx(expected)
+
+
 def test_tensor_screens_match_signal_engine_entries_holds_and_exits():
     pytest.importorskip("torch")
     from statistics import fmean, pstdev

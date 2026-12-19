@@ -168,6 +168,8 @@ class EntryFilter(str, Enum):
     CONTRACTING_RANGE = "contracting_range"
     UPPER_CLOSE = "upper_close"
     POSITIVE_CLOSE = "positive_close"
+    AFTER_DECLINE = "after_decline"
+    RANGE_BOUND = "range_bound"
 
 
 class StrategyGenome(BaseModel):

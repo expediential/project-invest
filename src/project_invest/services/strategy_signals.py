@@ -44,6 +44,13 @@ class StrategySignalEngine:
             return last.close > (last.high + last.low) / 2
         if rule == EntryFilter.POSITIVE_CLOSE:
             return len(candles) >= 2 and last.close > candles[-2].close
+        if rule == EntryFilter.AFTER_DECLINE:
+            return len(candles) >= 289 and last.close < .96 * candles[-289].close
+        if rule == EntryFilter.RANGE_BOUND:
+            if len(candles) < 97:
+                return False
+            reference = candles[-97].close
+            return .98 * reference <= last.close <= 1.02 * reference
         if len(candles) < 21:
             return False
         prior = candles[-21:-1]
@@ -58,6 +65,10 @@ class StrategySignalEngine:
     def required_bars(self, genome: StrategyGenome) -> int:
         genome = self.normalize_genome(genome)
         bars = self.library.required_bars(genome)
+        if genome.entry_filter == EntryFilter.AFTER_DECLINE:
+            return max(289, bars)
+        if genome.entry_filter == EntryFilter.RANGE_BOUND:
+            return max(97, bars)
         if genome.entry_filter in (EntryFilter.ABOVE_VOLUME, EntryFilter.EXPANDING_RANGE, EntryFilter.CONTRACTING_RANGE):
             return max(21, bars)
         return bars

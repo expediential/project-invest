@@ -21,7 +21,7 @@ from project_invest.domain.models import (
 )
 from project_invest.services.backtesting import BacktestingEngine
 from project_invest.services.strategy_signals import StrategySignalEngine
-from project_invest.services.strategy_catalog import catalog_genomes
+from project_invest.services.strategy_catalog import FILTERS, catalog_genomes
 from project_invest.services.strategy_promotion import StrategyPromotionGate
 from project_invest.services.compute import process_pool_limit
 
@@ -215,7 +215,7 @@ class StrategyEvolutionEngine:
                 if (self.promotion_gate and parent.validation_metrics is not None
                         and parent.validation_metrics.trades < self.promotion_gate.thresholds.min_validation_trades):
                     # Try a different entry condition when a filter starves the sample.
-                    choices = [rule for rule in EntryFilter if rule != parent.genome.entry_filter]
+                    choices = [rule for rule in FILTERS if rule != parent.genome.entry_filter]
                     child = child.model_copy(update={"entry_filter": self.random.choice(choices)})
                 next_population.append(self._distinct(child, tried))
 
@@ -339,7 +339,7 @@ class StrategyEvolutionEngine:
 
         entry_filter = EntryFilter.NONE
         if self.crypto_intraday and self.random.random() < .5:
-            choices = [rule for rule in EntryFilter if rule != EntryFilter.NONE]
+            choices = [rule for rule in FILTERS if rule != EntryFilter.NONE]
             if family in (StrategyFamily.MEAN_REVERSION, StrategyFamily.BOLLINGER):
                 choices.remove(EntryFilter.POSITIVE_CLOSE)
             entry_filter = self.random.choice(choices)

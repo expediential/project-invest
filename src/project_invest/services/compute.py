@@ -123,6 +123,11 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda", mi
         confirms_up = torch.zeros_like(close, dtype=torch.bool)
         confirms_up[1:] = close[1:] > close[:-1]
         confirmations = {"positive_close":confirms_up, "upper_close":close > (highs+lows)/2}
+        decline = torch.zeros_like(confirms_up)
+        sideways = torch.zeros_like(confirms_up)
+        decline[288:] = close[288:] < .96 * close[:-288]
+        sideways[96:] = (close[96:] >= .98 * close[:-96]) & (close[96:] <= 1.02 * close[:-96])
+        confirmations.update(after_decline=decline, range_bound=sideways)
         for key in ("above_volume", "expanding_range", "contracting_range"):
             mask = torch.zeros_like(close, dtype=torch.bool)
             if len(close) > 20:
@@ -309,7 +314,8 @@ def screen_candidates(candles, genomes, fee_bps, slippage_bps, device="cuda", mi
             if entry_mask is not None:
                 active &= entry_mask
             if any(g.entry_filter != "none" for g in candidates):
-                active &= torch.stack([confirmations.get(g.entry_filter, unfiltered) for g in candidates])
+                active &= torch.stack([unfiltered if g.entry_filter == "none" else confirmations[g.entry_filter]
+                                       for g in candidates])
             # HOLD carries the previous position. Entry confirmations never cause
             # an exit. A prefix scan uses only signals known at the current bar.
             last_buy = torch.where(active, bar_index, -1).cummax(1).values

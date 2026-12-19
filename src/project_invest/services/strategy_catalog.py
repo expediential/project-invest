@@ -96,6 +96,20 @@ PROFILES = (("standard", None), ("fast", (4, 10)), ("short", (6, 15)),
 CATALOG_ROUNDS = len(PROFILES) * len(FILTERS)
 
 
+def intraday_regime_trials():
+    """Fixed long-only 15m trials. Preserve existing catalog IDs and rotation."""
+    return [
+        StrategyGenome(strategy_id=f"spot-{family.value}-{fast}-{slow}-{rule.value}",
+                       family=family, short_window=fast, long_window=slow, entry_filter=rule)
+        for family, fast, slow, rule in (
+            (StrategyFamily.SMA_CROSS, 16, 48, EntryFilter.AFTER_DECLINE),
+            (StrategyFamily.DONCHIAN, 16, 96, EntryFilter.AFTER_DECLINE),
+            (StrategyFamily.DONCHIAN, 16, 48, EntryFilter.RANGE_BOUND),
+            (StrategyFamily.SMA_CROSS, 16, 96, EntryFilter.RANGE_BOUND),
+        )
+    ]
+
+
 def catalog_genomes(round_index: int = 0) -> list[StrategyGenome]:
     """One fixed, family-balanced page of the strategy catalog."""
     profile_index, filter_index = divmod(round_index % CATALOG_ROUNDS, len(FILTERS))
