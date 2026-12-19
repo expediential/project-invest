@@ -2,6 +2,17 @@
 
 from project_invest.domain.models import EntryFilter, StrategyFamily, StrategyGenome
 
+
+def family_first(ranked, family_of):
+    """Give distinct families first access to a limited search budget."""
+    first, remaining, seen = [], [], set()
+    for item in ranked:
+        family = family_of(item)
+        (remaining if family in seen else first).append(item)
+        seen.add(family)
+    return first + remaining
+
+
 CATALOG = [
     {
         "id": "donchian-20-10",

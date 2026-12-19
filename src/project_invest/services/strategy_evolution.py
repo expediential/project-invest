@@ -21,22 +21,12 @@ from project_invest.domain.models import (
 )
 from project_invest.services.backtesting import BacktestingEngine
 from project_invest.services.strategy_signals import StrategySignalEngine
-from project_invest.services.strategy_catalog import FILTERS, catalog_genomes, intraday_regime_trials
+from project_invest.services.strategy_catalog import FILTERS, catalog_genomes, family_first, intraday_regime_trials
 from project_invest.services.strategy_promotion import StrategyPromotionGate
 from project_invest.services.compute import process_pool_limit
 
 
 _worker_context = None
-
-
-def family_first(ranked, family_of):
-    """Give distinct families first access to a limited search budget."""
-    first, remaining, seen = [], [], set()
-    for item in ranked:
-        family = family_of(item)
-        (remaining if family in seen else first).append(item)
-        seen.add(family)
-    return first + remaining
 
 
 def trading_rule(genome: StrategyGenome) -> tuple:
@@ -133,7 +123,7 @@ class StrategyEvolutionEngine:
         if self.crypto_intraday:
             # Registry ranks can reflect overlapping validation windows. Retest
             # those rules unchanged, outside the population that breeds children.
-            rechecks = family_first(seeds[catalog_size:], lambda g: g.family)
+            rechecks = seeds[catalog_size:]
             seeds = seeds[:catalog_size]
         workers = process_pool_limit(min(self.processes, self.population_size))
         pool_context = ProcessPoolExecutor(

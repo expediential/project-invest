@@ -75,6 +75,23 @@ def test_seed_genomes_prefers_active_and_non_retired_entries() -> None:
     assert service.seed_genomes(entries, limit=1, exclude_ids={"active-seed"}) == [candidate_genome]
 
 
+def test_family_diversity_precedes_both_registry_caps():
+    service = StrategyRegistryService(max_entries_per_symbol=6, diversify_families=True)
+    entries = [
+        StrategyRegistryEntry(symbol="SOL/USDT", genome=StrategyGenome(strategy_id=str(i), family=family),
+                              last_score=10-i)
+        for i, family in enumerate(["aroon"] * 7 + ["donchian", "bollinger", "roc"])
+    ]
+    entries[-1].status = StrategyRegistryStatus.RETIRED
+    entries[6].status = StrategyRegistryStatus.ACTIVE
+    kept = service.update_registry("SOL/USDT", entries, None, entries[6].genome,
+        ExecutionOrder(mode="paper", symbol="SOL/USDT", action="HOLD", status="SKIPPED", quantity=0,
+                       requested_price=100, fee_paid=0, note="Holding", strategy_id="6"),
+        True, datetime.now(timezone.utc), research_cycle=False)
+    assert [e.genome.strategy_id for e in kept] == ["6", "7", "8", "0", "1", "2"]
+    assert [g.strategy_id for g in service.seed_genomes(kept, limit=3, exclude_ids={"6"})] == ["0", "7", "8"]
+
+
 def test_update_registry_tracks_realized_sell_outcome_and_demotes_closed_strategy() -> None:
     service = StrategyRegistryService()
     finished_at = datetime(2026, 3, 14, tzinfo=timezone.utc)

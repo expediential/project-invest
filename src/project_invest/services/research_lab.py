@@ -11,6 +11,7 @@ from project_invest.domain.models import (
     ResearchCycleReport,
     ResearchEvent,
     StrategyGenome,
+    StrategyRegistryStatus,
     SymbolResearchResult,
     TradeSignal,
     utc_now,
@@ -140,10 +141,26 @@ class ResearchLab:
             # prefix may steer generation. Live selection uses today's regime.
             training_regime = self.market_regime_detector.detect(candles[:len(candles)//3])
             catalog_round = catalog_rounds.get(symbol, 0)
-            seed_genomes = self.strategy_registry_service.seed_genomes(
+            excluded = {g.strategy_id for g in (*catalog_genomes(catalog_round), *intraday_regime_trials())}
+            rechecks = []
+            if (self.evolution_engine.crypto_intraday and previous is not None
+                    and previous.interval == self.interval and previous.provider == source):
+                # A previously eligible rule can rank below the registry cut.
+                # Carry only the parameters, never its old scores or permission.
+                excluded.update(e.genome.strategy_id for e in strategy_registry
+                                if e.status == StrategyRegistryStatus.RETIRED)
+                prior = next((r.evolution for r in previous.results if r.symbol == symbol), None)
+                if prior:
+                    for trial in prior.promotion_finalists:
+                        if (trial.genome.strategy_id not in excluded and self.promotion_gate.assess(trial).approved):
+                            rechecks.append(trial.genome)
+                            excluded.add(trial.genome.strategy_id)
+                            if len(rechecks) >= self.strategy_registry_service.max_seed_genomes:
+                                break
+            seed_genomes = rechecks + self.strategy_registry_service.seed_genomes(
                 strategy_registry,
                 limit=max(2, self.evolution_engine.population_size // 3),
-                exclude_ids={genome.strategy_id for genome in (*catalog_genomes(catalog_round), *intraday_regime_trials())},
+                exclude_ids=excluded,
             )
             evolution = await asyncio.to_thread(self.evolution_engine.evolve,
                 symbol,

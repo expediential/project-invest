@@ -12,6 +12,7 @@ from project_invest.domain.models import (
     StrategyRegistryEntry,
     StrategyRegistryStatus,
 )
+from project_invest.services.strategy_catalog import family_first
 
 
 class StrategyRegistryService:
@@ -20,10 +21,13 @@ class StrategyRegistryService:
         max_seed_genomes: int = 6,
         max_entries_per_symbol: int = 18,
         retire_after_stale_cycles: int = 10,
+        *,
+        diversify_families: bool = False,
     ) -> None:
         self.max_seed_genomes = max(2, max_seed_genomes)
         self.max_entries_per_symbol = max(6, max_entries_per_symbol)
         self.retire_after_stale_cycles = max(3, retire_after_stale_cycles)
+        self.diversify_families = diversify_families
 
     def seed_genomes(
         self,
@@ -38,17 +42,17 @@ class StrategyRegistryService:
             reverse=True,
         )
 
-        seeds: list[StrategyGenome] = []
         seen = set(exclude_ids or ())
+        seeds: list[StrategyGenome] = []
         for entry in ordered:
             strategy_id = entry.genome.strategy_id
             if strategy_id in seen:
                 continue
             seeds.append(entry.genome)
             seen.add(strategy_id)
-            if len(seeds) >= requested_limit:
-                break
-        return seeds
+        if self.diversify_families:
+            seeds = family_first(seeds, lambda genome: genome.family)
+        return seeds[:requested_limit]
 
     def update_registry(
         self,
@@ -120,20 +124,12 @@ class StrategyRegistryService:
         self._retire_weak_entries(entries_by_id, active_strategy_id)
 
         ordered_entries = sorted(entries_by_id.values(), key=self._entry_rank, reverse=True)
-        keep_ids = {
-            entry.genome.strategy_id
-            for entry in ordered_entries[: self.max_entries_per_symbol]
-        }
-        if active_strategy_id is not None:
-            keep_ids.add(active_strategy_id)
-
-        trimmed_entries: list[StrategyRegistryEntry] = []
-        for entry in ordered_entries:
-            if entry.genome.strategy_id not in keep_ids and entry.status != StrategyRegistryStatus.ACTIVE:
-                entry.status = StrategyRegistryStatus.RETIRED
-            trimmed_entries.append(entry)
-
-        return trimmed_entries[: max(self.max_entries_per_symbol, len(keep_ids))]
+        if self.diversify_families:
+            eligible = [e for e in ordered_entries if e.status != StrategyRegistryStatus.RETIRED]
+            retired = [e for e in ordered_entries if e.status == StrategyRegistryStatus.RETIRED]
+            ordered_entries = family_first(eligible, lambda e: e.genome.family) + retired
+        # _entry_rank puts the open position first, ahead of every candidate.
+        return ordered_entries[:self.max_entries_per_symbol]
 
     def _apply_evaluation(
         self,

@@ -141,7 +141,7 @@ def build_container(active_settings: Settings | None = None) -> ServiceContainer
         promotion_gate=promotion_gate,
         crypto_intraday=crypto_intraday,
     )
-    strategy_registry = StrategyRegistryService()
+    strategy_registry = StrategyRegistryService(diversify_families=crypto_intraday)
     trade_memory = TradeMemoryService(storage)
     market_regime = MarketRegimeDetector(
         trend_threshold=current_settings.regime_trend_threshold,

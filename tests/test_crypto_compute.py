@@ -767,6 +767,49 @@ def test_candidate_generation_uses_only_training_regime(tmp_path, monkeypatch):
         container.close()
 
 
+def test_previous_paper_rule_survives_registry_cut_but_must_requalify(tmp_path, monkeypatch):
+    from project_invest.domain.models import BacktestMetrics, StrategyEvaluation, StrategyRegistryEntry
+
+    container = configured(tmp_path)
+    try:
+        lab = container.research_lab
+        lab.multi_timeframe_gate = None
+        engine = lab.evolution_engine
+        engine.crypto_intraday = engine.promotion_gate.require_holdout = True
+        rows = [bar.model_copy(update=dict(open=100, high=100, low=100, close=100)) for bar in candles(480)]
+
+        async def ingest(*args):
+            return "mock", rows
+
+        monkeypatch.setattr(lab.ingestion, "ingest_symbol", ingest)
+        previous = asyncio.run(lab.run_cycle(["BTC/USDT"]))
+        metrics = BacktestMetrics(trades=50, win_rate=.7, profit_factor=2, total_return=.08,
+                                  sharpe_ratio=1.2, max_drawdown=.03, final_equity=10800)
+        def prior(name, length):
+            g = StrategyGenome(strategy_id=name, long_window=length, stop_loss_pct=.062)
+            return StrategyEvaluation(genome=g, metrics=metrics, validation_metrics=metrics,
+                                      holdout_metrics=metrics, score=1.)
+        eligible, rejected, retired = prior("eligible", 37), prior("rejected", 41), prior("retired", 48)
+        rejected.holdout_metrics = metrics.model_copy(update={"total_return": -.01})
+        previous.results[0].evolution.promotion_finalists = [eligible, rejected, retired]
+        monkeypatch.setattr(lab.report_repository, "load_latest_report", lambda **kwargs: previous)
+        monkeypatch.setattr(lab.strategy_registry_repository, "load_strategy_registry", lambda symbol: [
+            StrategyRegistryEntry(symbol=symbol, genome=retired.genome, status="retired")])
+        seen = {}
+        evaluate = engine._evaluate
+        def check(symbol, bars, genome):
+            seen[genome.strategy_id] = result = evaluate(symbol, bars, genome)
+            return result
+        monkeypatch.setattr(engine, "_evaluate", check)
+        current = asyncio.run(lab.run_cycle(["BTC/USDT"]))
+        assert seen["eligible"].genome == eligible.genome
+        assert seen["eligible"].validation_metrics.trades == 0
+        assert "rejected" not in seen and "retired" not in seen
+        assert not current.results[0].evolution.promotion_finalists
+    finally:
+        container.close()
+
+
 def test_holdout_only_checks_frozen_finalists_without_changing_search(tmp_path, monkeypatch):
     from project_invest.domain.models import EvolutionReport
     container = configured(tmp_path)
