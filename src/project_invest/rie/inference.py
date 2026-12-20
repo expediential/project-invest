@@ -140,7 +140,7 @@ class Inference:
         except (httpx.HTTPError, UnicodeError):
             raise Unavailable("Local backend unavailable. Check server, profile and installed model.") from None
 
-    async def chat(self, p, system, prompt, tokens):
+    async def chat(self, p, system, prompt, tokens, *, schema=None):
         if len((system + prompt).encode()) + tokens + 128 > p.context:
             raise Unavailable("Prompt exceeds conservative context budget. Shorten it or select a larger context.")
         ollama = p.backend == "ollama"
@@ -153,6 +153,12 @@ class Inference:
             body.update(options=options, keep_alive=f"{p.keep_seconds}s")
         else:
             body.update(temperature=0, max_tokens=tokens, stream_options={"include_usage": True})
+        if schema is not None:
+            if ollama:
+                body["format"] = schema
+            else:
+                body["response_format"] = {"type": "json_schema", "json_schema": {
+                    "name": "research_output", "strict": True, "schema": schema}}
         path = "/api/chat" if ollama else "/v1/chat/completions"
         start = time.perf_counter()
         first, count, finished = None, None, False
@@ -170,7 +176,7 @@ class Inference:
                             finished = True
                             continue
                         item = json.loads(data)
-                        if "error" in item or finished:
+                        if "error" in item or finished or item.get("done_reason") == "length":
                             raise ValueError
                         if ollama:
                             content = item.get("message", {}).get("content", "")
@@ -178,6 +184,8 @@ class Inference:
                             count = item.get("eval_count", count)
                         else:
                             choices = item["choices"]
+                            if choices and choices[0].get("finish_reason") in ("length", "content_filter"):
+                                raise ValueError
                             content = choices[0]["delta"].get("content") if choices else ""
                             count = (item.get("usage") or {}).get("completion_tokens", count)
                         if content:
