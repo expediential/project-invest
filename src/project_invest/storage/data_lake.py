@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -67,11 +69,25 @@ class LocalDataLake:
     def _write_json(self, path: Path, payload: Any) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         temp_path = path.with_name(f".{path.name}.{os.getpid()}.{uuid4().hex}.tmp")
-        with temp_path.open("w", encoding="utf-8") as handle:
-            json.dump(payload, handle, indent=2)
-            handle.flush()
-            os.fsync(handle.fileno())
-        temp_path.replace(path)
+        try:
+            with temp_path.open("w", encoding="utf-8") as handle:
+                json.dump(payload, handle, indent=2)
+                handle.flush()
+                os.fsync(handle.fileno())
+            # Windows readers may briefly deny replacement. Retry just the
+            # rename of the same flushed snapshot, never the operation itself.
+            for attempt in range(6):
+                try:
+                    temp_path.replace(path)
+                    return
+                except OSError as exc:
+                    if getattr(exc, "winerror", None) not in (5, 32, 33) or attempt == 5:
+                        raise
+                    time.sleep(.01 * 2**attempt)
+        except BaseException:
+            with suppress(OSError):
+                temp_path.unlink(missing_ok=True)
+            raise
 
     def _read_json(self, path: Path, default: Any | None = None) -> Any:
         content = path.read_text(encoding="utf-8")
