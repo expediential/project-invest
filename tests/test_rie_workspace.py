@@ -77,6 +77,12 @@ def test_private_gateway_and_memory(tmp_path):
         assert c.delete("/api/rie/notes/1").status_code == 409
         assert c.delete("/api/rie/notes/1", headers={"X-Confirm-Delete":"1"}).json()["deleted"] == 1
         assert not c.get("/api/rie/notes").json()
+        note = dict(symbol="SOL", source="personal", kind="preference", body="Report risk first")
+        assert c.post("/api/rie/notes", json=note).status_code == 409
+        headers = {"X-Confirm-Save":"preference"}
+        assert c.post("/api/rie/notes", json=note, headers=headers).status_code == 200
+        assert c.post("/api/rie/notes", json=note | {"body": "secret=private"}, headers=headers).status_code == 503
+        assert len(c.get("/api/rie/notes").json()) == 1
 
 
 def test_memory_retention_and_embedding_scope(tmp_path):

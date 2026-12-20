@@ -51,6 +51,11 @@ svg{display:block;width:100%;height:112px;margin:10px 0;background:linear-gradie
 <pre id="summary"></pre><small id="sources"></small></article>
 <article id="reply" class="stack" hidden><h2>Model interpretation · unverified</h2><p id="warning"></p><pre id="answer"></pre><small id="speed"></small></article>
 <article class="stack"><div class="spread"><h2>Research history</h2><div class="row"><button id="load">Show saved</button><button id="export">Export</button></div></div>
+<details><summary>Add a source or preference for this market</summary>
+<label>Entry type<select id="kind"><option value="preference">Preference</option><option value="document">Document</option><option value="finding">Finding</option><option value="reviewed_code">Code I reviewed</option></select></label>
+<label>Source <input id="origin" maxlength="160" placeholder="Title or report ID"></label>
+<textarea id="body" aria-label="Note text" rows="4" maxlength="4096" placeholder="Only include material approved for retrieval."></textarea>
+<button id="remember">Save note</button></details>
 <div id="history"><p>Only results you choose to save appear here.</p></div></article>
 </div></div></main>
 <script>
@@ -99,8 +104,9 @@ action('ask',async()=>{
 async function notes(){const rows=await api('/notes'),root=el('history');root.replaceChildren();
  if(!rows.length)root.textContent='No saved notes.';
  for(const item of rows){const node=document.createElement('section'),button=document.createElement('button');
- node.textContent=item.symbol+' · '+new Date(item.created*1000).toLocaleString()+' · #'+item.id+'\n'+item.body+'\n';
+ node.textContent=item.symbol+' · '+new Date(item.created*1000).toLocaleString()+' · #'+item.id+' · '+item.kind+'\n'+item.source+'\n'+item.body+'\n';
  button.textContent='Delete note';button.onclick=async()=>{if(confirm('Delete note '+item.id+' permanently?'))try{await api('/notes/'+item.id,{method:'DELETE',headers:{'X-Confirm-Delete':String(item.id)}});await notes()}catch(e){statusLine(e.message)}};
  node.append(button);root.append(node)}}
+action('remember',async()=>{const kind=el('kind').value;await api('/notes',{method:'POST',headers:{'X-Confirm-Save':kind,'Content-Type':'application/json'},body:JSON.stringify({kind,symbol:el('symbol').value,source:el('origin').value,body:el('body').value})});el('body').value='';statusLine('Note saved.');await notes()});
 action('load',notes);action('export',async()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(await api('/notes'),null,2)],{type:'application/json'}));a.download='private-research.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)});
 </script></body></html>

@@ -8,7 +8,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from project_invest.rie.engine import Engine, Query
+from project_invest.rie.engine import Engine, Note, Query, check_text
 from project_invest.rie.hardware import discover
 from project_invest.rie.inference import Unavailable
 
@@ -56,8 +56,7 @@ def install(app, policy, token):
                               for p in policy.eligible(hardware) if p.roles != ["embedding"]],
                     symbols=request.app.state.container.settings.research_symbols)
 
-    @router.post("/api/rie/ask")
-    async def ask(request: Request, service=Depends(session)):
+    async def read_body(request, schema):
         # Authenticate before reading documents. Never reflect validation inputs.
         payload = bytearray()
         async for part in request.stream():
@@ -65,10 +64,21 @@ def install(app, policy, token):
                 raise HTTPException(413, "Request too large.")
             payload.extend(part)
         try:
-            q = Query.model_validate_json(payload)
+            return schema.model_validate_json(payload)
         except ValueError:
             raise HTTPException(422, "Invalid research request.") from None
-        return await service.ask(q)
+
+    @router.post("/api/rie/ask")
+    async def ask(request: Request, service=Depends(session)):
+        return await service.ask(await read_body(request, Query))
+
+    @router.post("/api/rie/notes")
+    async def save(request: Request, service=Depends(session)):
+        note = await read_body(request, Note)
+        if request.headers.get("x-confirm-save") != note.kind:
+            raise HTTPException(409, "Confirm the note type before saving.")
+        check_text(note.source + "\n" + note.body)
+        return {"id": await asyncio.to_thread(service.book.save, note.symbol, note.kind, note.source, note.body)}
 
     @router.get("/api/rie/notes")
     def notes(service=Depends(session)):

@@ -28,6 +28,14 @@ class Query(BaseModel):
     embed: bool = False
 
 
+class Note(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    symbol: str = Field(pattern=r"^[A-Z0-9][A-Z0-9.&/-]{0,24}$")
+    kind: Literal["preference", "document", "finding", "reviewed_code"]
+    source: str = Field(min_length=1, max_length=160)
+    body: str = Field(min_length=1, max_length=4096)
+
+
 TASKS = {
     "quant": ("general", "Propose a testable hypothesis with an untouched future sample."),
     "math": ("math", "Check the calculation, scale, units and statistical uncertainty."),
