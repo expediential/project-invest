@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Submit only if Slurm is confirmed. Adjust limits to the authorization.
+#SBATCH --job-name=invest-research-inference
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=4
+#SBATCH --mem=12G
+#SBATCH --time=01:00:00
+#SBATCH --signal=B:TERM@90
+#SBATCH --output=invest-rie-%j.log
+# GPU jobs need an approved site-specific GRES request at submission.
+set -euo pipefail
+umask 077
+cd "${SLURM_SUBMIT_DIR:?Submit inside the approved project checkout}"
+: "${SLURM_JOB_ID:?No job allocation}"
+: "${RIE_CONFIG:?Set the approved scheduler TOML path}"
+: "${RIE_DATA:?Set the shared evidence directory}"
+: "${RIE_TOKEN:?Inject a private token using the site secret mechanism}"
+export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-1}"
+export OPENBLAS_NUM_THREADS="$OMP_NUM_THREADS"
+export MKL_NUM_THREADS="$OMP_NUM_THREADS"
+# Python and the approved loopback inference server must already be provisioned.
+python -m project_invest.rie.hardware --storage "$RIE_DATA"
+srun --ntasks=1 python -m project_invest.rie --config "$RIE_CONFIG" --data "$RIE_DATA" &
+step=$!
+trap 'kill -TERM "$step" 2>/dev/null || true; wait "$step" || true; exit 0' TERM INT
+wait "$step"

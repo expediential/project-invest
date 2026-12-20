@@ -4,6 +4,8 @@
 
 **Private, proprietary quantitative research software for Indian equities and cryptocurrency markets.**
 
+See [Research Intelligence](docs/RESEARCH_INTELLIGENCE.md) for private, source-linked analysis of completed research, optional local models and allocation discovery.
+
 Project Invest is an experimental, paper-only quantitative research workspace. It collects permitted market data, engineers simple features, evaluates bounded strategy candidates, applies independent risk controls, and records simulated portfolio activity. Its purpose is to make research decisions inspectable—not to predict markets or promise returns.
 
 > **Status:** early research software. Paper fills, costs, and performance are simulated. No broker adapter or live trading is supported.
