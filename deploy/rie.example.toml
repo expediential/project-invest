@@ -1,0 +1,46 @@
+# Copy outside version control. All figures are example ceilings, not measurements.
+approved = false
+scope = "workstation"
+cpus = 2
+ram_mib = 8192
+vram_mib = 0
+quota_mib = 64
+timeout_seconds = 120
+retention_days = 30
+
+[[profiles]]
+name = "local"
+roles = ["general", "math", "code", "finance", "classify"]
+backend = "ollama"
+port = 11434
+model = "qwen2.5-coder:7b"
+device = "cpu"
+threads = 2
+context = 4096
+ram_mib = 7168
+quantization = "GGUF Q4"
+keep_seconds = 0
+
+[[profiles]]
+name = "vectors"
+roles = ["embedding"]
+backend = "ollama"
+port = 11434
+model = "nomic-embed-text"
+device = "cpu"
+threads = 1
+ram_mib = 1536
+context = 2048
+
+# Append approved server profiles in preference order. Delete unused examples.
+[[profiles]]
+name = "gpu"
+roles = ["math", "general", "code", "finance", "classify"]
+backend = "vllm"
+port = 8091
+model = "local-model"
+device = "gpu"
+ram_mib = 4096
+vram_mib = 12288
+context = 8192
+token_env = "RIE_BACKEND_GPU"
