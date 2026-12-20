@@ -111,7 +111,7 @@ def test_budget_independent_checks_and_credential_rejection(tmp_path, monkeypatc
     monkeypatch.setenv("RIE_BACKEND_TEST", "PRIVATE_password")
     with pytest.raises(Unavailable):
         asyncio.run(e.ask(engine.Query(symbol="SOL", document="PRIVATE_password", profile="local")))
-    result = asyncio.run(e.ask(engine.Query(symbol="SOL", profile="local", budget="research")))
+    result = asyncio.run(e.ask(engine.Query(symbol="SOL", profile="local", budget="research", task="quant")))
     assert len(called) == 4 and "12345678" not in called[1] and "12345678" in called[2]
     assert not result["verified"] and result["warnings"]
     assert "12345678" not in result["answer"]

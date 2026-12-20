@@ -1,0 +1,123 @@
+import asyncio
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace as Obj
+
+import pytest
+
+from project_invest.domain.models import (
+    EntryFilter, ExecutionMode, OrderStatus, SignalAction, StrategyFamily, StrategyGenome,
+)
+from project_invest.rie import engine
+from project_invest.rie.engine import Engine, Query, assess
+from project_invest.rie.inference import Allocation, Completion, Profile, Unavailable
+from project_invest.rie.paper import describe_paper, paper_facts
+from project_invest.rie.planning import coverage, inspect_rows
+
+
+def paper_storage():
+    now = datetime.now(timezone.utc)
+    genome = StrategyGenome(family=StrategyFamily.DONCHIAN, long_window=39,
+                            entry_filter=EntryFilter.ABOVE_VOLUME)
+    candles = [Obj(symbol="SOL/USDT", data_source="binance_public_spot",
+                   timestamp=now-timedelta(minutes=15*i), high=20, close=18, volume=1)
+               for i in range(40, 0, -1)]
+    order = Obj(action=SignalAction.HOLD, mode=ExecutionMode.PAPER, symbol="SOL/USDT",
+                status=OrderStatus.SKIPPED, candle_at=candles[-1].timestamp,
+                strategy_id=genome.strategy_id, note="not for the model")
+    row = Obj(symbol="SOL/USDT", latest_order=order, evolution=Obj(
+              selection_candidates=lambda: [Obj(genome=genome)]))
+    check = Obj(results=[row], report_id="p1", research_snapshot_id="s1", finished_at=now,
+                interval="15m", symbol_data_errors={})
+    return Obj(load_latest_report=lambda stream: check, load_trades=lambda: [],
+               load_candles=lambda *args, **kwargs: candles)
+
+
+def facts():
+    rows = [dict(rank=i, family="donchian", window=39, return_pct=-.2, drawdown_pct=.3,
+                 exits=12, net=-20., costs=6., without_best=-35., sharpe=-.1) for i in range(1, 15)]
+    rows[12].update(return_pct=.15, net=15., costs=16., without_best=-21.)
+    return dict(symbol="SOL/USDT", finalists=rows, source="s1", interval="15m",
+                provider="binance_public_spot", finished="2026-12-20T06:30:00Z")
+
+
+def test_no_history_is_not_evidence_of_zero_fills():
+    storage = paper_storage()
+    paper = paper_facts(storage, "SOL/USDT", "s1")
+    assert paper["fills"] is None and paper["status"] == "SKIPPED"
+    assert paper["channel"]["high"] == 20 and "note" not in paper
+    assert "cannot be confirmed" in describe_paper(paper)
+    assert "channel" not in paper_facts(storage, "SOL/USDT", "newer")
+    storage.load_candles().pop(21)
+    assert "channel" not in paper_facts(storage, "SOL/USDT", "s1")
+
+
+def test_skip_does_not_hide_earlier_fill_and_other_symbols_are_excluded():
+    s = paper_storage()
+    filled = Obj(timestamp=datetime.now(timezone.utc), symbol="SOL/USDT", mode=ExecutionMode.PAPER,
+                 status=OrderStatus.FILLED, action=SignalAction.BUY)
+    s.load_trades = lambda: [filled, Obj(symbol="BTC/USDT"), s.load_latest_report("trading").results[0].latest_order]
+    current = paper_facts(s, "SOL/USDT", "s1")
+    assert current["fills"] == 1 and current["last_fill"]["side"] == "BUY"
+    assert current["status"] == "SKIPPED"
+
+
+def test_complete_holdout_even_when_winner_would_be_truncated():
+    raw = facts()
+    totals = coverage(raw["finalists"])
+    assert totals["positive_returns"] == totals["positive_net"] == 1
+    assert totals["positive_without_best"] == totals["positive_with_extra_costs"] == 0
+    result = inspect_rows(raw, "stress", "best_return")
+    assert "#13 " in result and "15.0000 USDT" in result and "double costs -1.0000" in result
+    assert "+0.1500%" in inspect_rows(raw, "holdout", "all")
+    assert "-0.2000%" in inspect_rows(raw, "holdout", "first_rank")
+
+
+def setup_engine(tmp_path, monkeypatch, replies):
+    p = Profile(name="test", roles=["general"], model="qwen", backend="ollama",
+                port=11434, device="cpu", ram_mib=1024)
+    service = Engine(paper_storage(), tmp_path, Allocation(profiles=[p], quota_mib=32))
+    monkeypatch.setattr(engine, "discover", lambda: {})
+    monkeypatch.setattr(engine, "snapshot", lambda *args: facts())
+    monkeypatch.setattr(Allocation, "choose", lambda *args: p)
+    async def chat(profile, system, prompt, tokens, *, schema):
+        assert "not for the model" not in prompt
+        assert "paper" in schema["properties"]["tool"]["enum"]
+        return Completion(replies.pop(0), .3, .1, 10)
+    monkeypatch.setattr(service.client, "chat", chat)
+    return service
+
+
+def test_model_directs_but_cannot_write_fills_or_invent_numbers(tmp_path, monkeypatch):
+    reply = '{"tool":"paper","focus":"all","cross_check":"stress"}'
+    e = setup_engine(tmp_path, monkeypatch, [reply]*2)
+    data = asyncio.run(e.ask(Query(symbol="SOL/USDT", question="Did SOL trade?", profile="auto")))
+    assert data["tools"] == ["paper","stress"]
+    assert data["sources"] == {"P1":"p1","S1":"s1"}
+    assert data["grounded"] and len(data["passes"]) == 2
+    assert "SKIPPED" in data["answer"] and "+15.0000 USDT" in data["answer"]
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("reply", [
+    '{"tool":"buy","focus":"all","cross_check":"none"}',
+    '{"tool":"paper","focus":"all","cross_check":"none","fills":4}',
+    '{"tool":"paper","tool":"stress","focus":"best_return","cross_check":"paper"}',
+])
+def test_plan_fails_closed(tmp_path, monkeypatch, reply):
+    e = setup_engine(tmp_path, monkeypatch, [reply])
+    with pytest.raises(Unavailable, match="Invalid research plan"):
+        asyncio.run(e.ask(Query(symbol="SOL/USDT", profile="auto", save=True)))
+    assert not list(tmp_path.iterdir())
+
+
+def test_unknown_does_not_execute_cross_check(tmp_path, monkeypatch):
+    e = setup_engine(tmp_path, monkeypatch, ['{"tool":"unknown","focus":"all","cross_check":"paper"}'])
+    result = asyncio.run(e.ask(Query(symbol="SOL/USDT", profile="auto", budget="fast")))
+    assert result["answer"].startswith("Unknown") and not result["tools"]
+    assert "paper" not in result
+
+
+def test_prose_guard_rejects_unrelated_symbols_and_sources():
+    assert assess("BTC lost -0.2% [S1]", facts())
+    assert assess("SOL had a fill. [S1]", facts())
+    assert assess("SOL [S1] [S7]", facts())

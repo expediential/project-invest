@@ -13,6 +13,7 @@ from .evidence import explain, snapshot
 from .hardware import discover
 from .inference import Inference, Unavailable
 from .memory import Notebook
+from .planning import investigate
 
 
 class Query(BaseModel):
@@ -68,11 +69,18 @@ def classify(q):
     return "news" if q.document else "quant"
 
 
-def assess(text, facts):
+def assess(text, facts, sources=("S1",)):
     # Conservative warning only. Matching digits cannot establish correctness.
     pattern = r"(?<!\w)-?\d+(?:\.\d+)?"
     known = set(re.findall(pattern, json.dumps(facts)))
     alerts = []
+    for citation in re.findall(r"\[([^\[\]\n]+)\]", text):
+        if re.fullmatch(r"(?:[A-Za-z]+-?)\d+", citation) and citation not in sources:
+            alerts.append("Citation missing from the selected evidence.")
+            break
+    symbol = facts.get("symbol", "").partition("/")[0]
+    if symbol and any(s != symbol for s in re.findall(r"\b(BTC|ETH|SOL)\b", text.upper())):
+        alerts.append("Another market is outside this snapshot.")
     # A number in the right report can still have the wrong unit or sign.
     rows = facts.get("finalists", [])
     percents = {Decimal(str(row[k])) for row in rows for k in ("return_pct", "drawdown_pct") if k in row}
@@ -87,7 +95,7 @@ def assess(text, facts):
             break
     if set(re.findall(pattern, text)) - known:
         alerts.append("Contains numbers absent from the supplied evidence.")
-    if re.search(r"(?i)guaranteed profit|risk.free|order placed|trade executed", text):
+    if re.search(r"(?i)guaranteed profit|risk.free|order placed|trade executed|\bfilled\b|\bhad a fill\b", text):
         alerts.append("Unsubstantiated performance or execution claim.")
     if "[S1]" not in text:
         alerts.append("Missing primary source citation.")
@@ -149,6 +157,8 @@ class Engine:
         if q.recall:
             notes = await asyncio.to_thread(self.book.recall, q.symbol, q.question, model, vector)
             response["sources"].update({key: key for key in notes})
+        if not q.document and q.task == "auto" and task not in ("math", "code"):
+            return await investigate(self, q, p, facts, notes, response, BUDGETS[q.budget], check_text)
         compact = {key: val for key, val in facts.items() if key not in ("market", "finalists")}
         compact["currency"] = "USDT" if q.symbol.endswith("/USDT") else None
         compact["market"] = {k: v for k, v in facts.get("market", {}).items() if k != "closes"}
@@ -191,7 +201,7 @@ class Engine:
                 extra += excerpt.encode()[:remaining].decode(errors="ignore")
             result = await self.client.chat(p, system, prompt + extra, tokens)
             text = check_text(result.text)
-            warnings = assess(text, compact)
+            warnings = assess(text, compact, response["sources"])
             response["passes"].append(dict(stage=stage, seconds=result.seconds, first=result.first_token_seconds,
                                            tokens=result.tokens, rate=result.tokens_per_second))
             drafts.append(dict(warnings=warnings, text=text[:700]))

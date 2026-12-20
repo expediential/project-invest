@@ -43,16 +43,20 @@ def snapshot(storage, symbol):
         bars = [b for b in data if b.timestamp.tzinfo and b.timestamp <= stamp][-96:]
         if bars and bars[-1].timestamp == stamp:
             result["market"] = market(bars, symbol, r.provider, r.interval)
-    for trial in row.evolution.promotion_finalists:
+    for rank, trial in enumerate(row.evolution.promotion_finalists, 1):
         m = trial.holdout_metrics
         if m is None:
             continue
         x = m.rule_exits
         g = trial.genome
-        entry = dict(family=g.family.value, window=g.long_window,
+        if not all(map(math.isfinite, (m.total_return, m.sharpe_ratio, m.max_drawdown))):
+            raise Unavailable("Invalid holdout evidence.")
+        entry = dict(rank=rank, family=g.family.value, window=g.long_window,
                      return_pct=round(m.total_return*100, 4), sharpe=round(m.sharpe_ratio, 3),
                      drawdown_pct=round(m.max_drawdown*100, 4))
         if x:
+            if not all(math.isfinite(v) for v in (x.pnl, x.largest_win, x.cost_drag) if v is not None):
+                raise Unavailable("Invalid exit evidence.")
             entry.update(exits=x.trades, net=x.pnl, costs=x.cost_drag,
                          without_best=round(x.pnl - x.largest_win, 4))
         result["finalists"].append(entry)
@@ -69,7 +73,7 @@ def explain(facts):
     if not rows:
         lines.append("No recorded final holdout results.")
     for item in rows:
-        line = f"{item['family']} ({item['window']}) returned {item['return_pct']}% after costs"
+        line = f"#{item['rank']} {item['family']} ({item['window']}) returned {item['return_pct']}% after costs"
         if "net" in item:
             line += f". {item['exits']} rule exits netted {item['net']}, or {item['without_best']} without the largest win"
         lines.append(line + ".")
