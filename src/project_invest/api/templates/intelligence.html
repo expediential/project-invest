@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Project Invest · Research Intelligence</title>
+<style>
+:root{color-scheme:dark;--ink:#f3f3f5;--muted:#b1afbc;--green:#d8fc91;--edge:#363541;--panel:#1a1a22}
+*{box-sizing:border-box}body{margin:0;background:#101016;color:var(--ink);font:15px/1.55 system-ui,sans-serif}
+main{max-width:1250px;padding:28px;margin:auto}header,.row,.spread{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header,.spread{justify-content:space-between}header{padding-bottom:20px;border-bottom:1px solid var(--edge)}
+h1,h2,p{margin:0}h1{font-size:clamp(24px,4vw,34px);letter-spacing:-1.3px}h2{font-size:18px}
+small,label,p,summary{color:var(--muted)}label,small{font-size:13px}strong{color:var(--green);font-size:12px;letter-spacing:1.4px}
+input,button,select,textarea{font:inherit;border-radius:10px;border:1px solid #4c495a;padding:10px 12px;min-width:0;max-width:100%;background:#111118;color:inherit}
+select,textarea{width:100%;margin-top:5px;color:white}textarea{resize:vertical;display:block}
+button,summary{cursor:pointer}button{font-weight:600}button:hover{border-color:var(--green)}button:disabled{opacity:.55}
+.primary{background:var(--green);color:#171923;border-color:transparent}
+#status{padding:15px 0;color:#cbc1fe}.grid{display:grid;grid-template-columns:minmax(290px,355px) minmax(0,1fr);gap:20px;align-items:start}
+article,aside{border-radius:18px;background:var(--panel);border:1px solid var(--edge);padding:22px;min-width:0}
+.stack,aside{display:grid;gap:15px}.pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+pre,section{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:0}pre{font-variant-numeric:tabular-nums}
+#metrics,.metric{font-variant-numeric:tabular-nums;color:#c9c7d7;font-size:13px}#history section{padding:14px 0;border-top:1px solid var(--edge)}
+svg{display:block;width:100%;height:112px;margin:10px 0;background:linear-gradient(#d8fc910c,transparent);border-bottom:1px solid var(--edge)}
+#warning{color:#ffcf89}#answer{color:#ded6ff}#tape{font-size:13px}summary{padding:4px 0}
+[hidden]{display:none!important}@media(max-width:760px){main{padding:16px}.grid{grid-template-columns:1fr}article,aside{padding:16px}.row{width:100%}.row input{flex:1}}
+</style></head><body><main>
+<header><div><strong>PROJECT INVEST &nbsp; / &nbsp; PRIVATE</strong><h1>Research Intelligence</h1></div>
+<div class="row"><input id="key" aria-label="Private research key" type="password" placeholder="Research key" autocomplete="off"><button id="connect">Connect</button></div></header>
+<p id="status" role="status">Enter your private research key. It stays in this tab until you disconnect.</p>
+<div id="workspace" class="grid" hidden>
+<aside>
+<h2>Research desk</h2>
+<label>Market<select id="symbol"></select></label>
+<label>Analysis mode<select id="profile"></select></label>
+<div class="pair"><label>Focus<select id="task"><option value="auto">Automatic</option><option value="quant">Strategy</option><option value="risk">Risk</option><option value="audit">Data quality</option><option value="math">Math</option><option value="code">Code</option><option value="verify">Verify</option><option value="news">News</option></select></label>
+<label>Budget<select id="budget"><option value="fast">Fast · 1</option><option value="standard" selected>Standard · 2</option><option value="deep">Deep · 3</option><option value="research">Research · 4</option></select></label></div>
+<div id="prompt" class="stack">
+<label>Question<textarea maxlength="1200" id="question" rows="4">How sensitive were the results to fees and the largest win?</textarea></label>
+<details><summary>Public article or code excerpt</summary><textarea aria-label="Excerpt" maxlength="4096" rows="5" id="document" placeholder="Leave out credentials or private configuration."></textarea></details>
+<label><input type="checkbox" id="recall"> Retrieve relevant saved notes</label>
+<label><input type="checkbox" id="embed"> Use local embeddings for notes</label>
+</div>
+<p id="hint">Read recorded holdout results without using a model.</p>
+<label><input type="checkbox" id="save"> Save this result and supplied text locally</label>
+<button id="ask" class="primary">Read evidence</button>
+<small>Research only. Generated ideas cannot place orders or change strategy selection.</small>
+</aside>
+<div class="stack">
+<article class="stack"><div class="spread"><h2>Local resources</h2><button id="refresh">Refresh</button></div><div id="metrics"></div></article>
+<article class="stack"><div class="spread"><h2>Recorded evidence</h2><strong id="badge">HOLDOUT</strong></div>
+<p id="empty">Select a market and read the latest research snapshot. Results include trading costs.</p>
+<div id="plot" hidden><small id="tape"></small><svg viewBox="0 0 600 112" preserveAspectRatio="none" role="img" aria-label="Closing prices before research cutoff"><polyline id="line" fill="none" stroke="#d8fc91" stroke-width="2.5" vector-effect="non-scaling-stroke"/></svg></div>
+<pre id="summary"></pre><small id="sources"></small></article>
+<article id="reply" class="stack" hidden><h2>Model interpretation · unverified</h2><p id="warning"></p><pre id="answer"></pre><small id="speed"></small></article>
+<article class="stack"><div class="spread"><h2>Research history</h2><div class="row"><button id="load">Show saved</button><button id="export">Export</button></div></div>
+<div id="history"><p>Only results you choose to save appear here.</p></div></article>
+</div></div></main>
+<script>
+const el=id=>document.getElementById(id), statusLine=t=>el('status').textContent=t;
+let key='';
+async function api(path='',options={}){
+ const r=await fetch('/api/rie'+path,{...options,headers:{Authorization:'Bearer '+key,...options.headers},cache:'no-store'});
+ const data=await r.json();if(!r.ok)throw Error(data.detail||'Request failed');return data;
+}
+function action(id,fn){el(id).onclick=async()=>{el(id).disabled=true;try{await fn()}catch(e){statusLine(e.message)}finally{el(id).disabled=false}}}
+function mode(){
+ const off=el('profile').value==='evidence';
+ el('hint').hidden=!off;el('prompt').hidden=off;el('budget').disabled=off;el('task').disabled=off;
+ el('ask').textContent=off?'Read evidence':'Ask local model';
+}
+el('profile').onchange=mode;
+async function refresh(){
+ const d=await api(),h=d.hardware,ram=b=>(b/1073741824).toFixed(1)+' GiB';
+ el('metrics').textContent='CPU '+h.cpu.utilization_pct+'% · '+ram(h.limits.ram_headroom_upper_bytes)+' RAM headroom · '+d.pending+' queued or active '+(d.active?'('+d.active+')':'')+
+ h.gpu.inventory.map(g=>' · '+g.name+' · '+(g.utilization_pct??'—')+'% GPU · '+(g.free_mib??'—')+' MiB VRAM free').join('');
+ const previous=el('profile').value;
+ el('profile').replaceChildren(new Option('Evidence only','evidence'),...d.profiles.map(p=>new Option(p.name+' · '+p.device+' · '+p.model,p.name)));
+ if(d.profiles.some(p=>p.name===previous))el('profile').value=previous;
+ if(!el('symbol').length)for(const s of d.symbols)el('symbol').add(new Option(s,s));
+ mode();el('workspace').hidden=false;el('connect').textContent='Disconnect';
+ statusLine(d.profiles.length?'Connected · profiles fit the current limits. Server availability is checked on request.':'Connected · no eligible model. Recorded evidence is available.');
+}
+action('connect',async()=>{if(!el('workspace').hidden){key='';location.reload();return}key=el('key').value;el('key').value='';await refresh()});
+action('refresh',refresh);
+action('ask',async()=>{
+ statusLine('Reading evidence…');el('reply').hidden=true;el('plot').hidden=true;
+ for(const id of ['summary','sources','answer'])el(id).textContent='';
+ const q={};for(const id of ['symbol','profile','task','budget','question','document'])q[id]=el(id).value;
+ for(const id of ['save','recall','embed'])q[id]=el(id).checked;
+ if(q.profile==='evidence'){q.document='';q.question='Show evidence'}
+ const d=await api('/ask',{method:'POST',body:JSON.stringify(q),headers:{'Content-Type':'application/json'}});
+ el('empty').hidden=true;el('summary').textContent=d.summary;
+ el('sources').textContent=Object.entries(d.sources).map(([k,v])=>'['+k+'] '+v).join(' · ')+(d.omitted?' · '+d.omitted+' finalists outside the model context':'');
+ const m=d.evidence.market;
+ if(m){const a=m.closes,l=Math.min(...a),h=Math.max(...a);el('line').setAttribute('points',a.map((v,i)=>[600*i/(a.length-1),h===l?56:105-98*(v-l)/(h-l)].join(',')).join(' '));
+ el('tape').textContent=a.length+' closes through '+m.last_bar+' · low '+l+' · high '+h;el('plot').hidden=false}
+ if(d.answer){el('reply').hidden=false;el('answer').textContent=d.answer;el('warning').textContent=d.warnings.join(' ');
+ el('speed').textContent=d.model+' · '+d.passes.map(p=>p.stage+' '+p.seconds.toFixed(2)+'s · first text '+p.first.toFixed(2)+'s · '+(p.rate??'—')+' tokens/s').join(' / ')}
+ statusLine(d.note?'Saved as note '+d.note:'Complete · result not saved.');
+});
+async function notes(){const rows=await api('/notes'),root=el('history');root.replaceChildren();
+ if(!rows.length)root.textContent='No saved notes.';
+ for(const item of rows){const node=document.createElement('section'),button=document.createElement('button');
+ node.textContent=item.symbol+' · '+new Date(item.created*1000).toLocaleString()+' · #'+item.id+'\n'+item.body+'\n';
+ button.textContent='Delete note';button.onclick=async()=>{if(confirm('Delete note '+item.id+' permanently?'))try{await api('/notes/'+item.id,{method:'DELETE',headers:{'X-Confirm-Delete':String(item.id)}});await notes()}catch(e){statusLine(e.message)}};
+ node.append(button);root.append(node)}}
+action('load',notes);action('export',async()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(await api('/notes'),null,2)],{type:'application/json'}));a.download='private-research.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)});
+</script></body></html>

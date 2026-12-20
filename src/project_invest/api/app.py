@@ -289,6 +289,13 @@ install_experiment_routes(app, require_operational_access, local_page)
 from project_invest.api.remote import install_remote_auth
 install_remote_auth(app, get_container, require_operational_access, _LOCAL_AUTH_COOKIE)
 
+_rie_config = os.getenv("RIE_CONFIG")
+if _rie_config and not settings.remote_auth_required:
+    from pathlib import Path as ConfigPath
+    from project_invest.api.intelligence import install as install_intelligence
+    from project_invest.rie.inference import Allocation
+    install_intelligence(app, Allocation.read(ConfigPath(_rie_config)), os.getenv("RIE_TOKEN"))
+
 
 def _build_launch_hint(
     worker_running: bool,
@@ -319,7 +326,8 @@ async def dashboard(request: Request) -> HTMLResponse:
     container = get_container(request)
     auto_local_auth = _auto_local_dashboard_auth_enabled(request) and container.settings.api_auth_token is not None
     return local_page(request, render_home(container.settings.app_name, auto_local_auth=auto_local_auth,
-        remote_auth=container.settings.remote_auth_required))
+        remote_auth=container.settings.remote_auth_required,
+        intelligence=bool(_rie_config and not settings.remote_auth_required and _is_loopback_request(request))))
 
 
 @app.get("/api/runtime/release")

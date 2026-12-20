@@ -2,13 +2,15 @@
 from html import escape
 
 
-def render_home(app_name: str, auto_local_auth: bool = False, remote_auth: bool = False, viewer: bool = False) -> str:
+def render_home(app_name: str, auto_local_auth: bool = False, remote_auth: bool = False, viewer: bool = False,
+                intelligence: bool = False) -> str:
     auth = '<span class="pill">Local controls connected</span>' if auto_local_auth else '<label>Operational token<input id="token" type="password" autocomplete="off"></label>'
     if remote_auth:
         auth = '<span class="pill">Remote session connected</span><button id="logout">Sign out</button>'
     if viewer:
         auth = '<span class="pill">Read-only phone view</span>'
-    return (PAGE.replace("__TITLE__", escape(app_name)).replace("__AUTH__", auth)
+    link = '<a href="/intelligence">Research Intelligence</a>' if intelligence and not viewer else ""
+    return (PAGE.replace("</nav>", link + "</nav>", 1).replace("__TITLE__", escape(app_name)).replace("__AUTH__", auth)
             .replace("__VIEW__", "viewer" if viewer else "host")
             .replace("__MARKETS__", "#market-prices" if viewer else "/atlas")
             .replace("__RESEARCH__", "#research-results" if viewer else "/research")
