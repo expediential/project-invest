@@ -326,6 +326,19 @@ class StrategyEvolutionEngine:
         )
 
     def _distinct(self, genome, tried):
+        # For these oscillator families the entry is completely specified
+        # by the period and confirmation. Prefer a fresh confirmation before
+        # spending a new training slot on the same entry with different stops.
+        # Frozen controls and registry rechecks never pass through this path.
+        if self.crypto_intraday and genome.family in (
+            StrategyFamily.CHAIKIN_MONEY_FLOW, StrategyFamily.AROON,
+            StrategyFamily.CCI, StrategyFamily.ROC,
+        ):
+            used = {rule[1] for rule in tried
+                    if rule[0] == genome.family and rule[4] == genome.long_window}
+            unused = [f for f in FILTERS if f not in used]
+            if genome.entry_filter in used and unused:
+                genome = genome.model_copy(update={"entry_filter": self.random.choice(unused)})
         # A crossover can change unused indicators while duplicating both
         # parents' trades. Mutate an actual rule instead of spending a trial.
         for _ in range(12):

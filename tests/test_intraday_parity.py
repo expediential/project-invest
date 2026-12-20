@@ -93,3 +93,25 @@ def test_daily_loss_survives_fold_and_resets_only_at_utc_close(monkeypatch):
     assert engine.run_walk_forward("SOL/USDT", bars, g, 10000) == run.metrics
     blocked = simulation(drawdown=.003).run("SOL/USDT", bars, g, 10000, trade_start_index=5)
     assert len(blocked.trades) == 1 and not blocked.trades[0].cutoff_exit
+
+
+def test_intraday_offspring_try_distinct_entries_before_repeating_a_flow_signal():
+    from project_invest.domain.models import StrategyFamily
+    from project_invest.services.strategy_catalog import FILTERS
+    from project_invest.services.strategy_evolution import StrategyEvolutionEngine, trading_rule
+    bt = simulation()
+    engine = StrategyEvolutionEngine(bt, bt.signal_engine, 20, 3, 42, 10000, crypto_intraday=True)
+    g = StrategyGenome(family=StrategyFamily.CHAIKIN_MONEY_FLOW, long_window=68)
+    tried = {trading_rule(g)}
+    filters = {g.entry_filter}
+    for i in range(len(FILTERS)-1):
+        child = g.model_copy(update={"stop_loss_pct": .01 + i*.001})
+        result = engine._distinct(child, tried)
+        assert result.entry_filter not in filters and result.stop_loss_pct == child.stop_loss_pct
+        filters.add(result.entry_filter)
+    assert filters == set(FILTERS)
+    other = g.model_copy(update={"long_window":69})
+    assert engine._distinct(other, tried) == other
+    engine.crypto_intraday = False
+    control = g.model_copy(update={"stop_loss_pct": .05})
+    assert engine._distinct(control, {trading_rule(g)}) == control
