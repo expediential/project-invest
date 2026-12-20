@@ -294,6 +294,17 @@ def test_automatic_crypto_worker_fills_with_one_unavailable_pair(tmp_path, monke
             assert "Another spot candle" in expired.results[0].latest_order.note
             assert not container.storage.load_trades()
 
+        with monkeypatch.context() as stale:
+            stale.setattr(lab, "research_max_age_seconds", 8 * 3600)
+            old = research.model_copy(update={"finished_at": now-timedelta(hours=12)})
+            original_load = lab.report_repository.load_latest_report
+            stale.setattr(lab.report_repository, "load_latest_report",
+                          lambda stream: old if stream == "research" else original_load(stream=stream))
+            deferred = asyncio.run(lab.run_cycle(["BTC/USDT"]))
+            assert "research expired" in deferred.results[0].latest_order.note
+            assert deferred.research_snapshot_id is None
+            assert not container.storage.load_trades()
+
         asyncio.run(scenario())
         orders = container.storage.load_trades()
         assert [o.action.value for o in orders] == ["BUY", "SELL"]

@@ -72,6 +72,7 @@ class TradingLab:
         allow_mock_data: bool,
         decision_evidence=None,
         evidence_learning_enabled: bool = True,
+        research_max_age_seconds: int | None = None,
     ) -> None:
         self.ingestion = ingestion
         self.feature_engine = feature_engine
@@ -100,6 +101,7 @@ class TradingLab:
         self.allow_mock_data = allow_mock_data
         self.decision_evidence = decision_evidence
         self.evidence_learning_enabled = evidence_learning_enabled
+        self.research_max_age_seconds = research_max_age_seconds
         self.last_cycle_diagnostics: dict[str, object] = {}
         self._cycle_lock = asyncio.Lock()
 
@@ -126,6 +128,15 @@ class TradingLab:
         price_observed_at = {}
         provider_name = getattr(self.ingestion.primary_provider, "name", "unknown")
         latest_report = self.report_repository.load_latest_report(stream="research")
+        # Allow a scheduled refresh its full execution budget. A previous
+        # session's expired approval must not authorize a buy after downtime.
+        expired = False
+        if latest_report is not None and self.research_max_age_seconds is not None:
+            finished = latest_report.finished_at
+            expired = (finished.utcoffset() is None or
+                       not 0 <= (started_at - finished).total_seconds() <= self.research_max_age_seconds)
+            if expired:
+                latest_report = None
         report_results = {item.symbol: item for item in latest_report.results} if latest_report else {}
         previous_trading = self.report_repository.load_latest_report(stream="trading")
         filled_candles = dict(getattr(previous_trading, "filled_candles", {}))
@@ -170,7 +181,8 @@ class TradingLab:
             base_evolution = report_results.get(symbol).evolution if report_results.get(symbol) else None
 
             evolution = base_evolution or self._fallback_evolution(
-                symbol, getattr(latest_report, "symbol_data_errors", {}).get(symbol)
+                symbol, "research expired or has an invalid timestamp. Waiting for a fresh cycle."
+                if expired else getattr(latest_report, "symbol_data_errors", {}).get(symbol)
             )
             latest_signal: TradeSignal
 
@@ -214,7 +226,8 @@ class TradingLab:
                             f"No validated entry strategy (0 of {len(evaluations)} approved). Top candidate: {failure}"})
                     elif approved and not entries:
                         latest_signal = latest_signal.model_copy(update={"reason":
-                            f"Waiting for an entry from {len(approved)} validated strategies. {raw_signal.reason}"})
+                            f"Waiting for an entry from {len(approved)} validated "
+                            f"{'strategy' if len(approved) == 1 else 'strategies'}. {raw_signal.reason}"})
                     evolution = evolution.model_copy(
                         update={
                             "meta_selected": meta_selected,

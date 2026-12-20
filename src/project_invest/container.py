@@ -223,6 +223,8 @@ def build_container(active_settings: Settings | None = None) -> ServiceContainer
         default_symbols=resolved_symbols,
         execution_markets=current_settings.execution_markets,
         allow_mock_data=current_settings.allow_mock_data,
+        research_max_age_seconds=(current_settings.research_loop_seconds + current_settings.research_cycle_timeout_seconds
+                                  if crypto_intraday else None),
     )
 
     optimizer = PortfolioOptimizer()
