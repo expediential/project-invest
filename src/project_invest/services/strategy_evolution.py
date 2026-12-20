@@ -197,6 +197,15 @@ class StrategyEvolutionEngine:
         return StrategyEvaluation(genome=genome, metrics=settled,
                                   score=self._support_adjusted(score, settled.trades))
 
+    def _breeding_rank(self, trial):
+        # Training only. Stress the observed round trips with one additional
+        # copy of their measured costs, without modifying scores or fills.
+        stats = trial.metrics.rule_exits
+        minimum = self.promotion_gate.thresholds.min_validation_trades if self.promotion_gate else 1
+        resilient = bool(stats and stats.trades >= minimum and stats.cost_drag is not None
+                         and stats.pnl > max(0., stats.cost_drag))
+        return resilient, trial.score
+
     def _evolve_population(self, symbol, candles, population, has_position, executor, catalog_size, pending,
                            rechecks=()):
         retained = []
@@ -241,10 +250,11 @@ class StrategyEvolutionEngine:
             pending = []
             if not fitting and (self.crypto_intraday or generation == 0):
                 catalog_trials = evaluations[:catalog_size]
-            evaluations.sort(key=lambda item: item.score, reverse=True)
+            rank = self._breeding_rank if fitting else lambda item: item.score
+            evaluations.sort(key=rank, reverse=True)
             for candidate in evaluations:
                 family = candidate.genome.family
-                if family not in family_best or candidate.score > family_best[family].score:
+                if family not in family_best or rank(candidate) > rank(family_best[family]):
                     family_best[family] = candidate
                 # Two validated rules in the same family can enter on different bars.
                 if not fitting and self.promotion_gate and self.promotion_gate.assess_validation(candidate).approved:

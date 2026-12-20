@@ -221,6 +221,8 @@ class BacktestTrade(BaseModel):
     pnl: float
     return_pct: float
     cutoff_exit: bool = False
+    entry_notional: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    before_costs: float | None = Field(default=None, allow_inf_nan=False)
 
 
 class RuleExitStats(BaseModel):
@@ -233,6 +235,18 @@ class RuleExitStats(BaseModel):
     gross_loss: float = Field(ge=0)
     largest_win: float = Field(ge=0)
     initial_capital: float = Field(gt=0)
+    entry_notional: float | None = Field(default=None, ge=0)
+    before_costs: float | None = None
+
+    @property
+    def margin_bps(self) -> float | None:
+        return self.pnl * 10000 / self.entry_notional if self.entry_notional else None
+
+    @property
+    def cost_drag(self) -> float | None:
+        if self.before_costs is None:
+            return None
+        return round(self.before_costs - self.pnl, 4)
 
     @property
     def pnl(self) -> float:

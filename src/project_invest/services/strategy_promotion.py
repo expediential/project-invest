@@ -9,7 +9,7 @@ from project_invest.domain.models import BacktestMetrics, SignalAction, Strategy
 def invalid_metric(metrics: BacktestMetrics) -> str | None:
     for field, value in metrics:
         if field == "rule_exits":
-            if value is not None and any(not isfinite(v) for _, v in value):
+            if value is not None and any(v is not None and not isfinite(v) for _, v in value):
                 return field
         elif value is not None and not isfinite(value):
             return field

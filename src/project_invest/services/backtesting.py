@@ -141,6 +141,8 @@ class BacktestingEngine:
                             exit_price=fill_price if self.risk_manager else round(fill_price, 4),
                             quantity=quantity,
                             pnl=pnl,
+                            entry_notional=float(position["entry_quote"]) * quantity,
+                            before_costs=(exit_price - float(position["entry_quote"])) * quantity,
                             return_pct=round(pnl / entry_cost if entry_cost else 0.0, 6),
                         )
                     )
@@ -174,6 +176,7 @@ class BacktestingEngine:
                                 cash -= total_cost
                             position = {
                                 "entry_price": fill_price,
+                                "entry_quote": candle.close,
                                 "entry_cost": total_cost,
                                 "entry_time": candle.timestamp,
                                 "quantity": quantity,
@@ -337,12 +340,16 @@ class BacktestingEngine:
         # Keep the existing all-in score, including losses on liquidation.
         # A genuine sell on the last bar remains an ordinary exit. Walk-forward
         # may have several forced liquidations, one at the end of each fold.
-        realized = [t.pnl for t in trades if not getattr(t, "cutoff_exit", False)]
+        exited = [t for t in trades if not getattr(t, "cutoff_exit", False)]
+        quoted = all(getattr(t, "entry_notional", None) is not None and t.before_costs is not None for t in exited)
+        realized = [t.pnl for t in exited]
         gains = [pnl for pnl in realized if pnl > 0]
         rule_exits = RuleExitStats(
             trades=len(realized), wins=len(gains), gross_profit=fsum(gains),
             gross_loss=-fsum(pnl for pnl in realized if pnl < 0),
             largest_win=max(gains, default=0.0), initial_capital=initial_capital,
+            entry_notional=fsum(t.entry_notional for t in exited) if quoted else None,
+            before_costs=fsum(t.before_costs for t in exited) if quoted else None,
         ) if initial_capital > 0 else None
         posted = [round(trade.pnl, 4) for trade in trades]
         wins = [pnl for pnl in posted if pnl > 0]

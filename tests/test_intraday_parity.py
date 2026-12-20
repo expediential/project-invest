@@ -49,6 +49,37 @@ def test_fractional_ledger_matches_paper_on_both_exit_paths(tmp_path, last, forc
     assert trade.quantity == paid.quantity and trade.exit_price == sold.fill_price
     assert trade.pnl == sold.realized_pnl
     assert result.metrics.final_equity == storage.load_portfolio().cash
+    stats = result.metrics.rule_exits
+    if forced:
+        assert stats.margin_bps is None and stats.entry_notional == 0
+    else:
+        assert stats.before_costs == pytest.approx((last - bars[0].close) * trade.quantity)
+        assert stats.entry_notional == pytest.approx(bars[0].close * trade.quantity)
+        assert stats.cost_drag == round(stats.before_costs - trade.pnl, 4)
+        assert stats.margin_bps == pytest.approx(10000 * trade.pnl / stats.entry_notional)
+
+
+def test_cost_resilience_only_uses_supported_training_exits():
+    from project_invest.domain.models import BacktestMetrics, RuleExitStats, StrategyEvaluation
+    from project_invest.services.strategy_evolution import StrategyEvolutionEngine
+    from types import SimpleNamespace
+
+    bt = simulation()
+    gate = SimpleNamespace(thresholds=SimpleNamespace(min_validation_trades=20))
+    engine = StrategyEvolutionEngine(bt, bt.signal_engine, 20, 3, 42, 10000, promotion_gate=gate,
+                                     crypto_intraday=True)
+    def trial(score, gross, count=30):
+        exits = RuleExitStats(trades=count, wins=10, gross_profit=100, largest_win=20, gross_loss=80,
+                              initial_capital=10000, entry_notional=5000, before_costs=gross)
+        metrics = BacktestMetrics(trades=count, win_rate=.33, total_return=.002, profit_factor=1.25,
+                                  final_equity=10020, max_drawdown=.01, sharpe_ratio=1, rule_exits=exits)
+        return StrategyEvaluation(genome=StrategyGenome(), score=score, metrics=metrics)
+
+    resilient, thin, legacy, small = trial(1, 31), trial(2, 43), trial(3, None), trial(4, 21, 19)
+    for other in (thin, legacy, small):
+        assert engine._breeding_rank(resilient) > engine._breeding_rank(other)
+    assert thin.score == 2 and thin.metrics.rule_exits.pnl == 20
+    assert legacy.metrics.rule_exits.cost_drag is None
 
 
 def test_daily_loss_survives_fold_and_resets_only_at_utc_close(monkeypatch):
