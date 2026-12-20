@@ -26,6 +26,13 @@ class RiskManager:
                    floor_quantity(remaining / price, self.quantity_step),
                    floor_quantity(equity * self.limits.max_position_pct / price, self.quantity_step))
 
+    def loss_veto(self, starting_capital: float, equity: float, daily_pnl: float | None) -> str | None:
+        if daily_pnl is not None and daily_pnl <= -starting_capital * self.limits.max_daily_loss:
+            return "Daily loss limit breached."
+        if equity <= starting_capital * (1 - self.limits.max_drawdown):
+            return "Max drawdown limit breached."
+        return None
+
     def evaluate_entry(
         self,
         symbol: str,
@@ -43,13 +50,9 @@ class RiskManager:
         if len(portfolio.positions) >= self.limits.max_positions:
             return RiskDecision(approved=False, allowed_quantity=0, reason="Max positions limit reached.")
 
-        max_loss_allowed = portfolio.starting_capital * self.limits.max_daily_loss
-        if portfolio.daily_pnl is not None and portfolio.daily_pnl <= -max_loss_allowed:
-            return RiskDecision(approved=False, allowed_quantity=0, reason="Daily loss limit breached.")
-
-        drawdown_limit = portfolio.starting_capital * (1 - self.limits.max_drawdown)
-        if portfolio.total_equity <= drawdown_limit:
-            return RiskDecision(approved=False, allowed_quantity=0, reason="Max drawdown limit breached.")
+        veto = self.loss_veto(portfolio.starting_capital, portfolio.total_equity, portfolio.daily_pnl)
+        if veto:
+            return RiskDecision(approved=False, allowed_quantity=0, reason=veto)
 
         allowed_quantity = self._cap_quantity(portfolio.total_equity, portfolio.open_exposure, price,
                                               genome, desired_quantity) if price > 0 else 0

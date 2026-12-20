@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from bisect import bisect_left
+from dataclasses import dataclass
+from datetime import date, timedelta, timezone
 from math import fsum
 from statistics import fmean, stdev
 from project_invest.domain.quantity import floor_quantity
@@ -17,6 +19,12 @@ from project_invest.domain.models import (
 from project_invest.services.strategy_signals import StrategySignalEngine
 from project_invest.services.multi_timeframe import MultiTimeframeGate
 from project_invest.services.risk import RiskManager
+
+
+@dataclass
+class _DayBaseline:
+    day: date | None = None
+    equity: float = 0.0
 
 
 class BacktestingEngine:
@@ -80,6 +88,7 @@ class BacktestingEngine:
     def _simulate(
         self, symbol: str, candles: list[Candle], genome: StrategyGenome, cash: float,
         equity_curve: list[float], trades: list[BacktestTrade], trade_start_index: int | None = None,
+        baseline: _DayBaseline | None = None,
     ) -> float:
         required_bars = self.signal_engine.required_bars(genome)
         if len(candles) < required_bars:
@@ -91,12 +100,22 @@ class BacktestingEngine:
             signal_for_bar = self.signal_engine.signal_for_window
 
         position: dict[str, object] | None = None
+        baseline = baseline or _DayBaseline()
+        quarter = timedelta(minutes=15)
         allowed = self.hourly_gate.hourly_entries(candles) if self.hourly_gate else None
         warmup_start_index = max(0, required_bars - 1)
         entry_start_index = max(warmup_start_index, trade_start_index or warmup_start_index)
 
         for index in range(entry_start_index, len(candles)):
             candle = candles[index]
+            if self.risk_manager:
+                # Spot timestamps are bar opens. A 23:45 UTC bar is actionable
+                # on the following day, including when it starts a new fold.
+                day = (candle.timestamp.astimezone(timezone.utc) + quarter).date()
+                if day != baseline.day:
+                    baseline.day = day
+                    exposure = float(position["quantity"]) * candle.close if position else 0.
+                    baseline.equity = round(cash + exposure, 4)
             window = candles[max(0, index + 1 - required_bars): index + 1]
 
             if position is not None:
@@ -110,10 +129,8 @@ class BacktestingEngine:
                     fill_price = exit_price * (1 - self.slippage_multiplier)
                     quantity = float(position["quantity"])
                     fee = fill_price * quantity * self.fee_multiplier
-                    proceeds = (fill_price * quantity) - fee
-                    cash += proceeds
                     entry_cost = float(position["entry_cost"])
-                    pnl = proceeds - entry_cost
+                    cash, pnl = self._settle(cash, entry_cost, fill_price * quantity - fee)
                     trades.append(
                         BacktestTrade(
                             symbol=symbol,
@@ -121,7 +138,7 @@ class BacktestingEngine:
                             entry_time=position["entry_time"],
                             exit_time=candle.timestamp,
                             entry_price=float(position["entry_price"]),
-                            exit_price=round(fill_price, 4),
+                            exit_price=fill_price if self.risk_manager else round(fill_price, 4),
                             quantity=quantity,
                             pnl=pnl,
                             return_pct=round(pnl / entry_cost if entry_cost else 0.0, 6),
@@ -138,8 +155,9 @@ class BacktestingEngine:
                     if self.risk_manager:
                         # A single-symbol backtest is flat at entry. Paper sizing
                         # uses the quote, then charges slippage and fees on fills.
-                        quantity = self.risk_manager.entry_quantity(cash, cash, 0., candle.close,
-                                                                   genome, signal.confidence)
+                        veto = self.risk_manager.loss_veto(equity_curve[0], cash, round(cash - baseline.equity, 4))
+                        quantity = 0. if veto else self.risk_manager.entry_quantity(
+                            cash, cash, 0., candle.close, genome, signal.confidence)
                         if fill_price * quantity * (1 + self.fee_multiplier) > cash:
                             quantity = floor_quantity(cash / (fill_price * (1 + self.fee_multiplier)),
                                                       self.quantity_step)
@@ -149,7 +167,11 @@ class BacktestingEngine:
                         fee = fill_price * quantity * self.fee_multiplier
                         total_cost = (fill_price * quantity) + fee
                         if total_cost <= cash:
-                            cash -= total_cost
+                            if self.risk_manager:
+                                total_cost = round(total_cost, 4)
+                                cash = round(cash - total_cost, 4)
+                            else:
+                                cash -= total_cost
                             position = {
                                 "entry_price": fill_price,
                                 "entry_cost": total_cost,
@@ -165,10 +187,8 @@ class BacktestingEngine:
             quantity = float(position["quantity"])
             fill_price = last_candle.close * (1 - self.slippage_multiplier)
             fee = fill_price * quantity * self.fee_multiplier
-            proceeds = (fill_price * quantity) - fee
-            cash += proceeds
             entry_cost = float(position["entry_cost"])
-            pnl = proceeds - entry_cost
+            cash, pnl = self._settle(cash, entry_cost, fill_price * quantity - fee)
             trades.append(
                 BacktestTrade(
                     symbol=symbol,
@@ -176,7 +196,7 @@ class BacktestingEngine:
                     entry_time=position["entry_time"],
                     exit_time=last_candle.timestamp,
                     entry_price=float(position["entry_price"]),
-                    exit_price=round(fill_price, 4),
+                    exit_price=fill_price if self.risk_manager else round(fill_price, 4),
                     quantity=quantity,
                     pnl=pnl,
                     return_pct=round(pnl / entry_cost if entry_cost else 0.0, 6),
@@ -186,6 +206,12 @@ class BacktestingEngine:
             equity_curve[-1] = round(cash, 4)
 
         return cash
+
+    def _settle(self, cash: float, debit: float, proceeds: float) -> tuple[float, float]:
+        if self.risk_manager:
+            credit = round(proceeds, 4)
+            return round(cash + credit, 4), round(credit - debit, 4)
+        return cash + proceeds, proceeds - debit
 
     def run_walk_forward(
         self,
@@ -205,6 +231,7 @@ class BacktestingEngine:
         equity_curve = [cash]
         trades: list[BacktestTrade] = []
         train_end = initial_train_size
+        options = {"baseline": _DayBaseline()} if self.risk_manager else {}
 
         while train_end < validation_end:
             test_end = min(validation_end, train_end + test_size)
@@ -216,7 +243,7 @@ class BacktestingEngine:
             warmup_start = max(0, train_end - history)
             segment = candles[warmup_start:test_end]
             cash = self._simulate(symbol, segment, genome, cash, equity_curve, trades,
-                                  trade_start_index=train_end - warmup_start)
+                                  trade_start_index=train_end - warmup_start, **options)
             train_end = test_end
 
         return self._build_metrics(initial_capital, cash, equity_curve, trades)
