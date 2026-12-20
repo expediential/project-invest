@@ -56,6 +56,20 @@ def test_cutoff_audit_keeps_both_return_checks(tmp_path):
     assert "1 profitable with and without cutoff sales | 2 relied on a cutoff sale | 0 unknown" in output
 
 
+def test_margin_report_uses_entry_value_and_preserves_validation_order(tmp_path):
+    (tmp_path / "state").mkdir()
+    (tmp_path / "reports").mkdir()
+    finalists = [{"holdout_metrics": {"total_return": net / 10000,
+                  "rule_exits": {"gross_profit": net+10, "gross_loss": 10, "entry_notional": 2000,
+                                 "before_costs": net+4}}} for net in (-5, 10)]
+    row = {"symbol": "SOL", "latest_order": {"action": "HOLD", "status": "SKIPPED", "note": "wait"},
+           "evolution": {"promotion_finalists": finalists}}
+    (tmp_path / "reports/latest-trading.json").write_text(json.dumps({"results": [row]}))
+    output = "\n".join(snapshot(tmp_path))
+    assert "1/2 flat or negative before costs" in output
+    assert "-1.00 gross | 4.00 costs | -5.00 net | -25.00 bps" in output
+
+
 def test_status_separates_fills_from_holds_and_scoring_from_adjustments(tmp_path):
     for directory in ("state", "trades", "trade_memory", "reports"):
         (tmp_path / directory).mkdir()

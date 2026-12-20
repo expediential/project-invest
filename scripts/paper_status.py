@@ -73,6 +73,17 @@ def snapshot(root, *, now=None, stale_seconds=120):
             both = sum(round(e["gross_profit"] - e["gross_loss"], 4) > 0 for e in positive)
             lines.append(f"    Exit audit | {both} profitable with and without cutoff sales"
                          f" | {len(positive)-both} relied on a cutoff sale | {len(recent)-len(known)} unknown")
+            measured = [m["rule_exits"] for m in known if m["rule_exits"].get("before_costs") is not None
+                        and m["rule_exits"].get("entry_notional")]
+            if measured:
+                # Show the first by pre-holdout rank. Never select a rule by holdout performance.
+                sample = measured[0]
+                net = round(sample["gross_profit"] - sample["gross_loss"], 4)
+                gross = sample["before_costs"]
+                negative = sum(e["before_costs"] <= 0 for e in measured)
+                lines.append(f"    Strategy exits | {negative}/{len(measured)} flat or negative before costs")
+                lines.append(f"    First by validation rank | {gross:+.2f} gross | {gross-net:.2f} costs"
+                             f" | {net:+.2f} net | {10000*net/sample['entry_notional']:+.2f} bps on entry value")
     for symbol, reason in report.get("symbol_data_errors", {}).items():
         lines.append(f"  {symbol} data unavailable | {reason}")
 
