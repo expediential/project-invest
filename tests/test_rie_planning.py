@@ -11,7 +11,7 @@ from project_invest.rie import engine
 from project_invest.rie.engine import Engine, Query, assess
 from project_invest.rie.inference import Allocation, Completion, Profile, Unavailable
 from project_invest.rie.paper import describe_paper, paper_facts
-from project_invest.rie.planning import coverage, inspect_rows
+from project_invest.rie.planning import ResearchPlan, coverage, inspect_rows, validate_scope
 
 
 def paper_storage():
@@ -59,6 +59,17 @@ def test_skip_does_not_hide_earlier_fill_and_other_symbols_are_excluded():
     current = paper_facts(s, "SOL/USDT", "s1")
     assert current["fills"] == 1 and current["last_fill"]["side"] == "BUY"
     assert current["status"] == "SKIPPED"
+
+
+def test_hourly_blocker_is_attributed_only_to_a_matching_paper_decision():
+    storage = paper_storage()
+    order = storage.load_latest_report("trading").results[0].latest_order
+    order.note = "Multi-timeframe gate blocked buy: downtrend on 1h."
+    paper = paper_facts(storage, "SOL/USDT", "s1")
+    assert paper["blocked_by"] == "hourly_downtrend"
+    assert "paper buy was blocked" in describe_paper(paper)
+    order.note += " external text"
+    assert "blocked_by" not in paper_facts(storage, "SOL/USDT", "s1")
 
 
 def test_complete_holdout_even_when_winner_would_be_truncated():
@@ -121,3 +132,22 @@ def test_prose_guard_rejects_unrelated_symbols_and_sources():
     assert assess("BTC lost -0.2% [S1]", facts())
     assert assess("SOL had a fill. [S1]", facts())
     assert assess("SOL [S1] [S7]", facts())
+
+
+def test_missing_comparison_and_unsuitable_ledger_routes():
+    paper = ResearchPlan(tool="paper", focus="best_return", cross_check="none")
+    plan = validate_scope(paper, "Compare fees and recorded fills", "SOL/USDT")
+    assert plan.tool == "paper" and plan.cross_check == "stress" and plan.focus == "all"
+    for question in ("What will ETH be worth next December?", "What does RSI show?",
+                     "Did BTC trade?", "Show the forecast"):
+        assert validate_scope(paper, question, "ETH/USDT").tool == "unknown"
+
+
+def test_multistage_checks_only_use_authorized_sources(tmp_path, monkeypatch):
+    reply = '{"tool":"stress","focus":"best_return","cross_check":"none"}'
+    service = setup_engine(tmp_path, monkeypatch, [reply] * 4)
+    data = asyncio.run(service.ask(Query(symbol="SOL/USDT", question="What if fees double?",
+                                         budget="research", profile="auto")))
+    assert [p["stage"] for p in data["passes"]] == ["plan", "alternative", "review", "final"]
+    assert data["tools"] == ["stress"] and "paper" not in data
+    assert "#13 " in data["answer"] and "#1 " in data["answer"]

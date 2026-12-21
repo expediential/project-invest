@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from statistics import fmean
 from math import isfinite
 
-from project_invest.domain.models import ExecutionMode, OrderStatus, StrategyFamily, EntryFilter
+from project_invest.domain.models import ExecutionMode, OrderStatus, StrategyFamily, EntryFilter, SignalAction
 
 
 def paper_facts(storage, symbol, research_id):
@@ -31,6 +31,10 @@ def paper_facts(storage, symbol, research_id):
     facts.update(check=str(check.report_id), checked_at=check.finished_at.isoformat(),
                  matches_research=str(check.research_snapshot_id) == research_id,
                  action=order.action.value, status=order.status.value)
+    # Project only recognized decisions, never forward the arbitrary order note.
+    if (order.status == OrderStatus.SKIPPED and order.action == SignalAction.HOLD
+            and order.note == "Multi-timeframe gate blocked buy: downtrend on 1h."):
+        facts["blocked_by"] = "hourly_downtrend"
     if not facts["matches_research"] or check.interval != "15m" or order.candle_at is None:
         return facts
     # Only reconstruct a rule if the actual checked strategy can be identified.
@@ -65,6 +69,8 @@ def describe_paper(facts):
         lines.append(f"Last paper check at {facts['checked_at']} [P1] · {facts['action']} / {facts['status']}.")
         if not facts["matches_research"]:
             lines.append("That check used a different research snapshot.")
+        if facts.get("blocked_by") == "hourly_downtrend":
+            lines.append("The entry triggered. The completed one-hour trend was down, so the paper buy was blocked.")
         checked = datetime.fromisoformat(facts["checked_at"])
         if checked.tzinfo is None or abs((datetime.now(timezone.utc)-checked).total_seconds()) > 180:
             lines.append("This is an older check. Current worker status is unconfirmed.")
