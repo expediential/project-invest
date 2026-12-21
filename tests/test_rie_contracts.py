@@ -6,7 +6,7 @@ import runpy
 import httpx
 import pytest
 
-from project_invest.rie.contracts import NumericCall, parse_object, short_answer
+from project_invest.rie.contracts import NumericCall, cited_answer, parse_object, short_answer
 from project_invest.rie.inference import Allocation, Inference, Unavailable
 
 root = Path(__file__).resolve().parents[1]
@@ -29,6 +29,16 @@ def test_strict_original_score_and_alternate_inputs():
     for _, _, _, expected in bench["TRANSFER"][-2:]:
         assert score("tool", expected, expected)
         assert not score("tool", bench["CASES"][-1][-1], expected)
+
+
+def test_source_quote_and_value_must_both_match():
+    document = "Earnings fell. Revenue reached 32 USD."
+    match = dict(status="found", value="32 USD", quote="Revenue reached 32 USD.")
+    assert cited_answer(json.dumps(match), document).value == "32 USD"
+    assert cited_answer(json.dumps(match | {"status":"unknown"}), document) is None
+    for override in ({"value":"99 USD"}, {"quote":"Earnings fell."}, {"quote":"32 USD revenue."}):
+        with pytest.raises(ValueError):
+            cited_answer(json.dumps(match | override), document)
 
 
 @pytest.mark.parametrize("backend", ["ollama", "openai"])

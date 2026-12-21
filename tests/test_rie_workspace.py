@@ -127,3 +127,27 @@ def test_currency_amount_cannot_be_reported_as_a_percentage():
     assert engine.assess("Return −63.5256 percent. [S1]", facts)
     assert engine.assess("Loss -0.6353 USDT [S1]", facts)
     assert not engine.assess("Return -0.6353%, net -63.5256 USDT [S1]", facts)
+
+
+def test_quote_lookup_excludes_old_notes_and_market_data(tmp_path, monkeypatch):
+    p = policy()
+    e = engine.Engine(Storage(), tmp_path, p)
+    monkeypatch.setattr(engine, "discover", lambda: {})
+    monkeypatch.setattr(Allocation, "choose", lambda *args: p.profiles[0])
+    e.book.save("SOL", "preference", "review", "never send this to the excerpt tool")
+    replies = ['{"status":"unknown","value":"","quote":""}',
+               '{"status":"found","value":"31 USD","quote":"Sales totaled 31 USD."}',
+               '{"status":"found","value":"99 USD","quote":"Sales totaled 99 USD."}']
+    async def answer(profile, system, prompt, tokens, *, schema):
+        assert "never send" not in prompt and "S1" not in prompt and "market" not in prompt
+        assert set(schema["required"]) == {"value", "quote", "status"}
+        return Completion(replies.pop(0), 1, .5, 12)
+    monkeypatch.setattr(e.client, "chat", answer)
+    request = engine.Query(symbol="SOL", profile="local", task="extract", recall=True,
+                           question="How much were sales?", document="Sales grew.")
+    missing = asyncio.run(e.ask(request))
+    assert missing["answer"].startswith("Unknown")
+    request.document = "Sales totaled 31 USD."
+    assert "31 USD [D1]" in asyncio.run(e.ask(request))["answer"]
+    with pytest.raises(Unavailable, match="valid source quotation"):
+        asyncio.run(e.ask(request))

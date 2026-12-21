@@ -10,6 +10,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from .evidence import explain, snapshot
+from .contracts import EXTRACT, ExcerptAnswer, cited_answer
 from .hardware import discover
 from .inference import Inference, Unavailable
 from .memory import Notebook
@@ -23,7 +24,7 @@ class Query(BaseModel):
     document: str = Field(default="", max_length=4096)
     profile: str = Field(default="evidence", pattern=r"^[a-zA-Z0-9_-]{1,40}$")
     budget: Literal["fast", "standard", "deep", "research"] = "standard"
-    task: Literal["auto", "quant", "math", "code", "risk", "audit", "verify", "news"] = "auto"
+    task: Literal["auto", "quant", "math", "code", "risk", "audit", "verify", "news", "extract"] = "auto"
     recall: bool = False
     save: bool = False
     embed: bool = False
@@ -45,6 +46,7 @@ TASKS = {
     "audit": ("general", "Check time alignment, anomalies, missing values and data leakage."),
     "verify": ("general", "Audit claims against recorded facts. State what cannot be verified."),
     "news": ("finance", "Extract attributed claims, sentiment and uncertainty from the supplied excerpt."),
+    "extract": ("finance", EXTRACT),
 }
 BUDGETS = {"fast": (1, 192), "standard": (2, 320), "deep": (3, 448), "research": (4, 640)}
 SECRET = re.compile(r"(?i)bearer\s+\S+|(?:token|password|secret|api[_ -]?key)\s*[:=]|"
@@ -140,12 +142,29 @@ class Engine:
                                                             facts["source"], response["summary"])
             return response
         role, plan = TASKS[task]
-        if task == "news" and not q.document:
-            raise Unavailable("Supply the public news excerpt to analyze.")
+        if task in ("news", "extract") and not q.document:
+            raise Unavailable("Supply the public excerpt to analyze.")
         if q.document:
             response["sources"]["D1"] = sha256(q.document.encode()).hexdigest()
         hw = await asyncio.to_thread(discover)
         p = self.policy.choose(hw, role, q.profile)
+        if task == "extract":
+            # No market facts, past answers or user preferences in the extraction context.
+            prompt = json.dumps({"question": q.question, "excerpt": q.document}, ensure_ascii=False)
+            result = await self.client.chat(p, plan, prompt, 240, schema=ExcerptAnswer.model_json_schema())
+            try:
+                match = cited_answer(check_text(result.text), q.document)
+            except (ValueError, RecursionError):
+                raise Unavailable("The model did not return a valid source quotation.") from None
+            response["passes"].append(dict(stage="extract", seconds=result.seconds, first=result.first_token_seconds,
+                                           tokens=result.tokens, rate=result.tokens_per_second))
+            text = (f"{match.value} [D1]\n\n“{match.quote}”" if match else
+                    "Unknown. The excerpt did not establish the requested fact [D1].")
+            response.update(profile=p.name, model=p.model, answer=text, verified=False, tools=["excerpt"])
+            if q.save:
+                response["note"] = await asyncio.to_thread(self.book.save, q.symbol, "document",
+                    response["sources"]["D1"], q.question + "\n" + q.document + "\n" + text)
+            return response
         model, vector = None, None
         if q.embed and (q.save or q.recall):
             embed = self.policy.choose(hw, "embedding")
