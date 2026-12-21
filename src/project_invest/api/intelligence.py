@@ -87,6 +87,12 @@ def install(app, policy, token, *, automatic=False):
                               for p in policy.eligible(hardware) if p.roles != ["embedding"]],
                     symbols=request.app.state.container.settings.research_symbols)
 
+    @router.get("/api/rie/reviews")
+    async def reviews(request: Request, service=Depends(session)):
+        # Poll without rescanning hardware or reading the ledger in the HTTP handler.
+        job = getattr(request.app.state, "rie_reviews", None)
+        return job.status if job else None
+
     async def read_body(request, schema):
         # Authenticate before reading documents. Never reflect validation inputs.
         payload = bytearray()

@@ -92,10 +92,14 @@ def test_loopback_reviews_share_engine_and_stop_with_api(tmp_path, monkeypatch):
     assert intelligence.configure(app, config)
     with TestClient(app) as c:
         assert c.get("/api/rie").status_code == 401
+        assert c.get("/api/rie/reviews").status_code == 401
         c.headers["Authorization"] = "Bearer "+env["RIE_TOKEN"]
         assert c.get("/api/rie", headers={"X-Invest-Viewer": "crypto-v1"}).status_code == 403
         info = c.get("/api/rie")
         assert info.status_code == 200 and info.json()["automatic"]["state"]
+        assert c.get("/api/rie/reviews").json() == info.json()["automatic"]
+        assert c.get("/api/rie/reviews", headers={"X-Invest-Viewer": "crypto-v1"}).status_code == 403
+        assert 'id="reviewState"' in c.get("/intelligence").text
         assert env["RIE_TOKEN"] not in info.text
         assert state == [app.state.rie_engine] and sorted(state[0].outcome_symbols) == info.json()["symbols"]
     assert state[-1] == "stopped"

@@ -18,6 +18,7 @@ article,aside{border-radius:18px;background:var(--panel);border:1px solid var(--
 .stack,aside{display:grid;gap:15px}.pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 pre,section{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:0}pre{font-variant-numeric:tabular-nums}
 #metrics,.metric{font-variant-numeric:tabular-nums;color:#c9c7d7;font-size:13px}#history section{padding:14px 0;border-top:1px solid var(--edge)}
+#markets{display:flex;flex-wrap:wrap;gap:10px}#markets section{display:grid;gap:4px;flex:1 1 145px;padding:12px;background:#111118;border-radius:10px}
 svg{display:block;width:100%;height:112px;margin:10px 0;background:linear-gradient(#d8fc910c,transparent);border-bottom:1px solid var(--edge)}
 #warning{color:#ffcf89}#answer{color:#ded6ff}#tape{font-size:13px}summary{padding:4px 0}
 [hidden]{display:none!important}@media(max-width:760px){main{padding:16px}.grid{grid-template-columns:1fr}article,aside{padding:16px}.row{width:100%}.row input{flex:1}}
@@ -47,6 +48,11 @@ svg{display:block;width:100%;height:112px;margin:10px 0;background:linear-gradie
 </aside>
 <div class="stack">
 <article class="stack"><div class="spread"><h2>Local resources</h2><button id="refresh">Refresh</button></div><div id="metrics"></div></article>
+<article class="stack" id="automatic" hidden>
+<div class="spread"><h2>Automatic reviews</h2><strong id="reviewModel"></strong></div>
+<p id="reviewState" role="status"></p><div id="markets"></div>
+<small>Only closed paper trades with matching buy and sell fills count here. See Research history for the checks behind each review.</small>
+</article>
 <article id="reply" class="stack" hidden><h2 id="replyTitle">Research result</h2><p id="choice"></p><p id="warning"></p><pre id="answer"></pre><small id="speed"></small></article>
 <article class="stack"><div class="spread"><h2>Recorded evidence</h2><strong id="badge">HOLDOUT</strong></div>
 <p id="empty">Select a market and read the latest research snapshot. Results include trading costs.</p>
@@ -58,7 +64,7 @@ svg{display:block;width:100%;height:112px;margin:10px 0;background:linear-gradie
 <label>Source <input id="origin" maxlength="160" placeholder="Title or report ID"></label>
 <textarea id="body" aria-label="Note text" rows="4" maxlength="4096" placeholder="Only include material approved for retrieval."></textarea>
 <button id="remember">Save note</button></details>
-<div id="history"><p>Only results you choose to save appear here.</p></div></article>
+<div id="history"><p>Show saved notes and completed automatic reviews.</p></div></article>
 </div></div></main>
 <script>
 const el=id=>document.getElementById(id), statusLine=t=>el('status').textContent=t;
@@ -84,6 +90,23 @@ for(const [id,prompt] of Object.entries(prompts))el(id).onclick=()=>{
  el('task').value='auto';mode();el('question').value=prompt;el('question').focus();
  if(el('document').value)statusLine('An excerpt is attached. Clear it to use market checks.');
 };
+function reviews(data){
+ el('automatic').hidden=!data;if(!data)return;
+ el('reviewModel').textContent=data.last_model||'';
+ el('reviewState').textContent=(data.symbol?data.symbol+' · ':'')+data.state;
+ const root=el('markets');root.replaceChildren();
+ for(const option of el('symbol').options){
+  const row=data.markets[option.value],box=document.createElement('section'),title=document.createElement('b'),time=document.createElement('small');
+  title.textContent=option.value;box.append(title);
+  box.append(row?row.closed+' verified '+(row.closed===1?'close':'closes'):'Awaiting review');
+  if(row?.reviewed_at){time.textContent='Reviewed '+new Date(row.reviewed_at*1000).toLocaleString();box.append(time)}
+  root.append(box);
+ }
+}
+setInterval(async()=>{
+ if(!key||el('automatic').hidden||document.hidden)return;
+ try{reviews(await api('/reviews'))}catch{el('reviewState').textContent='Status unavailable. Reconnect to refresh.'}
+},30000);
 async function refresh(){
  const d=await api(),h=d.hardware,ram=b=>(b/1073741824).toFixed(1)+' GiB';
  el('metrics').textContent='CPU '+h.cpu.utilization_pct+'% · '+ram(h.limits.ram_headroom_upper_bytes)+' RAM headroom · '+d.pending+' queued or active '+(d.active?'('+d.active+')':'')+
@@ -92,6 +115,7 @@ async function refresh(){
  el('profile').replaceChildren(...d.profiles.map(p=>new Option(p.model+' · '+p.device+' · '+p.name,p.name)),new Option('Evidence only','evidence'));
  if(previous==='evidence'||d.profiles.some(p=>p.name===previous))el('profile').value=previous;
  if(!el('symbol').length)for(const s of d.symbols)el('symbol').add(new Option(s,s));
+ reviews(d.automatic);
  mode();el('workspace').hidden=false;el('connect').textContent='Disconnect';
  statusLine(d.profiles.length?'Connected · profiles fit the current limits. Server availability is checked on request.':'Connected · no eligible model. Recorded evidence is available.');
 }
@@ -119,7 +143,7 @@ action('ask',async()=>{
 async function notes(){const rows=await api('/notes'),root=el('history');root.replaceChildren();
  if(!rows.length)root.textContent='No saved notes.';
  for(const item of rows){const node=document.createElement('section'),button=document.createElement('button');
- node.textContent=item.symbol+' · '+new Date(item.created*1000).toLocaleString()+' · #'+item.id+' · '+item.kind+'\n'+item.source+'\n'+item.body+'\n';
+ node.textContent=item.symbol+' · '+new Date(item.created*1000).toLocaleString()+' · #'+item.id+' · '+item.kind+(item.kind==='automatic'?' · '+item.model:'')+'\n'+item.source+'\n'+item.body+'\n';
  button.textContent='Delete note';button.onclick=async()=>{if(confirm('Delete note '+item.id+' permanently?'))try{await api('/notes/'+item.id,{method:'DELETE',headers:{'X-Confirm-Delete':String(item.id)}});await notes()}catch(e){statusLine(e.message)}};
  node.append(button);root.append(node)}}
 action('remember',async()=>{const kind=el('kind').value;await api('/notes',{method:'POST',headers:{'X-Confirm-Save':kind,'Content-Type':'application/json'},body:JSON.stringify({kind,symbol:el('symbol').value,source:el('origin').value,body:el('body').value})});el('body').value='';statusLine('Note saved.');await notes()});
