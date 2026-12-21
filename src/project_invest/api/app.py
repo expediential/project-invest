@@ -227,6 +227,8 @@ async def lifespan(app: FastAPI):
         )
         cleanup.push_async_callback(app.state.quote_feed.stop)
         await app.state.quote_feed.start()
+        if start_rie := getattr(app.state, "start_rie", None):
+            start_rie(cleanup)
         yield
 
 
@@ -291,10 +293,9 @@ install_remote_auth(app, get_container, require_operational_access, _LOCAL_AUTH_
 
 _rie_config = os.getenv("RIE_CONFIG")
 if _rie_config and not settings.remote_auth_required:
-    from pathlib import Path as ConfigPath
-    from project_invest.api.intelligence import install as install_intelligence
-    from project_invest.rie.inference import Allocation
-    install_intelligence(app, Allocation.read(ConfigPath(_rie_config)), os.getenv("RIE_TOKEN"))
+    from project_invest.api.intelligence import configure
+    if not configure(app, _rie_config):
+        _rie_config = None
 
 
 def _build_launch_hint(

@@ -20,6 +20,7 @@ from project_invest.config import Settings, settings
 from project_invest.storage.factory import build_storage
 from project_invest.services.runtime_supervisor import ManagedProcess
 from project_invest.profiles import profile_environment
+from project_invest.rie.launch import child_environment
 from project_invest.services.market_clock import shared_market_clock
 from project_invest.container import build_container
 from project_invest.services.universe import resolve_symbols
@@ -270,10 +271,14 @@ def launch_stack(
 
     def child(name, arguments, timeout=None):
         def spawn(restarts):
+            env = child_environment(
+                runtime_env, name, project_root, crypto=profile == "crypto",
+                local=_is_loopback_host(host) and not (public or tunnel_name or configured.remote_auth_required),
+            )
             process = subprocess.Popen(
                 [python_executable, "-m", "project_invest", *arguments],
                 env={
-                    **runtime_env,
+                    **env,
                     "PROJECT_INVEST_WORKER_RESTART_COUNT": str(restarts),
                 },
                 cwd=str(project_root),

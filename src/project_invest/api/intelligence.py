@@ -1,6 +1,7 @@
 """Dedicated private research session. No forwarded viewer or local auto-auth cookie."""
 import asyncio
 import logging
+import os
 from pathlib import Path
 import secrets
 import sqlite3
@@ -10,16 +11,48 @@ from fastapi.responses import HTMLResponse, JSONResponse
 
 from project_invest.rie.engine import Engine, Note, Query, check_text
 from project_invest.rie.hardware import discover
-from project_invest.rie.inference import Unavailable
+from project_invest.rie.inference import Allocation, Unavailable
+from project_invest.rie.automatic import AutomaticResearch
 
 log = logging.getLogger(__name__)
 
 
-def install(app, policy, token):
+def configure(app, path):
+    try:
+        policy = Allocation.read(Path(path))
+        automatic = os.getenv("INVEST_RIE_AUTOMATIC") == "1"
+        if automatic and not (policy.approved and policy.scope == "workstation" and policy.quota_mib >= 16):
+            raise ValueError("Workstation allocation required.")
+        install(app, policy, os.getenv("RIE_TOKEN"), automatic=automatic)
+    except (ValueError, OSError):
+        log.warning("Private research disabled. Check local configuration and credentials.")
+        return False
+    return True
+
+
+def install(app, policy, token, *, automatic=False):
     if not token or len(token) < 32 or not token.isascii():
         raise ValueError("Provide a private RIE_TOKEN of at least 32 ASCII characters.")
     router = APIRouter()
-    instance = None
+
+    def service():
+        container = app.state.container
+        instance = getattr(app.state, "rie_engine", None)
+        if instance is None or instance.storage is not container.storage:
+            instance = Engine(container.storage, container.settings.data_root / "rie", policy)
+            app.state.rie_engine = instance
+        return instance
+
+    def start(cleanup):
+        settings = app.state.container.settings
+        if (automatic and settings.market_data_provider == "binance" and settings.execution_mode == "paper"
+                and not settings.remote_auth_required and not settings.allow_mock_data):
+            reviews = AutomaticResearch(service(), settings)
+            app.state.rie_reviews = reviews
+            cleanup.push_async_callback(reviews.stop, asyncio.create_task(reviews.run()))
+            log.info("Private automatic research enabled")
+
+    app.state.start_rie = start
 
     def local(request: Request):
         if (not request.client or request.client.host not in ("127.0.0.1", "::1", "testclient")
@@ -28,17 +61,13 @@ def install(app, policy, token):
             raise HTTPException(403, "Private research is loopback only.")
 
     async def session(request: Request):
-        nonlocal instance
         local(request)
         if not secrets.compare_digest(request.headers.get("authorization", "").encode(),
                                       ("Bearer " + token).encode()):
             log.warning("RIE authentication denied")
             raise HTTPException(401, "Private research key required.")
-        if instance is None:
-            container = request.app.state.container
-            instance = Engine(container.storage, container.settings.data_root / "rie", policy)
         log.info("RIE request %s %s", request.method, request.scope["route"].path)
-        return instance
+        return service()
 
     @router.get("/intelligence", include_in_schema=False)
     def page(request: Request):
@@ -51,7 +80,9 @@ def install(app, policy, token):
     @router.get("/api/rie")
     async def status(request: Request, service=Depends(session)):
         hardware = await asyncio.to_thread(discover, request.app.state.container.settings.data_root)
+        reviews = getattr(request.app.state, "rie_reviews", None)
         return dict(hardware=hardware, active=service.active, pending=service.pending,
+                    automatic=reviews.status if reviews else None,
                     profiles=[dict(name=p.name, roles=p.roles, model=p.model, device=p.device)
                               for p in policy.eligible(hardware) if p.roles != ["embedding"]],
                     symbols=request.app.state.container.settings.research_symbols)

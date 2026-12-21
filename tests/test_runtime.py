@@ -155,6 +155,11 @@ def test_launch_stack_starts_separate_api_and_worker_processes(monkeypatch, tmp_
         return DummyProcess(command)
 
     monkeypatch.setattr(runtime.Path, "cwd", lambda: tmp_path)
+    monkeypatch.delenv("RIE_CONFIG", raising=False)
+    monkeypatch.delenv("INVEST_RIE_DISABLED", raising=False)
+    monkeypatch.setenv("RIE_TOKEN", "k"*40)
+    (tmp_path / "runtime").mkdir(exist_ok=True)
+    (tmp_path / "runtime/rie-local.toml").write_text("approved=true")
     monkeypatch.setattr(runtime.subprocess, "Popen", fake_popen)
     monkeypatch.setattr(runtime, "_wait_for_port", lambda *args, **kwargs: None)
     monkeypatch.setattr(runtime, "_assert_port_available", lambda *args: None)
@@ -173,6 +178,8 @@ def test_launch_stack_starts_separate_api_and_worker_processes(monkeypatch, tmp_
     assert spawned[2][-2:] == ["--mode", "trading"]
     assert spawned_envs[0]["PROJECT_INVEST_RESEARCH_LOOP_ENABLED"] == "false"
     assert spawned_envs[0]["PROJECT_INVEST_TRADING_LOOP_ENABLED"] == "false"
+    assert spawned_envs[0]["INVEST_RIE_AUTOMATIC"] == "1"
+    assert all("RIE_TOKEN" not in env and "RIE_CONFIG" not in env for env in spawned_envs[1:])
     assert len({env["PROJECT_INVEST_RUN_CLOCK_FILE"] for env in spawned_envs}) == 1
 
 
