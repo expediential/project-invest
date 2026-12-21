@@ -31,6 +31,35 @@ The gateway serializes one inference job and allows two waiting requests per pro
 
 The primary source S1 is a report UUID. OHLCV features and the chart stop at its catalog timestamp. The chart covers up to 48 recorded closes. D1 fingerprints an optional pasted excerpt. Notes carry their own IDs and provenance. Only the model context is shortened when necessary, with the omitted candidate count displayed. No news scraper, automatic preference import, generated strategy promotion or self-modifying code runs here.
 
+## Qwen research workflow
+
+Select the installed Qwen profile, leave **Focus** on **Automatic** and choose a market. The first eligible profile is preselected in the browser. API clients must opt in with a profile name or `auto`. **Evidence only** remains available without a model.
+
+For ordinary market questions the model picks a primary check, scope and optional cross-check from a fixed schema. Python rejects ambiguous or unsupported calls. The model cannot supply quantities, a file path, a ticker override, a price, or an order. The result uses the selected market and typed storage records. Fast selects a plan in one pass. Standard reviews that plan, Deep also proposes an alternative and Research adds an intermediate review. A model can still select an irrelevant check. Inspect the displayed selections and timestamps.
+
+- **Paper fills** distinguishes recorded fills from the most recent check (P1). An absent local ledger does not establish a complete trading history. The Donchian comparison requires a matching report, strategy and contiguous dated candles.
+- **Holdout** compares after-cost returns, drawdown and Sharpe using all available finalists. Ranks identify distinct candidates even with matching indicator windows. A retrospective maximum is descriptive only.
+- **Cost stress** shows the net result excluding cutoff sales, removes the largest win or subtracts measured costs one additional time. These are separate sensitivity checks. They change no promotion criteria.
+- **Indicators** uses the last matching research bar. **Unknown** issues no final check. Verify market freshness in the paper dashboard.
+- **Find in excerpt** makes a single isolated extraction request. An accepted value must appear in a verbatim passage in the supplied document (D1). If evidence is missing, the model can abstain. The check establishes text presence only. It cannot establish a quote's relevance. User notes and market results are excluded from this request.
+
+Explicit writing tasks, code, math and attached-document interpretation continue to use the prose workflow. Research memory is opt-in. Neither a stored note nor a generated plan changes model weights or promotes a trading strategy.
+
+### Reproduce the local evaluation
+
+Run these commands using your private profile. Allow the model to unload between suites if required for admission.
+
+```powershell
+python scripts/benchmark_rie.py --config runtime/rie.toml --profile local --baseline --show-reply
+python scripts/benchmark_rie.py --config runtime/rie.toml --profile local --transfer --show-reply
+```
+
+The original seven prompts are unchanged. The baseline uses the original unconstrained system message. The second run adds a short-answer policy and uses [structured output](https://docs.ollama.com/capabilities/structured-outputs) for the tool case. The schema contains allowed operations and argument types. No correct value or argument is sent to the model by the scorer. Duplicate keys, booleans as numbers, fenced text and computed results in place of calls fail. Four additional probes test omitted dates, present amounts, negative arguments and a different tool. Count those separately. An unavailable model is an unscored run.
+
+On 21 December 2026 (workstation clock), a paired run used the same installed Qwen2.5-Coder 7B, Ollama, a 4096-token context, a 64-token output limit, seed 42 and a temporary 20-second keep-alive on the RTX 4050 laptop. The original system instruction scored 5/7. It echoed the missing-data instruction and calculated a sum instead of describing the requested call. The new prompts scored 7/7 on the same inputs and 4/4 on the additional inputs. These are small development checks. They measure short-answer and formatting behavior, not trading accuracy. No weights were trained.
+
+The interactive planner was tested separately against local paper records. Six questions exercised paper activity, combined fee and fill checks, cost stress, holdout returns, technical indicators and an unsupported price prediction. The model sometimes missed the second requested check. The application validates scope and restores explicit comparisons, or declines when it cannot match the question. API responses show both the raw model plans and the effective selection. The page distinguishes a missing or expired research reference, failed strategy validation, a missing entry trigger and the one-hour trend gate.
+
 ## Linux and authorized compute jobs
 
 Run discovery inside the allocated compute session. Never start inference on a login node. The [Slurm template](../deploy/rie.slurm.example) is conditional on site confirmation. The template starts the gateway only. It needs an installed project, an approved existing backend in the allocation, job-private loopback, a site-provided key and a shared data directory whose filesystem supports SQLite locking. Use an individual job scope, one task, explicit memory, duration and CPU limits. GPU deployments also require a site-specific GPU allocation and visibility mask. The selector conservatively declines ambiguous GPU mappings. CPU-only jobs should use a CPU backend with GPU access disabled. Configure any container quotas and server reuse in the approved launcher.
@@ -50,7 +79,7 @@ Use a site-approved SSH path from the laptop if forwarding is permitted, for exa
 - Run `python scripts/rie_replay.py --symbol SOL/USDT --page 0 --start 0 --end 1` for a read-only crypto catalog experiment. It verifies a year of 15-minute bars, reuses walk-forward simulation with hourly confirmation, paper risk limits, fees and slippage, and excludes the final holdout. Each completed strategy emits a JSON line with page, index, report, parameters and data digest. Save stdout privately and resume with the next index against the same report. Verify digest and settings before combining results. The replay does not update the registry.
 - Run `python scripts/rie_review.py --inspect strategy_signals` for an allowlisted syntax inventory. Review flagged lines manually. The optional script checker is separate from inference. On approved Linux systems with [rootless Podman](https://docs.podman.io/en/latest/markdown/podman-run.1.html) and cgroup v2, supply a manually reviewed regular file via `--script`, its exact `--approve-sha256` digest and a preinstalled, trusted `--image sha256:…`. It runs assertions without network, host mounts or terminal output and reports the exit code. Limits are one CPU, 256 MiB and ten seconds. Never run untrusted model output automatically.
 - Run `python scripts/benchmark_rie.py --config runtime/rie.toml --profile local` for seven fixed short-answer probes. Multiple named profiles can use the same fixtures. Compare identical hardware, server state, context and model revisions. Results include first text latency, end-to-end token rate if supplied, wall time and sampled client RSS. Client memory excludes inference-server peak usage. Use scheduler accounting for backend peak RAM and VRAM. Exact-format failures can include unnecessary explanation.
-- A local Windows hybrid trial on Qwen2.5-Coder 7B with 4096 context and a 20-second keep-alive passed 5/7 probes. Missing-information and tool-format checks failed. The short probes ranged from 0.20 to 4.04 seconds to first text. A separate BTC query confused a loss amount with a percentage. The new guard withheld the invalid draft on retest. These observations do not establish general model accuracy. Only Ollama was exercised with live weights. Other backends were tested with protocol fixtures.
+- An early local trial confused a BTC loss amount with a percentage. The guard withheld the invalid draft on retest. Automatic market checks now render amounts and units from the selected source records. Only Ollama was exercised with live weights. Other backends were tested with protocol fixtures.
 
 ## Troubleshooting
 
