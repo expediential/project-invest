@@ -29,8 +29,35 @@ class Notebook:
             db.execute("""CREATE TABLE IF NOT EXISTS notes (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, created INTEGER, symbol TEXT, kind TEXT,
                 source TEXT, body TEXT, model TEXT, vector TEXT)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS reviews (
+                symbol TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, reviewed_at INTEGER NOT NULL)""")
             db.execute("DELETE FROM notes WHERE created <= ?", (time.time()-86400*self.policy.retention_days,))
+            db.execute("DELETE FROM reviews WHERE reviewed_at <= ?", (time.time()-86400*self.policy.retention_days,))
             yield db
+
+    def reviewed_at(self, symbol, fingerprint):
+        with self.connect() as db:
+            row = db.execute("SELECT reviewed_at FROM reviews WHERE symbol=? AND fingerprint=?",
+                             (symbol, fingerprint)).fetchone()
+            return row[0] if row else None
+
+    def record_review(self, symbol, fingerprint, source, body, model):
+        # connect() acquires the SQLite write transaction during retention cleanup.
+        # Keep the cursor even if an operator subsequently deletes the note.
+        with self.connect() as db:
+            if db.execute("SELECT 1 FROM reviews WHERE symbol=? AND fingerprint=?",
+                          (symbol, fingerprint)).fetchone():
+                return False
+            db.execute("""DELETE FROM notes WHERE id IN (
+                SELECT id FROM notes WHERE symbol=? AND kind='automatic'
+                ORDER BY id DESC LIMIT -1 OFFSET 11)""", (symbol,))
+            if len(body) > 6000 or db.execute("SELECT count(*) FROM notes").fetchone()[0] >= 500:
+                raise Unavailable("Review exceeds notebook capacity.")
+            now = int(time.time())
+            db.execute("INSERT INTO notes VALUES(NULL,?,?, 'automatic',?,?,?,NULL)",
+                       (now, symbol, source, body, model))
+            db.execute("INSERT OR REPLACE INTO reviews VALUES(?,?,?)", (symbol, fingerprint, now))
+            return now
 
     def save(self, symbol, kind, source, body, model=None, vector=None):
         with self.connect() as db:

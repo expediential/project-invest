@@ -4,8 +4,10 @@ import json
 import re
 from typing import Literal
 
+from project_invest.domain.clock import utc_now
 from .contracts import StrictObject, parse_object
 from .inference import Unavailable
+from .outcomes import experience, verified_outcomes
 from .paper import describe_paper, paper_facts
 
 Tool = Literal["paper", "holdout", "stress", "indicators", "unknown"]
@@ -105,12 +107,17 @@ async def investigate(engine, q, profile, facts, notes, response, budget, check_
     count, _ = budget
     paper = None
     response.update(profile=profile.name, model=profile.model, plans=[], omitted=0, verified=False)
+    if q.symbol in engine.outcome_symbols:
+        rows = await asyncio.to_thread(verified_outcomes, engine.storage, q.symbol, utc_now())
+        response["verified_paper_outcomes"] = experience(rows)
     if count == 1:
         stages = ["plan"]
     else:
         stages = ["plan"] + (["alternative"] if count >= 3 else []) + (["review"] if count == 4 else []) + ["final"]
     for stage in stages:
         payload = {"notes": notes} if notes else {}
+        if "verified_paper_outcomes" in response:
+            payload["verified_paper_outcomes"] = response["verified_paper_outcomes"]
         if stage in ("review", "final"):
             payload["coverage"] = coverage(facts["finalists"])
             payload["previous_plans"] = response["plans"][-2:]

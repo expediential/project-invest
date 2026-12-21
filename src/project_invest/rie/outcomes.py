@@ -1,7 +1,7 @@
 """Read-only, reconciled paper round trips for research context."""
 from collections import Counter
 from datetime import datetime, timezone
-from math import isfinite
+from math import fsum, isfinite
 import re
 
 from project_invest.domain.models import (
@@ -91,3 +91,26 @@ def verified_outcomes(storage, symbol: str, now: datetime) -> list[dict]:
         if verified:
             results.append(verified)
     return sorted(results, key=lambda item: (datetime.fromisoformat(item["closed_at"]), item["exit_id"]))
+
+
+def experience(rows):
+    """Bound model context to verified outcomes, without IDs or free-form notes."""
+    if not rows:
+        return {"closed": 0}
+    family = rows[-1]["family"]
+    peers = [row for row in rows if row["family"] == family]
+    return dict(closed=len(rows), wins=sum(r["net"] > 0 for r in rows),
+                losses=sum(r["net"] < 0 for r in rows),
+                net_usdt=round(fsum(r["net"] for r in rows), 4),
+                latest_family=family, latest_net_usdt=rows[-1]["net"],
+                family_closed=len(peers), family_net_usdt=round(fsum(r["net"] for r in peers), 4))
+
+
+def describe_experience(stats):
+    if not stats["closed"]:
+        return "No verified closed paper trades available for learning."
+    return (f"Verified paper trades · {stats['closed']} closed, {stats['wins']} wins, "
+            f"{stats['losses']} losses, net {stats['net_usdt']:+.4f} USDT after fees. "
+            f"Latest close {stats['latest_net_usdt']:+.4f} USDT. "
+            f"{stats['latest_family']} · {stats['family_closed']} closed, "
+            f"net {stats['family_net_usdt']:+.4f} USDT.")

@@ -112,6 +112,7 @@ class Engine:
         self.lock = asyncio.Lock()
         self.pending = 0
         self.active = None
+        self.outcome_symbols = frozenset()
 
     async def ask(self, q):
         check_text(q.question + "\n" + q.document)
