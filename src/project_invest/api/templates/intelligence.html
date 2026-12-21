@@ -30,10 +30,12 @@ svg{display:block;width:100%;height:112px;margin:10px 0;background:linear-gradie
 <h2>Research desk</h2>
 <label>Market<select id="symbol"></select></label>
 <label>Analysis mode<select id="profile"></select></label>
-<div class="pair"><label>Focus<select id="task"><option value="auto">Automatic</option><option value="quant">Strategy</option><option value="risk">Risk</option><option value="audit">Data quality</option><option value="math">Math</option><option value="code">Code</option><option value="verify">Verify</option><option value="news">News</option></select></label>
+<div class="pair"><label>Focus<select id="task"><option value="auto">Automatic</option><option value="quant">Strategy</option><option value="risk">Risk</option><option value="audit">Data quality</option><option value="math">Math</option><option value="code">Code</option><option value="verify">Verify</option><option value="news">News</option><option value="extract">Find in excerpt</option></select></label>
 <label>Budget<select id="budget"><option value="fast">Fast · 1</option><option value="standard" selected>Standard · 2</option><option value="deep">Deep · 3</option><option value="research">Research · 4</option></select></label></div>
 <div id="prompt" class="stack">
 <label>Question<textarea maxlength="1200" id="question" rows="4">How sensitive were the results to fees and the largest win?</textarea></label>
+<div class="row" id="prompts"><button id="fills">Paper fills</button><button id="stress">Cost stress</button><button id="returns">Holdout</button></div>
+<small>Automatic focus lets the model select read-only checks. Choose a specific focus to request a written interpretation.</small>
 <details><summary>Public article or code excerpt</summary><textarea aria-label="Excerpt" maxlength="4096" rows="5" id="document" placeholder="Leave out credentials or private configuration."></textarea></details>
 <label><input type="checkbox" id="recall"> Retrieve relevant saved notes</label>
 <label><input type="checkbox" id="embed"> Use local embeddings for notes</label>
@@ -45,11 +47,11 @@ svg{display:block;width:100%;height:112px;margin:10px 0;background:linear-gradie
 </aside>
 <div class="stack">
 <article class="stack"><div class="spread"><h2>Local resources</h2><button id="refresh">Refresh</button></div><div id="metrics"></div></article>
+<article id="reply" class="stack" hidden><h2 id="replyTitle">Research result</h2><p id="choice"></p><p id="warning"></p><pre id="answer"></pre><small id="speed"></small></article>
 <article class="stack"><div class="spread"><h2>Recorded evidence</h2><strong id="badge">HOLDOUT</strong></div>
 <p id="empty">Select a market and read the latest research snapshot. Results include trading costs.</p>
 <div id="plot" hidden><small id="tape"></small><svg viewBox="0 0 600 112" preserveAspectRatio="none" role="img" aria-label="Closing prices before research cutoff"><polyline id="line" fill="none" stroke="#d8fc91" stroke-width="2.5" vector-effect="non-scaling-stroke"/></svg></div>
 <pre id="summary"></pre><small id="sources"></small></article>
-<article id="reply" class="stack" hidden><h2>Model interpretation · unverified</h2><p id="warning"></p><pre id="answer"></pre><small id="speed"></small></article>
 <article class="stack"><div class="spread"><h2>Research history</h2><div class="row"><button id="load">Show saved</button><button id="export">Export</button></div></div>
 <details><summary>Add a source or preference for this market</summary>
 <label>Entry type<select id="kind"><option value="preference">Preference</option><option value="document">Document</option><option value="finding">Finding</option><option value="reviewed_code">Code I reviewed</option></select></label>
@@ -68,17 +70,27 @@ async function api(path='',options={}){
 function action(id,fn){el(id).onclick=async()=>{el(id).disabled=true;try{await fn()}catch(e){statusLine(e.message)}finally{el(id).disabled=false}}}
 function mode(){
  const off=el('profile').value==='evidence';
- el('hint').hidden=!off;el('prompt').hidden=off;el('budget').disabled=off;el('task').disabled=off;
+ const extract=el('task').value==='extract';
+ el('hint').hidden=!off;el('prompt').hidden=off;el('budget').disabled=off||extract;el('task').disabled=off;
+ el('recall').disabled=el('embed').disabled=extract;
+ if(extract){el('document').closest('details').open=true;el('budget').value='fast'}
  el('ask').textContent=off?'Read evidence':'Ask local model';
 }
-el('profile').onchange=mode;
+el('profile').onchange=el('task').onchange=mode;
+const prompts={fills:'Did this market actually paper trade? Show the latest check and fill history.',
+ stress:'What happens to the strongest historical result if costs double or the largest win is removed?',
+ returns:'Compare all holdout returns, drawdowns and Sharpe ratios.'};
+for(const [id,prompt] of Object.entries(prompts))el(id).onclick=()=>{
+ el('task').value='auto';mode();el('question').value=prompt;el('question').focus();
+ if(el('document').value)statusLine('An excerpt is attached. Clear it to use market checks.');
+};
 async function refresh(){
  const d=await api(),h=d.hardware,ram=b=>(b/1073741824).toFixed(1)+' GiB';
  el('metrics').textContent='CPU '+h.cpu.utilization_pct+'% · '+ram(h.limits.ram_headroom_upper_bytes)+' RAM headroom · '+d.pending+' queued or active '+(d.active?'('+d.active+')':'')+
  h.gpu.inventory.map(g=>' · '+g.name+' · '+(g.utilization_pct??'—')+'% GPU · '+(g.free_mib??'—')+' MiB VRAM free').join('');
  const previous=el('profile').value;
- el('profile').replaceChildren(new Option('Evidence only','evidence'),...d.profiles.map(p=>new Option(p.name+' · '+p.device+' · '+p.model,p.name)));
- if(d.profiles.some(p=>p.name===previous))el('profile').value=previous;
+ el('profile').replaceChildren(...d.profiles.map(p=>new Option(p.model+' · '+p.device+' · '+p.name,p.name)),new Option('Evidence only','evidence'));
+ if(previous==='evidence'||d.profiles.some(p=>p.name===previous))el('profile').value=previous;
  if(!el('symbol').length)for(const s of d.symbols)el('symbol').add(new Option(s,s));
  mode();el('workspace').hidden=false;el('connect').textContent='Disconnect';
  statusLine(d.profiles.length?'Connected · profiles fit the current limits. Server availability is checked on request.':'Connected · no eligible model. Recorded evidence is available.');
@@ -86,7 +98,7 @@ async function refresh(){
 action('connect',async()=>{if(!el('workspace').hidden){key='';location.reload();return}key=el('key').value;el('key').value='';await refresh()});
 action('refresh',refresh);
 action('ask',async()=>{
- statusLine('Reading evidence…');el('reply').hidden=true;el('plot').hidden=true;
+ statusLine(el('profile').value==='evidence'?'Reading evidence…':'Running private research…');el('reply').hidden=true;el('plot').hidden=true;
  for(const id of ['summary','sources','answer'])el(id).textContent='';
  const q={};for(const id of ['symbol','profile','task','budget','question','document'])q[id]=el(id).value;
  for(const id of ['save','recall','embed'])q[id]=el(id).checked;
@@ -98,6 +110,9 @@ action('ask',async()=>{
  if(m){const a=m.closes,l=Math.min(...a),h=Math.max(...a);el('line').setAttribute('points',a.map((v,i)=>[600*i/(a.length-1),h===l?56:105-98*(v-l)/(h-l)].join(',')).join(' '));
  el('tape').textContent=a.length+' closes through '+m.last_bar+' · low '+l+' · high '+h;el('plot').hidden=false}
  if(d.answer){el('reply').hidden=false;el('answer').textContent=d.answer;el('warning').textContent=d.warnings.join(' ');
+ el('replyTitle').textContent=d.grounded?'Research checks · '+q.symbol:d.plans?'Insufficient evidence':'Model interpretation · unverified';
+ el('choice').textContent=d.task==='extract'?'Excerpt only · quotes checked against the supplied text.':
+   d.tools?.length?d.model+' · '+d.tools.join(' + ')+' · Values come from recorded data.':'';
  el('speed').textContent=d.model+' · '+d.passes.map(p=>p.stage+' '+p.seconds.toFixed(2)+'s · first text '+p.first.toFixed(2)+'s · '+(p.rate??'—')+' tokens/s').join(' / ')}
  statusLine(d.note?'Saved as note '+d.note:'Complete · result not saved.');
 });

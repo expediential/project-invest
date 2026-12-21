@@ -32,9 +32,18 @@ def paper_facts(storage, symbol, research_id):
                  matches_research=str(check.research_snapshot_id) == research_id,
                  action=order.action.value, status=order.status.value)
     # Project only recognized decisions, never forward the arbitrary order note.
-    if (order.status == OrderStatus.SKIPPED and order.action == SignalAction.HOLD
-            and order.note == "Multi-timeframe gate blocked buy: downtrend on 1h."):
-        facts["blocked_by"] = "hourly_downtrend"
+    if order.status == OrderStatus.SKIPPED and order.action == SignalAction.HOLD:
+        if order.note == "Multi-timeframe gate blocked buy: downtrend on 1h.":
+            facts["blocked_by"] = "hourly_downtrend"
+        elif order.note == (f"Entry deferred. Latest research could not verify {symbol} data: "
+                            "research expired or has an invalid timestamp. Waiting for a fresh cycle."):
+            facts["blocked_by"] = "research_time"
+        elif order.note.startswith("No validated entry strategy (0 of "):
+            facts["blocked_by"] = "validation"
+        elif order.note.startswith("Waiting for an entry from "):
+            facts["blocked_by"] = "signal"
+    if check.research_snapshot_id is None:
+        facts["matches_research"] = None
     if not facts["matches_research"] or check.interval != "15m" or order.candle_at is None:
         return facts
     # Only reconstruct a rule if the actual checked strategy can be identified.
@@ -67,10 +76,18 @@ def describe_paper(facts):
         lines.append(f"Most recent paper fill was a {last['side']} at {last['date']}.")
     if facts["check"]:
         lines.append(f"Last paper check at {facts['checked_at']} [P1] · {facts['action']} / {facts['status']}.")
-        if not facts["matches_research"]:
+        if facts["matches_research"] is None:
+            lines.append("No usable research snapshot was linked to this check.")
+        elif not facts["matches_research"]:
             lines.append("That check used a different research snapshot.")
-        if facts.get("blocked_by") == "hourly_downtrend":
-            lines.append("The entry triggered. The completed one-hour trend was down, so the paper buy was blocked.")
+        reasons = {
+            "hourly_downtrend": "The entry triggered. The completed one-hour trend was down, so the paper buy was blocked.",
+            "research_time": "The report had expired or its timestamp was invalid. Entries wait for fresh research.",
+            "validation": "No strategy met the requirements for a paper entry.",
+            "signal": "A strategy qualified. Its entry conditions were still unmet.",
+        }
+        if reason := reasons.get(facts.get("blocked_by")):
+            lines.append(reason)
         checked = datetime.fromisoformat(facts["checked_at"])
         if checked.tzinfo is None or abs((datetime.now(timezone.utc)-checked).total_seconds()) > 180:
             lines.append("This is an older check. Current worker status is unconfirmed.")

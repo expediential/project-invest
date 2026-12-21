@@ -72,6 +72,24 @@ def test_hourly_blocker_is_attributed_only_to_a_matching_paper_decision():
     assert "blocked_by" not in paper_facts(storage, "SOL/USDT", "s1")
 
 
+def test_expired_research_is_distinct_from_a_failed_or_waiting_strategy():
+    storage = paper_storage()
+    check = storage.load_latest_report("trading")
+    order = check.results[0].latest_order
+    check.research_snapshot_id = None
+    order.note = ("Entry deferred. Latest research could not verify SOL/USDT data: "
+                  "research expired or has an invalid timestamp. Waiting for a fresh cycle.")
+    current = paper_facts(storage, "SOL/USDT", "s1")
+    assert current["matches_research"] is None and "channel" not in current
+    assert "expired" in describe_paper(current) and "different research" not in describe_paper(current)
+    check.research_snapshot_id = "s1"
+    for note, reason in (("No validated entry strategy (0 of 30 approved).", "validation"),
+                         ("Waiting for an entry from 1 validated strategy.", "signal")):
+        order.note = note + " private detail"
+        current = paper_facts(storage, "SOL/USDT", "s1")
+        assert current["blocked_by"] == reason and "private detail" not in str(current)
+
+
 def test_complete_holdout_even_when_winner_would_be_truncated():
     raw = facts()
     totals = coverage(raw["finalists"])
