@@ -61,6 +61,25 @@ def test_skip_does_not_hide_earlier_fill_and_other_symbols_are_excluded():
     assert current["status"] == "SKIPPED"
 
 
+def test_fill_and_check_dates_follow_the_verified_market_clock(monkeypatch):
+    storage = paper_storage()
+    check = storage.load_latest_report("trading")
+    anchor = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr("project_invest.rie.paper.utc_now", lambda: anchor)
+    fill = Obj(timestamp=anchor+timedelta(seconds=1), symbol="SOL/USDT", mode=ExecutionMode.PAPER,
+               status=OrderStatus.FILLED, action=SignalAction.BUY)
+    storage.load_trades = lambda: [fill]
+    check.finished_at = fill.timestamp
+    invalid = paper_facts(storage, "SOL/USDT", "s1")
+    assert invalid["check"] is None and invalid["fills"] is None and "last_fill" not in invalid
+    assert "future timestamp" in describe_paper(invalid)
+    check.finished_at = fill.timestamp = anchor.replace(tzinfo=None)
+    assert paper_facts(storage, "SOL/USDT", "s1")["invalid_history"]
+    check.finished_at = fill.timestamp = anchor
+    facts = paper_facts(storage, "SOL/USDT", "s1")
+    assert facts["fills"] == 1 and "older check" not in describe_paper(facts)
+
+
 def test_hourly_blocker_is_attributed_only_to_a_matching_paper_decision():
     storage = paper_storage()
     order = storage.load_latest_report("trading").results[0].latest_order

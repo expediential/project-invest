@@ -1,8 +1,9 @@
 """Conservative read-only projection of a paper check and its fill history."""
-from datetime import datetime, timezone
+from datetime import datetime
 from statistics import fmean
 from math import isfinite
 
+from project_invest.domain.clock import utc_now
 from project_invest.domain.models import ExecutionMode, OrderStatus, StrategyFamily, EntryFilter, SignalAction
 
 
@@ -16,11 +17,17 @@ def paper_facts(storage, symbol, research_id):
         if trades:
             matches = [o for o in trades if o.symbol == symbol and o.mode == ExecutionMode.PAPER
                        and o.status == OrderStatus.FILLED]
-            facts["fills"] = len(matches)
+            now = utc_now()
+            if any(o.timestamp.utcoffset() is None or o.timestamp > now for o in matches):
+                facts["invalid_history"] = True
+                matches = []
+            else:
+                facts["fills"] = len(matches)
             if matches:
                 last = max(matches, key=lambda o: o.timestamp)
                 facts["last_fill"] = {"date": last.timestamp.isoformat(), "side": last.action.value}
-    if not check or not check.report_id or symbol in check.symbol_data_errors:
+    if (not check or not check.report_id or symbol in check.symbol_data_errors
+            or check.finished_at.utcoffset() is None or check.finished_at > utc_now()):
         return facts
     row = next((r for r in check.results if r.symbol == symbol), None)
     if not row:
@@ -72,6 +79,8 @@ def describe_paper(facts):
     fills = facts["fills"]
     lines = [f"{symbol} · Recorded paper fills: {fills}." if fills is not None else
              f"{symbol} · No fill records available. The full trading history cannot be confirmed."]
+    if facts.get("invalid_history"):
+        lines = [f"{symbol} · Fill count unavailable. The ledger contains an invalid or future timestamp."]
     if last := facts.get("last_fill"):
         lines.append(f"Most recent paper fill was a {last['side']} at {last['date']}.")
     if facts["check"]:
@@ -89,7 +98,7 @@ def describe_paper(facts):
         if reason := reasons.get(facts.get("blocked_by")):
             lines.append(reason)
         checked = datetime.fromisoformat(facts["checked_at"])
-        if checked.tzinfo is None or abs((datetime.now(timezone.utc)-checked).total_seconds()) > 180:
+        if checked.utcoffset() is None or not 0 <= (utc_now()-checked).total_seconds() <= 180:
             lines.append("This is an older check. Current worker status is unconfirmed.")
         if channel := facts.get("channel"):
             lines.append(f"Close {channel['close']} vs prior {channel['period']}-bar high {channel['high']}. "
