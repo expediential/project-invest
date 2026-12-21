@@ -346,13 +346,10 @@ async def detailed_terminal(request: Request):
 
 @app.get("/api/trading/insights")
 def trading_insights(request: Request):
-    from project_invest.domain.models import TradeMemoryStatus
+    from project_invest.services.trade_memory import closed_outcomes
     container = get_container(request)
     records = container.storage.load_trade_memory(limit=500)
-    now = _utc_now()
-    unique = {record.entry_trade_id: record for record in records
-        if record.status == TradeMemoryStatus.CLOSED and record.closed_at and record.closed_at <= now and record.exit_trade_id}
-    closed = list(unique.values())
+    closed = closed_outcomes(records, _utc_now())
     report = container.storage.load_latest_report(stream="trading")
     statuses, status_error = _load_runtime_statuses(container)
     launcher = _runtime_component_view(statuses.get("launcher"), container.settings.worker_stale_seconds)

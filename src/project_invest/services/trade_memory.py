@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime
 from math import isfinite
 
@@ -28,6 +28,23 @@ class SentimentMemoryEdge:
     win_rate: float
     avg_return_pct: float
     avg_pnl: float
+
+
+def closed_outcomes(records, as_of):
+    """Collapse exact replays and omit ambiguous fill references in either role."""
+    unique = {}
+    for r in records:
+        if (r.status != TradeMemoryStatus.CLOSED or not r.closed_at
+                or r.opened_at.utcoffset() is None or r.closed_at.utcoffset() is None
+                or not r.opened_at < r.closed_at <= as_of
+                or not r.entry_trade_id or not r.exit_trade_id or r.entry_trade_id == r.exit_trade_id
+                or not isfinite(r.realized_pnl) or (r.return_pct is not None and not isfinite(r.return_pct))):
+            continue
+        key = (r.entry_trade_id, r.exit_trade_id, r.symbol, r.strategy_id, r.strategy_family,
+               r.opened_at, r.closed_at, r.realized_pnl, r.return_pct)
+        unique[key] = r
+    counts = Counter(i for r in unique.values() for i in (r.entry_trade_id, r.exit_trade_id))
+    return [r for r in unique.values() if counts[r.entry_trade_id] == counts[r.exit_trade_id] == 1]
 
 
 class TradeMemoryService:
@@ -74,17 +91,9 @@ class TradeMemoryService:
     def outcome_bias_groups(self, symbol: str, as_of, min_records: int = 4, lookback: int = 500):
         families = defaultdict(list)
         strategies = defaultdict(list)
-        seen = set()
-        seen_exits = set()
-        for record in self.repository.load_trade_memory(limit=lookback):
-            if (record.symbol != symbol or record.status != TradeMemoryStatus.CLOSED or not record.closed_at
-                    or record.strategy_family is None
-                    or record.closed_at.utcoffset() is None or record.closed_at > as_of or not record.exit_trade_id
-                    or record.exit_trade_id in seen_exits or record.entry_trade_id in seen
-                    or record.return_pct is None or not isfinite(record.return_pct)):
+        for record in closed_outcomes(self.repository.load_trade_memory(limit=lookback), as_of):
+            if record.symbol != symbol or record.strategy_family is None or record.return_pct is None:
                 continue
-            seen.add(record.entry_trade_id)
-            seen_exits.add(record.exit_trade_id)
             families[record.strategy_family.value].append(record.return_pct)
             strategies[record.strategy_id].append(record.return_pct)
 

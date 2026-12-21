@@ -199,6 +199,38 @@ def test_insights_exclude_future_and_duplicate_outcomes(tmp_path):
     container.close()
 
 
+@pytest.mark.parametrize("change", ["shared_exit", "naive", "reverse", "nonfinite", "same_fill"])
+def test_insights_ignore_unusable_close_records(tmp_path, change):
+    from types import SimpleNamespace
+    from project_invest.api.app import trading_insights
+
+    container = configured(tmp_path)
+    now = datetime.now(timezone.utc)
+    first = TradeMemoryRecord(symbol="SOL/USDT", strategy_id="s", strategy_family=StrategyFamily.DONCHIAN,
+        entry_trade_id="entry", exit_trade_id="exit",
+        status=TradeMemoryStatus.CLOSED, opened_at=now-timedelta(days=2), closed_at=now-timedelta(days=1),
+        quantity=1, entry_price=100, realized_pnl=5, return_pct=5)
+    updates = {"entry_trade_id": "other", "exit_trade_id": "other-exit", "realized_pnl": -2}
+    updates.update({
+        "shared_exit": {"exit_trade_id": "exit"},
+        "naive": {"closed_at": now.replace(tzinfo=None)},
+        "reverse": {"opened_at": now},
+        "nonfinite": {"realized_pnl": float("nan")},
+        "same_fill": {"exit_trade_id": "other"},
+    }[change])
+    container.storage.load_trade_memory = lambda limit: [first, first.model_copy(update=updates)]
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(container=container)))
+    result = trading_insights(request)
+    bias = TradeMemoryService(container.storage).outcome_bias("SOL/USDT", now, min_records=1)
+    if change == "shared_exit":
+        # Neither conflicting record can be trusted, regardless of input order.
+        assert result["closed_trades"] == 0 and result["win_rate"] is None and not bias
+    else:
+        assert result["closed_trades"] == 1 and result["win_rate"] == 1
+        assert bias == {"donchian": 5/1100}
+    container.close()
+
+
 @pytest.mark.parametrize("fetch_failure", [False, True])
 def test_closed_session_or_failed_refresh_does_not_execute_exit(tmp_path, monkeypatch, fetch_failure):
     container = configured(tmp_path)
