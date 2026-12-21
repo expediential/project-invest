@@ -2,9 +2,38 @@
 
 The private workspace reads historical evidence from Project Invest. The existing strategy gates, risk policy, ledger and worker schedule stay in control of simulated trades. A model can propose hypotheses, review text or explain a report. It has no order, file, shell, network or job-submission tools. The audit and serial baseline are in [RIE audit](RIE_AUDIT.md).
 
-## Start on Windows
+## Automatic reviews with the crypto bot
 
-From this branch with the normal project virtual environment, finish a crypto research run once. Use a private PowerShell terminal without session recording.
+On a configured Windows PC, start the bot once from the project folder. Leave the terminal running. Reviews continue with the browser closed.
+
+```powershell
+.\run-crypto.cmd --compute auto --no-viewer
+```
+
+**First setup on a new workstation.** Follow [Enable local inference](#enable-local-inference) below. Use an installed local model and an approved workstation profile in `runtime\rie-local.toml`. The bot uses the first eligible general profile for automatic reviews. Keep a minimum of 16 MiB of notebook quota. The file is specific to this workstation and stays out of Git. The launcher starts the review task inside the local API. The inference server, such as Ollama, must already be available on loopback. Missing capacity or an offline server defers inference. The bot keeps checking paper signals.
+
+**Read the results.** Open [Research Intelligence](http://127.0.0.1:8000/intelligence) on the same PC. On first launch the API gets a dedicated key. Copy it privately and paste it in the Research key field. Skip this step for unattended reviews. If you supplied `RIE_TOKEN`, use that secret instead of the file.
+
+```powershell
+(Get-Content -Raw .\runtime\rie-key.txt).Trim() | Set-Clipboard
+```
+
+Clear the clipboard after signing in. Protect the runtime folder with your user account permissions. **Automatic reviews** shows the latest state, review time and verified close count. **Research history → Show saved** opens the findings and their research IDs. The authenticated `GET /api/rie/reviews` endpoint provides the same status without a hardware scan.
+
+**How learning works**
+
+1. The task rotates through the configured USDT pairs, waiting 30 seconds after each check. It waits for healthy workers, idle research, and a recent paper check linked to the completed Binance research report. A cached candle must retain the matching Binance source and interval.
+2. The bot matches each closed paper record to its buy and sell fills, recomputes the net after fees, and rejects duplicate, inconsistent or future outcomes. The model receives aggregate results for that market and the most recent strategy family. Order IDs and broker notes stay out of the prompt.
+3. With no verified closes, the review examines cost sensitivity and reliance on the largest winning exit. A loss on the latest close or a negative family total triggers broader stress checks. Other closes prompt a comparison of historical returns with paper activity. Qwen selects read-only calculations. Python computes their results and checks the evidence again before saving.
+4. The notebook saves a review when the report or verified outcomes change. It retains up to 12 automatic reviews per market within the configured retention period. Deleting an automatic note leaves its deduplication fingerprint until expiry or replacement so a restart does not recreate it. Manual notes are never evicted to make room for a review.
+
+This is learning through retrieved evidence. Model weights stay unchanged. The separate strategy selector can adjust rankings after at least four eligible outcomes in a group. The model cannot submit orders, override validation or relax risk checks. A historical profit is never counted as a paper fill.
+
+Set `$env:INVEST_RIE_DISABLED='1'` before launching to turn off the integration. Remove the variable to restore it. An explicit `RIE_CONFIG` selects interactive mode. Public and named-tunnel launches omit private research credentials. The separate phone viewer cannot access the workspace. Managed scheduler deployments require their own allocation and setup.
+
+## Standalone workspace on Windows
+
+With the normal project virtual environment, finish a crypto research run once. Use a private PowerShell terminal without session recording.
 
 ```powershell
 .\.venv\Scripts\python.exe -m project_invest.rie.hardware --storage runtime\crypto_paper

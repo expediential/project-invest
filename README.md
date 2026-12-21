@@ -4,7 +4,7 @@
 
 **Private, proprietary quantitative research software for Indian equities and cryptocurrency markets.**
 
-See [Research Intelligence](docs/RESEARCH_INTELLIGENCE.md) for private, source-linked analysis of completed research, optional local models and allocation discovery.
+On an approved workstation, the crypto launcher can also run [automatic Qwen reviews](docs/RESEARCH_INTELLIGENCE.md#automatic-reviews-with-the-crypto-bot). The private dashboard shows which markets have been reviewed and how many completed paper trades can be verified.
 
 Project Invest is an experimental, paper-only quantitative research workspace. It collects permitted market data, engineers simple features, evaluates bounded strategy candidates, applies independent risk controls, and records simulated portfolio activity. Its purpose is to make research decisions inspectable—not to predict markets or promise returns.
 
