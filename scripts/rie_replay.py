@@ -9,7 +9,7 @@ from pathlib import Path
 from pydantic import TypeAdapter
 
 from project_invest.config import Settings
-from project_invest.domain.models import Candle, ResearchCycleReport, RiskLimits
+from project_invest.domain.models import Candle, ResearchCycleReport, RiskLimits, StrategyFamily
 from project_invest.services.backtesting import BacktestingEngine
 from project_invest.services.multi_timeframe import MultiTimeframeGate
 from project_invest.services.risk import RiskManager
@@ -31,7 +31,22 @@ def window(rows, symbol, end, count):
     return selected
 
 
-def run(root, symbol, page, start, end):
+def trials(page, start, end, compare_volume):
+    for index, genome in enumerate(catalog_genomes(page)[start:end], start):
+        if not compare_volume:
+            yield index, genome
+        elif genome.family == StrategyFamily.BREAKOUT:
+            # The library halves the stored parameter and floors the ratio at 0.70.
+            yield index, genome
+            yield index, genome.model_copy(update={
+                "strategy_id": genome.strategy_id + "-volume-100", "volume_confirmation": 2.0,
+            })
+
+
+def run(root, symbol, page, start, end, *, compare_volume=False):
+    candidates = list(trials(page, start, end, compare_volume))
+    if not candidates:
+        raise ValueError("The selected slice must include a breakout rule for volume comparison.")
     report = ResearchCycleReport.model_validate_json((root/"reports/latest-research.json").read_bytes())
     if (not report.report_id or report.provider != "binance_public_spot" or report.interval != "15m"
             or symbol not in report.catalog_observations or symbol in report.symbol_data_errors):
@@ -48,11 +63,13 @@ def run(root, symbol, page, start, end):
     bt = BacktestingEngine(StrategySignalEngine(), settings.order_slippage_bps, settings.fee_bps,
                            limits.max_risk_per_trade, quantity_step=.000001, periods_per_year=35040,
                            close_only_exits=True, hourly_gate=gate, risk_manager=RiskManager(limits,.000001))
-    for index, genome in enumerate(catalog_genomes(page)[start:end], start):
+    for index, genome in candidates:
         development = bt.development_slice(rows, genome)
         digest = sha256(TypeAdapter(list[Candle]).dump_json(development)).hexdigest()
         result = bt.run_walk_forward(symbol, rows, genome, 10000)
         yield dict(report=str(report.report_id), symbol=symbol, page=page, index=index,
+                   minimum_volume_ratio=(max(.7, genome.volume_confirmation * .5)
+                                         if genome.family == StrategyFamily.BREAKOUT else None),
                    development_sha256=digest, last_development=development[-1].timestamp.isoformat(),
                    genome=genome.model_dump(mode="json"), fees_bps=settings.fee_bps,
                    slippage_bps=settings.order_slippage_bps, risk=limits.model_dump(), capital=10000,
@@ -66,8 +83,11 @@ if __name__ == "__main__":
     parser.add_argument("--page", type=int, default=0, choices=range(CATALOG_ROUNDS))
     parser.add_argument("--start", type=int, default=0)
     parser.add_argument("--end", type=int, default=len(catalog_genomes()))
+    parser.add_argument("--compare-breakout-volume", action="store_true",
+                        help="Replay just the catalog breakout at its original and 1.00x volume floors.")
     args = parser.parse_args()
     if not 0 <= args.start < args.end <= len(catalog_genomes()):
         parser.error("Use a nonempty slice within a single catalog page")
-    for row in run(args.data, args.symbol, args.page, args.start, args.end):
+    for row in run(args.data, args.symbol, args.page, args.start, args.end,
+                   compare_volume=args.compare_breakout_volume):
         print(json.dumps(row, allow_nan=False), flush=True)

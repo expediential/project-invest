@@ -10,6 +10,21 @@ from project_invest.domain.models import Candle
 ROOT = Path(__file__).resolve().parents[1] / "scripts"
 
 
+def test_breakout_volume_comparison_keeps_the_catalog_control_intact():
+    replay = runpy.run_path(str(ROOT / "rie_replay.py"))
+    for page in range(replay["CATALOG_ROUNDS"]):
+        catalog = replay["catalog_genomes"](page)
+        trials = replay["trials"]
+        (i, control), (j, comparison) = trials(page, 0, len(catalog), True)
+        assert i == j and control == catalog[i] and control.family.value == "breakout"
+        assert control.volume_confirmation * .5 <= .7 and comparison.volume_confirmation * .5 == 1.
+        assert control.strategy_id != comparison.strategy_id
+        omit = {"strategy_id", "volume_confirmation"}
+        assert control.model_dump(exclude=omit) == comparison.model_dump(exclude=omit)
+        assert list(trials(page, i, i+1, False)) == [(i, control)]
+        assert not list(trials(page, 0, i, True))
+
+
 def test_replay_rejects_foreign_and_future_bars():
     window = runpy.run_path(str(ROOT / "rie_replay.py"))["window"]
     end = datetime(2026, 5, 1, tzinfo=timezone.utc)

@@ -54,6 +54,8 @@ For the integrated dashboard, configure **only a trusted loopback API process** 
 
 ### Interfaces and resource limits
 
+For a controlled strategy comparison, see the [breakout volume replay and its measured losses](BREAKOUT_VOLUME_REPLAY.md).
+
 The `ollama` adapter uses /api/chat. `openai`, `llama.cpp`, `llama.cpp-rpc` and `vllm` target loopback /v1/chat/completions with streaming usage. The server must support these fields. Model format and quantization are properties of installed weights. Set context, GPU layers, NUMA placement and thread limits on non-Ollama servers before serving. Configure bearer credentials by environment variable name beginning with RIE_BACKEND_. For [llama.cpp RPC](https://github.com/ggml-org/llama.cpp/blob/master/tools/rpc/README.md), a site-managed server must handle private workers. The adapter talks only to its HTTP gateway and requires explicit RPC approval. No RPC worker is created or exposed. See [vLLM serving](https://docs.vllm.ai/en/latest/serving/openai_compatible_server/).
 
 The gateway serializes one inference job and allows two waiting requests per process. Use one gateway process. A request timeout includes queue time. Model requests stream with size limits, redirects disabled and no environment proxy. Counted passes are bounded to one, two, three or four. The task router selects a role and plan, fetches typed snapshot data and optional notes, then generates a draft. Higher budgets add revisions or a separate candidate. A deterministic check scans citations and observed numeric values, signs and units. Unsupported drafts are withheld. A passing scan cannot establish factual accuracy. Review original evidence before acting on a finding.
