@@ -1,15 +1,18 @@
 import asyncio
 from datetime import timedelta
 from types import SimpleNamespace as Obj
+from uuid import uuid4
 
 import pytest
 
 from project_invest.domain.clock import utc_now
+from project_invest.domain.models import BacktestMetrics, RuleExitStats
 from project_invest.rie import automatic, engine, planning
 from project_invest.rie.automatic import AutomaticResearch
 from project_invest.rie.engine import Engine
 from project_invest.rie.inference import Allocation, Completion, Unavailable
 from project_invest.rie.memory import Notebook
+from project_invest.rie.review_history import previous_review
 
 
 def prepare(tmp_path, monkeypatch):
@@ -113,6 +116,56 @@ def test_defer_without_saving_then_retry(tmp_path, monkeypatch, reason):
         assert not prompts and not job.engine.book.export() and "sensitive" not in str(job.status)
     asyncio.run(job.tick())
     assert len(job.engine.book.export()) == 1
+
+
+def archived_case(job):
+    storage = job.engine.storage
+    current = storage.load_latest_report("research")
+    metrics = BacktestMetrics(trades=4, win_rate=.5, total_return=.001, sharpe_ratio=1.,
+        max_drawdown=.01, profit_factor=1.25, final_equity=10010, rule_exits=RuleExitStats(
+            trades=4, wins=2, gross_profit=50, gross_loss=40, largest_win=31, initial_capital=10000))
+    trial = Obj(holdout_metrics=metrics)
+    row = Obj(symbol="SOL/USDT", evolution=Obj(promotion_finalists=[trial]))
+    report = Obj(report_id=uuid4(), provider=current.provider, interval=current.interval,
+                 finished_at=current.finished_at-timedelta(hours=6), results=[row], symbol_data_errors={})
+    storage.load_archived_report = lambda key, stream: report
+    job.engine.book.record_review(row.symbol, "prior", str(report.report_id), "private claim 999", "qwen")
+    return report
+
+
+def test_prior_review_changes_question_from_verified_archive_only(tmp_path, monkeypatch):
+    job, cfg, prompts = prepare(tmp_path, monkeypatch)
+    prior = archived_case(job)
+    job = AutomaticResearch(job.engine, cfg)
+    asyncio.run(job.tick())
+    prompt, = prompts
+    assert '"profitable_without_best":0' in prompt and '"profitable":1' in prompt
+    assert "stress all strategies" in prompt and "private claim" not in prompt
+    assert '"closed":0' in prompt and '"current_simulation"' in prompt
+    note = job.engine.book.export()[0]
+    assert str(prior.report_id) in note["body"] and "may overlap" in note["body"]
+    assert "no measured exits" in note["body"]
+
+
+@pytest.mark.parametrize("case", ["future", "foreign", "mismatch", "deleted", "error", "missing", "manual"])
+def test_review_history_ignores_unusable_or_removed_sources(tmp_path, monkeypatch, case):
+    job, _, _ = prepare(tmp_path, monkeypatch)
+    prior = archived_case(job)
+    if case == "future":
+        prior.finished_at = utc_now()
+    elif case == "foreign":
+        prior.results[0].symbol = "ETH/USDT"
+    elif case == "mismatch":
+        prior.report_id = uuid4()
+    elif case == "error":
+        prior.symbol_data_errors = {"SOL/USDT": "stale"}
+    elif case == "missing":
+        job.engine.storage.load_archived_report = lambda key, stream: None
+    else:
+        job.engine.book.remove(job.engine.book.export()[0]["id"])
+        if case == "manual":
+            job.engine.book.save("SOL/USDT", "finding", str(prior.report_id), "private claim")
+    assert previous_review(job.engine, "SOL/USDT", "a") is None
 
 
 def test_bounded_history_never_evicts_manual_notes_or_saves_duplicates(tmp_path):

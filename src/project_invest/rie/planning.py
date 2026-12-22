@@ -122,6 +122,10 @@ async def investigate(engine, q, profile, facts, notes, response, budget, check_
         payload = {"notes": notes} if notes else {}
         if "verified_paper_outcomes" in response:
             payload["verified_paper_outcomes"] = response["verified_paper_outcomes"]
+        if "previous_review" in response:
+            payload["previous_simulation"] = response["previous_review"]
+            payload["current_simulation"] = coverage(facts["finalists"])
+            payload["instruction"] = "Compare overlapping simulations. Never treat these as paper fills."
         if stage in ("review", "final"):
             payload["coverage"] = coverage(facts["finalists"])
             payload["previous_plans"] = response["plans"][-2:]

@@ -5,7 +5,7 @@ from types import SimpleNamespace as Obj
 import pytest
 
 from project_invest.domain.models import (
-    EntryFilter, ExecutionMode, OrderStatus, RuleExitStats, SignalAction, StrategyFamily, StrategyGenome,
+    BacktestMetrics, EntryFilter, ExecutionMode, OrderStatus, RuleExitStats, SignalAction, StrategyFamily, StrategyGenome,
 )
 from project_invest.rie import engine
 from project_invest.rie.engine import Engine, Query, assess
@@ -121,16 +121,31 @@ def test_complete_holdout_even_when_winner_would_be_truncated():
     assert "-0.2000%" in inspect_rows(raw, "holdout", "first_rank")
 
 
-def test_cutoff_only_result_preserves_holdout_without_inventing_exit_stress():
-    exits = RuleExitStats(trades=0, wins=0, gross_profit=0, gross_loss=0, largest_win=0,
-                          initial_capital=10000, entry_notional=0, before_costs=0)
-    metrics = Obj(total_return=.01, sharpe_ratio=.4, max_drawdown=.02, rule_exits=exits)
+def holdout_snapshot(metrics):
     trial = Obj(holdout_metrics=metrics, genome=StrategyGenome(family=StrategyFamily.DONCHIAN))
     row = Obj(symbol="SOL/USDT", evolution=Obj(promotion_finalists=[trial]))
     report = Obj(report_id="r1", provider="binance_public_spot", interval="15m",
                  symbol_data_errors={}, catalog_observations={}, finished_at=datetime.now(timezone.utc),
                  results=[row])
-    raw = snapshot(Obj(load_latest_report=lambda stream: report), row.symbol)
+    return snapshot(Obj(load_latest_report=lambda stream: report), row.symbol)
+
+
+def test_snapshot_rejects_impossible_profit_after_removing_only_winner():
+    exits = RuleExitStats(trades=1, wins=1, gross_profit=50, gross_loss=0,
+                          largest_win=10, initial_capital=10000)
+    metrics = BacktestMetrics(trades=1, win_rate=1, total_return=.005, sharpe_ratio=.4,
+                              max_drawdown=.02, profit_factor=None, final_equity=10050, rule_exits=exits,
+                              gross_profit=50, gross_loss=0, largest_win=50)
+    with pytest.raises(Unavailable, match="Inconsistent rule-exit"):
+        holdout_snapshot(metrics)
+    metrics.rule_exits.largest_win = 50
+    assert holdout_snapshot(metrics)["finalists"][0]["without_best"] == 0
+
+
+def test_cutoff_only_result_preserves_holdout_without_inventing_exit_stress():
+    exits = RuleExitStats(trades=0, wins=0, gross_profit=0, gross_loss=0, largest_win=0,
+                          initial_capital=10000, entry_notional=0, before_costs=0)
+    raw = holdout_snapshot(Obj(total_return=.01, sharpe_ratio=.4, max_drawdown=.02, rule_exits=exits))
     totals = coverage(raw["finalists"])
     assert totals["positive_returns"] == 1 and totals["measured_costs"] == totals["rule_exit_results"] == 0
     assert "+1.0000%" in inspect_rows(raw, "holdout", "all")

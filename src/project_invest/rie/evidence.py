@@ -4,6 +4,7 @@ import math
 import re
 
 from project_invest.services.feature_engineering import FeatureEngineeringEngine
+from project_invest.services.strategy_promotion import without_largest_win
 from .inference import Unavailable
 
 
@@ -59,7 +60,10 @@ def snapshot(storage, symbol):
                 raise Unavailable("Invalid exit evidence.")
             entry["exits"] = x.trades
             if x.trades:
-                entry.update(net=x.pnl, costs=x.cost_drag, without_best=round(x.pnl - x.largest_win, 4))
+                remaining = without_largest_win(m)
+                if remaining is None:
+                    raise Unavailable("Inconsistent rule-exit evidence.")
+                entry.update(net=x.pnl, costs=x.cost_drag, without_best=remaining)
         result["finalists"].append(entry)
     return result
 

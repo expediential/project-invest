@@ -114,7 +114,7 @@ class Engine:
         self.active = None
         self.outcome_symbols = frozenset()
 
-    async def ask(self, q):
+    async def ask(self, q, *, previous_review=None):
         check_text(q.question + "\n" + q.document)
         if self.pending >= 3:
             raise Unavailable("Research queue full.")
@@ -124,7 +124,7 @@ class Engine:
                 async with self.lock:
                     self.active = q.symbol
                     try:
-                        return await self._ask(q)
+                        return await self._ask(q, previous_review)
                     finally:
                         self.active = None
         except TimeoutError:
@@ -132,7 +132,7 @@ class Engine:
         finally:
             self.pending -= 1
 
-    async def _ask(self, q):
+    async def _ask(self, q, previous_review=None):
         task = classify(q)
         facts = await asyncio.to_thread(snapshot, self.storage, q.symbol)
         response = dict(summary=explain(facts), evidence=facts, answer=None, warnings=[],
@@ -178,6 +178,8 @@ class Engine:
             notes = await asyncio.to_thread(self.book.recall, q.symbol, q.question, model, vector)
             response["sources"].update({key: key for key in notes})
         if not q.document and q.task == "auto" and task not in ("math", "code"):
+            if previous_review:
+                response["previous_review"] = previous_review
             return await investigate(self, q, p, facts, notes, response, BUDGETS[q.budget], check_text)
         compact = {key: val for key, val in facts.items() if key not in ("market", "finalists")}
         compact["currency"] = "USDT" if q.symbol.endswith("/USDT") else None

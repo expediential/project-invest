@@ -41,6 +41,13 @@ class Notebook:
                              (symbol, fingerprint)).fetchone()
             return row[0] if row else None
 
+    def prior_sources(self, symbol, current):
+        """Read references only. Neither model prose nor manual notes enter unattended reviews."""
+        with self.connect() as db:
+            return [row[0] for row in db.execute(
+                """SELECT source FROM notes WHERE kind='automatic' AND symbol=? AND source<>?
+                   GROUP BY source ORDER BY max(id) DESC LIMIT 3""", (symbol, current))]
+
     def record_review(self, symbol, fingerprint, source, body, model):
         # connect() acquires the SQLite write transaction during retention cleanup.
         # Keep the cursor even if an operator subsequently deletes the note.

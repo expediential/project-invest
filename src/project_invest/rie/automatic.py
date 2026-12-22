@@ -9,11 +9,16 @@ from project_invest.domain.clock import utc_now
 from .engine import Query
 from .inference import Unavailable
 from .outcomes import describe_experience, experience, verified_outcomes
+from .review_history import compare, previous_review
 
 log = logging.getLogger(__name__)
 
 
-def review_question(stats):
+def review_question(stats, previous=None):
+    if previous and previous["profitable"] > previous["profitable_without_best"]:
+        return "Compare holdout returns and stress all strategies for dependence on the largest win and double costs."
+    if not stats["closed"] and previous and not previous["profitable"]:
+        return "Compare holdout returns and stress all strategies for costs and removing the largest win."
     if not stats["closed"]:
         return "How robust is the strongest historical result to double costs and removing the largest win?"
     if stats["latest_net_usdt"] < 0 or stats["family_net_usdt"] < 0:
@@ -87,14 +92,17 @@ class AutomaticResearch:
                 if self.engine.pending:
                     return
                 self.status["state"] = "Reviewing completed research."
-                question = review_question(stats)
-                reply = await self.engine.ask(Query(symbol=symbol, question=question, profile="auto", budget="fast"))
+                previous = await asyncio.to_thread(previous_review, self.engine, symbol, source)
+                question = review_question(stats, previous)
+                reply = await self.engine.ask(Query(symbol=symbol, question=question, profile="auto", budget="fast"),
+                                              previous_review=previous)
                 if (not reply.get("grounded") or reply["sources"]["S1"] != source
                         or reply.get("verified_paper_outcomes") != stats
                         or ("paper" in reply["tools"] and not reply["paper"].get("matches_research"))
                         or (await asyncio.to_thread(self._inputs, symbol))[1] != key):
                     raise Unavailable("Evidence changed or was inconclusive. Will retry.")
-                body = "\n\n".join((describe_experience(stats), question, reply["answer"]))
+                comparison = compare(previous, reply["evidence"])
+                body = "\n\n".join(filter(None, (describe_experience(stats), comparison, question, reply["answer"])))
                 reviewed = await asyncio.to_thread(self.engine.book.record_review, symbol, key, source,
                                                    body, reply["model"])
                 if reviewed:
