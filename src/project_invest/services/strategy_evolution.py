@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import random
 import multiprocessing
+from copy import copy
 from itertools import chain
 from math import isfinite
 from time import perf_counter
@@ -91,6 +92,7 @@ class StrategyEvolutionEngine:
         self.population_size = max(len(catalog_genomes()) + 2, population_size)
         self.generations = max(1, generations)
         self.initial_capital = initial_capital
+        self.seed = seed
         self.random = random.Random(seed)
         self.processes = processes
         self.compute_mode = compute_mode
@@ -106,6 +108,15 @@ class StrategyEvolutionEngine:
         market_regime: MarketRegime | None = None,
         catalog_round: int = 0,
     ) -> EvolutionReport:
+        session = self
+        if self.crypto_intraday:
+            # Use the persisted, unwrapped round. Restarts and other symbols must
+            # neither repeat a previous round nor advance this market's stream.
+            session = copy(self)
+            session.random = random.Random(f"crypto:{self.seed}:{symbol}:{catalog_round}")
+        return session._search(symbol, candles, has_position, seed_genomes, market_regime, catalog_round)
+
+    def _search(self, symbol, candles, has_position, seed_genomes, market_regime, catalog_round):
         # Keep catalog seeds available even as learned registry candidates accumulate.
         seeds = catalog_genomes(catalog_round)
         catalog_size = len(seeds)
@@ -444,7 +455,12 @@ class StrategyEvolutionEngine:
             rsi_exit_threshold=round(self.random.uniform(42.0, 72.0), 2),
             breakout_lookback=self.random.randint(32, 72) if slow else self.random.randint(6, 28),
             breakout_buffer=round(self.random.uniform(0.0, 0.004), 4),
-            volume_confirmation=round(self.random.uniform(0.65, 1.15), 2),
+            # The CPU and CUDA rules apply max(0.7, parameter / 2). The old
+            # range always collapsed to 0.70. Retain that baseline alongside
+            # the prior-average threshold. Mutations explore nearby levels.
+            volume_confirmation=(self.random.choice((1.4, 2.0))
+                                 if self.crypto_intraday and family == StrategyFamily.BREAKOUT
+                                 else round(self.random.uniform(0.65, 1.15), 2)),
             stop_loss_pct=round(self.random.uniform(0.006, 0.03), 4),
             take_profit_pct=round(self.random.uniform(0.012, 0.07), 4),
             risk_fraction=round(self.random.uniform(0.03, 0.16), 4),
