@@ -147,6 +147,20 @@ def test_prior_review_changes_question_from_verified_archive_only(tmp_path, monk
     assert "no measured exits" in note["body"]
 
 
+def test_previous_cost_loss_changes_automatic_review_focus(tmp_path, monkeypatch):
+    job, _, prompts = prepare(tmp_path, monkeypatch)
+    prior = archived_case(job)
+    metrics = prior.results[0].evolution.promotion_finalists[0].holdout_metrics
+    metrics.rule_exits.before_costs = 3.67
+    metrics.rule_exits.gross_loss = 88.7
+    metrics.total_return = -.00387
+    metrics.final_equity = 9961.3
+    metrics.profit_factor = 50 / 88.7
+    asyncio.run(job.tick())
+    prompt, = prompts
+    assert '"erased_by_costs":1' in prompt and "gains lost to costs" in prompt
+
+
 @pytest.mark.parametrize("case", ["future", "foreign", "mismatch", "deleted", "error", "missing", "manual"])
 def test_review_history_ignores_unusable_or_removed_sources(tmp_path, monkeypatch, case):
     job, _, _ = prepare(tmp_path, monkeypatch)

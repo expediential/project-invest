@@ -172,6 +172,19 @@ def test_stress_counts_only_observed_exits_and_keeps_zero_separate_from_missing(
     assert "1/2 profitable" in result and "1/1 profitable" in result
     assert "#1 donchian (39) · no completed rule exits" in result
     assert "#4 donchian (39) · missing exit breakdown" in result
+
+
+def test_stress_separates_cost_losses_from_weak_entries_and_missing_data():
+    raw = facts()
+    raw["finalists"] = raw["finalists"][:6]
+    for row, (gross, net) in zip(raw["finalists"], [(3.67, -38.7), (-5, -8), (5, 0),
+                                                  (None, -1), (.00001, -1), (12, 10)], strict=True):
+        row.update(before_costs=gross, net=net, costs=None if gross is None else gross-net)
+    totals = coverage(raw["finalists"])
+    assert totals["cost_samples"] == 5 and totals["positive_before_costs"] == 3
+    assert totals["erased_by_costs"] == 2
+    result = inspect_rows(raw, "stress", "all")
+    assert "Before costs, 3/5 were profitable. Costs erased the profit for 2." in result
     strongest = inspect_rows(raw, "stress", "best_return")
     assert "#1 " in strongest and "#2 " not in strongest and "net +0.0000" not in strongest
 

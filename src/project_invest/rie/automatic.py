@@ -17,6 +17,8 @@ log = logging.getLogger(__name__)
 def review_question(stats, previous=None):
     if previous and previous["profitable"] > previous["profitable_without_best"]:
         return "Compare holdout returns and stress all strategies for dependence on the largest win and double costs."
+    if previous and previous.get("erased_by_costs"):
+        return "Compare holdout returns and stress all strategies for gains lost to costs and removing the largest win."
     if not stats["closed"] and previous and not previous["profitable"]:
         return "Compare holdout returns and stress all strategies for costs and removing the largest win."
     if not stats["closed"]:

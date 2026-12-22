@@ -2,7 +2,7 @@
 from uuid import UUID
 
 from project_invest.services.strategy_promotion import without_largest_win
-from .planning import coverage
+from .planning import cost_breakdown, coverage
 
 
 def previous_review(engine, symbol, source):
@@ -32,10 +32,11 @@ def previous_review(engine, symbol, source):
                 continue
             net = without_largest_win(metrics)
             if net is not None:
-                measured.append((metrics.rule_exits.pnl, net))
+                measured.append((metrics.rule_exits, net))
         if measured:
             return dict(source=str(key), finished=prior.finished_at.isoformat(), tested=len(measured),
-                        profitable=sum(pnl > 0 for pnl, _ in measured),
+                        **cost_breakdown((x.before_costs, x.pnl) for x, _ in measured),
+                        profitable=sum(x.pnl > 0 for x, _ in measured),
                         profitable_without_best=sum(net > 0 for _, net in measured))
     return None
 

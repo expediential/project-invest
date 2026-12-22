@@ -53,9 +53,18 @@ def validate_scope(plan, question, symbol):
     return ResearchPlan(tool=requested[0], focus=focus, cross_check=requested[1] if len(requested) > 1 else "none")
 
 
+def cost_breakdown(outcomes):
+    """Compare the same rule exits before and after costs at ledger precision."""
+    pairs = [(round(gross, 4), net) for gross, net in outcomes if gross is not None]
+    return dict(cost_samples=len(pairs),
+                positive_before_costs=sum(gross > 0 for gross, _ in pairs),
+                erased_by_costs=sum(gross > 0 and net <= 0 for gross, net in pairs))
+
+
 def coverage(rows):
     exits = [r for r in rows if r.get("exits", 0) > 0 and "net" in r]
-    return dict(finalists=len(rows), positive_returns=sum(r["return_pct"] > 0 for r in rows),
+    return dict(**cost_breakdown((r.get("before_costs"), r["net"]) for r in exits),
+                finalists=len(rows), positive_returns=sum(r["return_pct"] > 0 for r in rows),
                 rule_exit_results=len(exits), positive_net=sum(r["net"] > 0 for r in exits),
                 positive_without_best=sum(r["without_best"] > 0 for r in exits),
                 measured_costs=sum(r["costs"] is not None for r in exits),
@@ -75,6 +84,9 @@ def inspect_rows(facts, tool, focus):
             return "No rule-exit breakdown is available [S1]."
         lines = [f"Rule exits excluding cutoff sales [S1] · {totals['positive_net']}/{totals['rule_exit_results']} "
                  f"profitable. {totals['positive_without_best']} stay profitable after removing their largest win."]
+        if totals["cost_samples"]:
+            lines.append(f"Before costs, {totals['positive_before_costs']}/{totals['cost_samples']} "
+                         f"were profitable. Costs erased the profit for {totals['erased_by_costs']}.")
         if totals["measured_costs"]:
             lines.append(f"Subtracting one additional copy of measured costs leaves "
                          f"{totals['positive_with_extra_costs']}/{totals['measured_costs']} profitable.")

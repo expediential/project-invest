@@ -63,7 +63,7 @@ def snapshot(storage, symbol):
                 remaining = without_largest_win(m)
                 if remaining is None:
                     raise Unavailable("Inconsistent rule-exit evidence.")
-                entry.update(net=x.pnl, costs=x.cost_drag, without_best=remaining)
+                entry.update(net=x.pnl, costs=x.cost_drag, before_costs=x.before_costs, without_best=remaining)
         result["finalists"].append(entry)
     return result
 
