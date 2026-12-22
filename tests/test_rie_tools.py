@@ -25,6 +25,17 @@ def test_breakout_volume_comparison_keeps_the_catalog_control_intact():
         assert not list(trials(page, 0, i, True))
 
 
+def test_risk_target_replay_preserves_index_and_excludes_multi_parameter_comparisons():
+    replay = runpy.run_path(str(ROOT / "rie_replay.py"))
+    cases = list(replay["trials"](24, 0, 1, False, True))
+    assert [index for index, _ in cases] == [0, 0]
+    original, candidate = [genome for _, genome in cases]
+    assert original == replay["catalog_genomes"](24)[0]
+    assert original.take_profit_pct > candidate.take_profit_pct == original.stop_loss_pct
+    with pytest.raises(ValueError):
+        list(replay["trials"](0, 0, 1, True, True))
+
+
 def test_replay_rejects_foreign_and_future_bars():
     window = runpy.run_path(str(ROOT / "rie_replay.py"))["window"]
     end = datetime(2026, 5, 1, tzinfo=timezone.utc)

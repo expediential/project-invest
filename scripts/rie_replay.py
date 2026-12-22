@@ -14,6 +14,8 @@ from project_invest.services.backtesting import BacktestingEngine
 from project_invest.services.multi_timeframe import MultiTimeframeGate
 from project_invest.services.risk import RiskManager
 from project_invest.services.strategy_catalog import CATALOG_ROUNDS, catalog_genomes
+from project_invest.services.strategy_evolution import matched_risk_target
+from project_invest.services.strategy_promotion import without_largest_win
 from project_invest.services.strategy_signals import StrategySignalEngine
 
 
@@ -31,9 +33,16 @@ def window(rows, symbol, end, count):
     return selected
 
 
-def trials(page, start, end, compare_volume):
+def trials(page, start, end, compare_volume, compare_target=False):
+    if compare_volume and compare_target:
+        raise ValueError("Change one parameter at a time.")
     for index, genome in enumerate(catalog_genomes(page)[start:end], start):
-        if not compare_volume:
+        if compare_target:
+            paired = matched_risk_target(genome)
+            if paired:
+                yield index, genome
+                yield index, paired
+        elif not compare_volume:
             yield index, genome
         elif genome.family == StrategyFamily.BREAKOUT:
             # The library halves the stored parameter and floors the ratio at 0.70.
@@ -43,10 +52,10 @@ def trials(page, start, end, compare_volume):
             })
 
 
-def run(root, symbol, page, start, end, *, compare_volume=False):
-    candidates = list(trials(page, start, end, compare_volume))
+def run(root, symbol, page, start, end, *, compare_volume=False, compare_target=False):
+    candidates = list(trials(page, start, end, compare_volume, compare_target))
     if not candidates:
-        raise ValueError("The selected slice must include a breakout rule for volume comparison.")
+        raise ValueError("No matching trials in the selected catalog slice.")
     report = ResearchCycleReport.model_validate_json((root/"reports/latest-research.json").read_bytes())
     if (not report.report_id or report.provider != "binance_public_spot" or report.interval != "15m"
             or symbol not in report.catalog_observations or symbol in report.symbol_data_errors):
@@ -73,7 +82,8 @@ def run(root, symbol, page, start, end, *, compare_volume=False):
                    development_sha256=digest, last_development=development[-1].timestamp.isoformat(),
                    genome=genome.model_dump(mode="json"), fees_bps=settings.fee_bps,
                    slippage_bps=settings.order_slippage_bps, risk=limits.model_dump(), capital=10000,
-                   validation=result.model_dump(mode="json"), holdout_evaluated=False)
+                   validation=result.model_dump(mode="json"), net_without_best=without_largest_win(result),
+                   holdout_evaluated=False)
 
 
 if __name__ == "__main__":
@@ -83,11 +93,14 @@ if __name__ == "__main__":
     parser.add_argument("--page", type=int, default=0, choices=range(CATALOG_ROUNDS))
     parser.add_argument("--start", type=int, default=0)
     parser.add_argument("--end", type=int, default=len(catalog_genomes()))
-    parser.add_argument("--compare-breakout-volume", action="store_true",
+    comparisons = parser.add_mutually_exclusive_group()
+    comparisons.add_argument("--compare-risk-target", action="store_true",
+                             help="Compare catalog controls with a profit target equal to the stop distance.")
+    comparisons.add_argument("--compare-breakout-volume", action="store_true",
                         help="Replay just the catalog breakout at its original and 1.00x volume floors.")
     args = parser.parse_args()
     if not 0 <= args.start < args.end <= len(catalog_genomes()):
         parser.error("Use a nonempty slice within a single catalog page")
     for row in run(args.data, args.symbol, args.page, args.start, args.end,
-                   compare_volume=args.compare_breakout_volume):
+                   compare_volume=args.compare_breakout_volume, compare_target=args.compare_risk_target):
         print(json.dumps(row, allow_nan=False), flush=True)

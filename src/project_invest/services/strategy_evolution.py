@@ -30,6 +30,15 @@ from project_invest.services.compute import process_pool_limit
 _worker_context = None
 
 
+def matched_risk_target(control: StrategyGenome) -> StrategyGenome | None:
+    """One shorter profit target for comparison, retaining the original stop and sizing."""
+    target = control.stop_loss_pct
+    if not .01 <= target < control.take_profit_pct:
+        return None
+    return control.model_copy(update={"take_profit_pct": target,
+                                      "strategy_id": f"{control.strategy_id}-one-risk"})
+
+
 def trading_rule(genome: StrategyGenome) -> tuple:
     """Identify normalized entry/exit rules independently of IDs and position sizing."""
     common = (genome.family, genome.entry_filter, genome.stop_loss_pct, genome.take_profit_pct)
@@ -222,6 +231,24 @@ class StrategyEvolutionEngine:
                        and round(stats.pnl - stats.largest_win, 4) > 0)
         return (2 if diversified else 1), trial.score
 
+    def _paired_targets(self, family_best, tried):
+        # Freeze at most three comparisons before opening any validation fold.
+        # Shorter targets may spread realized gains over more exits or cut
+        # winning runs short. The control and variant face identical gates.
+        minimum = self.promotion_gate.thresholds.min_validation_trades if self.promotion_gate else 1
+        pairs = []
+        for parent in sorted(family_best.values(), key=self._breeding_rank, reverse=True):
+            exits = parent.metrics.rule_exits
+            if not exits or exits.trades <= minimum or exits.pnl <= 0:
+                continue
+            paired = matched_risk_target(parent.genome)
+            if paired and trading_rule(paired) not in tried:
+                tried.add(trading_rule(paired))
+                pairs.append(paired)
+                if len(pairs) == 3:
+                    break
+        return pairs
+
     def _evolve_population(self, symbol, candles, population, has_position, executor, catalog_size, pending,
                            rechecks=()):
         retained = []
@@ -241,6 +268,7 @@ class StrategyEvolutionEngine:
                     # Only now open validation. No score, trade count or family
                     # winner from this pass can affect any generated rule.
                     population = frozen
+                    population.extend(self._paired_targets(family_best, tried))
                     # Pair the strongest training-only Donchian rule with one
                     # faster exit. Both keep their original entries and limits.
                     breakout = family_best.get(StrategyFamily.DONCHIAN)
