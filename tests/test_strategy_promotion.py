@@ -106,6 +106,40 @@ def test_cutoff_sales_cannot_rescue_losses_or_supply_validation_evidence():
     assert not gate.assess_validation(candidate).approved
 
 
+@pytest.mark.parametrize("period", ["validation_metrics", "holdout_metrics"])
+@pytest.mark.parametrize("changes", [
+    {"largest_win": 100}, {"largest_win": 140}, {"largest_win": 99.99999},
+    {"largest_win": 0}, {"largest_win": 1}, {"wins": 31}, {"wins": 30},
+    {"wins": 1, "largest_win": 200},
+])
+def test_crypto_gate_requires_repeatable_profit_on_real_exits(period, changes):
+    from project_invest.services.strategy_promotion import largest_win_dependent
+
+    gate = StrategyPromotionGate(PromotionThresholds(0, 0, .1, 20, 1.1, .5, .4, .02, .6), require_holdout=True)
+    candidate = make_evaluation(validation_sharpe=1, validation_return=.01, validation_drawdown=.02,
+                                validation_trades=30, validation_win_rate=.7)
+    good = candidate.validation_metrics
+    candidate.holdout_metrics = good
+    assert gate.assess(candidate).approved
+    updated = good.model_copy(update={"rule_exits":good.rule_exits.model_copy(update=changes)})
+    setattr(candidate, period, updated)
+    assert gate.assess_validation(candidate).approved == (period == "holdout_metrics")
+    assert not gate.assess(candidate).approved
+    assert gate.apply(candidate, make_buy_signal()).action == SignalAction.HOLD
+    sell = make_buy_signal().model_copy(update={"action":SignalAction.SELL})
+    assert gate.apply(candidate, sell) is sell
+    if changes.get("largest_win") == 140:
+        assert largest_win_dependent(updated) and "largest win" in gate.assess(candidate).reason
+
+
+def test_removing_winner_preserves_validation_sample_floor():
+    gate = StrategyPromotionGate(PromotionThresholds(0, 0, .1, 20, 1.1, .5, .4, .02, .6), require_holdout=True)
+    candidate = make_evaluation(validation_sharpe=1, validation_return=.01, validation_drawdown=.02,
+                                validation_trades=20, validation_win_rate=.7)
+    assert not gate.assess_validation(candidate).approved
+    assert "20 rule exits remaining" in gate.assess_validation(candidate).reason
+
+
 def test_recent_holdout_can_only_veto_a_validated_entry():
     thresholds = PromotionThresholds(0, 0, .1, 20, 1.1, .5, .4, .02, .6)
     gate = StrategyPromotionGate(thresholds, require_holdout=True)

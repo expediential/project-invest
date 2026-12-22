@@ -16,6 +16,39 @@ def invalid_metric(metrics: BacktestMetrics) -> str | None:
     return None
 
 
+def without_largest_win(metrics: BacktestMetrics) -> float | None:
+    """Net on rule exits only, with one best net winner removed at ledger precision."""
+    exits = metrics.rule_exits
+    if (not exits or invalid_metric(metrics) or not 1 <= exits.trades <= metrics.trades
+            or not 0 <= exits.wins <= exits.trades
+            or (exits.wins == exits.trades and exits.gross_loss > 0)
+            or (exits.wins == 0) != (exits.gross_profit == 0)
+            or (exits.wins == 0) != (exits.largest_win == 0)
+            or exits.largest_win > exits.gross_profit
+            or exits.largest_win * exits.wins + .0001 < exits.gross_profit):
+        return None
+    return round(exits.pnl - exits.largest_win, 4)
+
+
+def largest_win_dependent(metrics: BacktestMetrics) -> bool:
+    remaining = without_largest_win(metrics)
+    return bool(remaining is not None and remaining <= 0 and metrics.total_return > 0
+                and metrics.rule_exits.pnl > 0)
+
+
+def _winner_check(metrics, period, minimum):
+    remaining = without_largest_win(metrics)
+    if remaining is None:
+        return PromotionAssessment(False, True, f"{period} has inconsistent rule-exit evidence.")
+    if remaining <= 0 or metrics.rule_exits.wins < 2:
+        return PromotionAssessment(False, True,
+            f"{period} net after costs without the largest win is {remaining:+.4f} excluding cutoff sales.")
+    if metrics.rule_exits.trades - 1 < minimum:
+        return PromotionAssessment(False, True,
+            f"{period} requires {minimum} rule exits remaining after removing the largest win.")
+    return None
+
+
 @dataclass(frozen=True)
 class PromotionThresholds:
     min_validation_sharpe: float
@@ -61,7 +94,7 @@ class StrategyPromotionGate:
         if exits.trades < 1 or exits.trades > recent.trades or exits.pnl <= 0:
             return PromotionAssessment(False, True,
                 f"Holdout returned {exits.total_return:.3%} on {exits.trades} strategy exits without the cutoff sale.")
-        return decision
+        return _winner_check(recent, "Holdout", 1) or decision
 
     def assess_validation(self, evaluation: StrategyEvaluation) -> PromotionAssessment:
         """Decide eligibility for the final check without consulting later prices."""
@@ -161,6 +194,8 @@ class StrategyPromotionGate:
                 return PromotionAssessment(False, True, f"Validation has only {exits.trades} strategy exits without cutoff sales.")
             if exits.pnl <= 0 or exits.total_return < self.thresholds.min_validation_return:
                 return PromotionAssessment(False, True, f"Validation returned {exits.total_return:.3%} without cutoff sales.")
+            if failure := _winner_check(metrics, "Validation", self.thresholds.min_validation_trades):
+                return failure
             if exits.profit_factor is not None and exits.profit_factor < self.thresholds.min_validation_profit_factor:
                 return PromotionAssessment(False, True, "Validation profit factor is too low without cutoff sales.")
             if exits.win_rate < self.thresholds.min_validation_win_rate and not (

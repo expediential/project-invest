@@ -29,7 +29,7 @@ from project_invest.services.meta_strategy import MetaStrategySelector
 from project_invest.services.multi_timeframe import MultiTimeframeGate, check_spot_confirmation
 from project_invest.services.sentiment_overlay import SentimentSignalAdjuster
 from project_invest.services.trade_memory import TradeMemoryService
-from project_invest.services.strategy_promotion import StrategyPromotionGate
+from project_invest.services.strategy_promotion import StrategyPromotionGate, largest_win_dependent
 from project_invest.services.strategy_registry import StrategyRegistryService
 from project_invest.services.strategy_signals import StrategySignalEngine
 from project_invest.services.universe import market_for_symbol
@@ -222,6 +222,10 @@ class TradingLab:
                     latest_signal = self.promotion_gate.apply(selected, raw_signal)
                     if not approved and latest_signal.action == SignalAction.HOLD:
                         failure = self.promotion_gate.assess(selected).reason
+                        dependent = sum(largest_win_dependent(e.holdout_metrics) for e in evaluations
+                                        if e.holdout_metrics is not None)
+                        if dependent:
+                            failure += f" Holdouts relying on the largest win: {dependent}."
                         latest_signal = latest_signal.model_copy(update={"reason":
                             f"No validated entry strategy (0 of {len(evaluations)} approved). Top candidate: {failure}"})
                     elif approved and not entries:

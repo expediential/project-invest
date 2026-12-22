@@ -132,6 +132,8 @@ if(exits?.tested){
   const measured=exits.tested-exits.unknown;
   info.textContent=measured?exits.profitable_on_both+' of '+measured+' holdouts were profitable both with and without the test-end sale.':'';
   if(exits.cutoff_dependent)info.textContent+=' Only the test-end sale made '+exits.cutoff_dependent+' profitable.';
+  if(exits.largest_win_dependent)info.textContent+=' '+exits.largest_win_dependent+' relied on the largest win.';
+  if(measured && exits.profitable_without_best!=null)info.textContent+=' '+exits.profitable_without_best+' stayed profitable without that win and the test-end sale.';
   if(exits.unknown)info.textContent+=' Exit breakdown pending for '+exits.unknown+'.';
   block.append(info);
 }

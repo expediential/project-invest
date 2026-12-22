@@ -417,6 +417,7 @@ def replay_decision_evidence(episode_id: str, request: Request):
 
 @app.get('/api/strategies/readiness')
 def strategy_readiness(request: Request):
+    from project_invest.services.strategy_promotion import largest_win_dependent, without_largest_win
     container = get_container(request)
     report = container.storage.load_latest_report(stream='research')
     rows = []
@@ -432,6 +433,9 @@ def strategy_readiness(request: Request):
                 "unknown": len(holdouts) - len(known),
                 "profitable_on_both": sum(h.total_return > 0 and h.rule_exits.pnl > 0 for h in known),
                 "cutoff_dependent": sum(h.total_return > 0 and h.rule_exits.pnl <= 0 for h in known),
+                "largest_win_dependent": sum(largest_win_dependent(h) for h in known),
+                "profitable_without_best": sum(h.total_return > 0 and (without_largest_win(h) or 0) > 0
+                                               for h in known),
             }
             trials = []
             for trial in result.evolution.regime_trials:
