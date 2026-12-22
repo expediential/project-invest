@@ -54,7 +54,7 @@ def validate_scope(plan, question, symbol):
 
 
 def coverage(rows):
-    exits = [r for r in rows if "net" in r]
+    exits = [r for r in rows if r.get("exits", 0) > 0 and "net" in r]
     return dict(finalists=len(rows), positive_returns=sum(r["return_pct"] > 0 for r in rows),
                 rule_exit_results=len(exits), positive_net=sum(r["net"] > 0 for r in exits),
                 positive_without_best=sum(r["without_best"] > 0 for r in exits),
@@ -70,6 +70,8 @@ def inspect_rows(facts, tool, focus):
     currency = " USDT" if facts["symbol"].endswith("/USDT") else " in quote currency"
     if tool == "stress":
         if not totals["rule_exit_results"]:
+            if any(r.get("exits") == 0 for r in rows):
+                return "No completed rule exits to stress in the available breakdowns [S1]."
             return "No rule-exit breakdown is available [S1]."
         lines = [f"Rule exits excluding cutoff sales [S1] · {totals['positive_net']}/{totals['rule_exit_results']} "
                  f"profitable. {totals['positive_without_best']} stay profitable after removing their largest win."]
@@ -93,7 +95,9 @@ def inspect_rows(facts, tool, focus):
         if tool == "holdout":
             lines.append(f"{label} · return {r['return_pct']:+.4f}%, drawdown {r['drawdown_pct']:.4f}%, "
                          f"Sharpe {r['sharpe']}.")
-        elif "net" in r:
+        elif r.get("exits") == 0:
+            lines.append(f"{label} · no completed rule exits.")
+        elif "net" in r and r.get("exits", 0) > 0:
             extra = (f"{r['net'] - r['costs']:+.4f}" if r["costs"] is not None else "unknown")
             lines.append(f"{label} · net {r['net']:+.4f}{currency}, without best {r['without_best']:+.4f}, "
                          f"with double costs {extra}.")

@@ -57,8 +57,9 @@ def snapshot(storage, symbol):
         if x:
             if not all(math.isfinite(v) for v in (x.pnl, x.largest_win, x.cost_drag) if v is not None):
                 raise Unavailable("Invalid exit evidence.")
-            entry.update(exits=x.trades, net=x.pnl, costs=x.cost_drag,
-                         without_best=round(x.pnl - x.largest_win, 4))
+            entry["exits"] = x.trades
+            if x.trades:
+                entry.update(net=x.pnl, costs=x.cost_drag, without_best=round(x.pnl - x.largest_win, 4))
         result["finalists"].append(entry)
     return result
 
@@ -74,7 +75,9 @@ def explain(facts):
         lines.append("No recorded final holdout results.")
     for item in rows:
         line = f"#{item['rank']} {item['family']} ({item['window']}) returned {item['return_pct']}% after costs"
-        if "net" in item:
+        if item.get("exits") == 0:
+            line += ". No completed rule exits"
+        elif "net" in item:
             line += f". {item['exits']} rule exits netted {item['net']}, or {item['without_best']} without the largest win"
         lines.append(line + ".")
     lines.append("Historical simulation only. Check the paper ledger for fills.")

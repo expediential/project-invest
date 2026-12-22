@@ -5,10 +5,11 @@ from types import SimpleNamespace as Obj
 import pytest
 
 from project_invest.domain.models import (
-    EntryFilter, ExecutionMode, OrderStatus, SignalAction, StrategyFamily, StrategyGenome,
+    EntryFilter, ExecutionMode, OrderStatus, RuleExitStats, SignalAction, StrategyFamily, StrategyGenome,
 )
 from project_invest.rie import engine
 from project_invest.rie.engine import Engine, Query, assess
+from project_invest.rie.evidence import explain, snapshot
 from project_invest.rie.inference import Allocation, Completion, Profile, Unavailable
 from project_invest.rie.paper import describe_paper, paper_facts
 from project_invest.rie.planning import ResearchPlan, coverage, inspect_rows, validate_scope
@@ -118,6 +119,46 @@ def test_complete_holdout_even_when_winner_would_be_truncated():
     assert "#13 " in result and "15.0000 USDT" in result and "double costs -1.0000" in result
     assert "+0.1500%" in inspect_rows(raw, "holdout", "all")
     assert "-0.2000%" in inspect_rows(raw, "holdout", "first_rank")
+
+
+def test_cutoff_only_result_preserves_holdout_without_inventing_exit_stress():
+    exits = RuleExitStats(trades=0, wins=0, gross_profit=0, gross_loss=0, largest_win=0,
+                          initial_capital=10000, entry_notional=0, before_costs=0)
+    metrics = Obj(total_return=.01, sharpe_ratio=.4, max_drawdown=.02, rule_exits=exits)
+    trial = Obj(holdout_metrics=metrics, genome=StrategyGenome(family=StrategyFamily.DONCHIAN))
+    row = Obj(symbol="SOL/USDT", evolution=Obj(promotion_finalists=[trial]))
+    report = Obj(report_id="r1", provider="binance_public_spot", interval="15m",
+                 symbol_data_errors={}, catalog_observations={}, finished_at=datetime.now(timezone.utc),
+                 results=[row])
+    raw = snapshot(Obj(load_latest_report=lambda stream: report), row.symbol)
+    totals = coverage(raw["finalists"])
+    assert totals["positive_returns"] == 1 and totals["measured_costs"] == totals["rule_exit_results"] == 0
+    assert "+1.0000%" in inspect_rows(raw, "holdout", "all")
+    assert "no completed rule exits" in explain(raw).lower()
+    result = inspect_rows(raw, "stress", "best_return")
+    assert "no completed rule exits" in result.lower()
+    assert "profitable" not in result and "double costs" not in result
+
+
+def test_stress_counts_only_observed_exits_and_keeps_zero_separate_from_missing():
+    raw = facts()
+    rows = raw["finalists"][:4]
+    raw["finalists"] = rows
+    rows[0].update(return_pct=1., exits=0, net=0., costs=0., without_best=0.)
+    rows[1].update(net=10., costs=4., without_best=2.)
+    rows[2]["costs"] = None
+    for key in ("exits", "net", "costs", "without_best"):
+        del rows[3][key]
+    totals = coverage(rows)
+    assert totals["finalists"] == 4 and totals["rule_exit_results"] == 2
+    assert totals["positive_net"] == totals["positive_without_best"] == 1
+    assert totals["measured_costs"] == totals["positive_with_extra_costs"] == 1
+    result = inspect_rows(raw, "stress", "all")
+    assert "1/2 profitable" in result and "1/1 profitable" in result
+    assert "#1 donchian (39) · no completed rule exits" in result
+    assert "#4 donchian (39) · missing exit breakdown" in result
+    strongest = inspect_rows(raw, "stress", "best_return")
+    assert "#1 " in strongest and "#2 " not in strongest and "net +0.0000" not in strongest
 
 
 def setup_engine(tmp_path, monkeypatch, replies):
