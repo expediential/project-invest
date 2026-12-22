@@ -209,13 +209,18 @@ class StrategyEvolutionEngine:
                                   score=self._support_adjusted(score, settled.trades))
 
     def _breeding_rank(self, trial):
-        # Training only. Stress the observed round trips with one additional
-        # copy of their measured costs, without modifying scores or fills.
+        # Training only. Test two separate shocks on completed rule exits.
+        # Neither the final holdout nor Qwen's review is a breeding input.
         stats = trial.metrics.rule_exits
         minimum = self.promotion_gate.thresholds.min_validation_trades if self.promotion_gate else 1
-        resilient = bool(stats and stats.trades >= minimum and stats.cost_drag is not None
-                         and stats.pnl > max(0., stats.cost_drag))
-        return resilient, trial.score
+        if (not stats or stats.trades < minimum or stats.cost_drag is None
+                or stats.cost_drag < 0 or stats.pnl <= stats.cost_drag):
+            return 0, trial.score
+        # Keep the original sample requirement even after removing the winner.
+        diversified = (stats.trades - 1 >= minimum and stats.wins >= 2
+                       and 0 < stats.largest_win < stats.pnl
+                       and round(stats.pnl - stats.largest_win, 4) > 0)
+        return (2 if diversified else 1), trial.score
 
     def _evolve_population(self, symbol, candles, population, has_position, executor, catalog_size, pending,
                            rechecks=()):

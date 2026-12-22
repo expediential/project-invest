@@ -68,8 +68,8 @@ def test_cost_resilience_only_uses_supported_training_exits():
     gate = SimpleNamespace(thresholds=SimpleNamespace(min_validation_trades=20))
     engine = StrategyEvolutionEngine(bt, bt.signal_engine, 20, 3, 42, 10000, promotion_gate=gate,
                                      crypto_intraday=True)
-    def trial(score, gross, count=30):
-        exits = RuleExitStats(trades=count, wins=10, gross_profit=100, largest_win=20, gross_loss=80,
+    def trial(score, gross, count=30, largest=20):
+        exits = RuleExitStats(trades=count, wins=10, gross_profit=100, largest_win=largest, gross_loss=80,
                               initial_capital=10000, entry_notional=5000, before_costs=gross)
         metrics = BacktestMetrics(trades=count, win_rate=.33, total_return=.002, profit_factor=1.25,
                                   final_equity=10020, max_drawdown=.01, sharpe_ratio=1, rule_exits=exits)
@@ -80,6 +80,19 @@ def test_cost_resilience_only_uses_supported_training_exits():
         assert engine._breeding_rank(resilient) > engine._breeding_rank(other)
     assert thin.score == 2 and thin.metrics.rule_exits.pnl == 20
     assert legacy.metrics.rule_exits.cost_drag is None
+
+    # The two stresses are independent. A result dominated by one winner
+    # must not outrank a supported rule which survives both checks.
+    balanced = trial(.4, 31, largest=15)
+    for weaker in (resilient, trial(5, 31, largest=35), trial(6, 40, largest=15),
+                   trial(7, 19, largest=15), trial(8, 31, count=20, largest=15)):
+        assert engine._breeding_rank(balanced) > engine._breeding_rank(weaker)
+    same_tier = trial(.5, 31, largest=15)
+    assert engine._breeding_rank(same_tier) > engine._breeding_rank(balanced)
+    before = engine._breeding_rank(balanced)
+    balanced.holdout_metrics = thin.metrics
+    balanced.validation_metrics = small.metrics
+    assert engine._breeding_rank(balanced) == before
 
 
 def test_daily_loss_survives_fold_and_resets_only_at_utc_close(monkeypatch):
