@@ -23,6 +23,7 @@ from project_invest.services.worker import (
 )
 from project_invest.services.runtime_supervisor import ManagedProcess
 from project_invest.storage.data_lake import LocalDataLake
+from project_invest.storage.operation_lock import OperationBusyError
 
 
 class WorkerStore:
@@ -273,29 +274,33 @@ def test_windows_python_redirector_accepts_owned_child_heartbeat(monkeypatch):
     assert manager.process is process and manager.restarts == 0
 
 
-def _hold_storage_lock(root, ready):
+def _hold_storage_lock(root, channel):
     store = LocalDataLake(Path(root))
-    with store._acquire_lock(store.root / "state" / "portfolio.json"):
-        ready.set()
-        import time
-
-        time.sleep(30)
+    with channel, store._acquire_lock(store.root / "state" / "portfolio.json"):
+        channel.send("locked")
+        channel.poll(None)  # Hold until terminated or the parent disconnects.
 
 
 def test_storage_lock_recovers_after_process_is_killed(tmp_path):
     context = multiprocessing.get_context("spawn")
-    ready = context.Event()
-    process = context.Process(target=_hold_storage_lock, args=(str(tmp_path), ready))
+    parent, child = context.Pipe()
+    process = context.Process(target=_hold_storage_lock, args=(str(tmp_path), child))
+    store = LocalDataLake(tmp_path)
+    path = tmp_path / "state" / "portfolio.json"
     process.start()
+    child.close()
     try:
-        assert ready.wait(10)
+        # Cold Windows imports can exceed ten seconds during parallel research.
+        assert parent.poll(60), "Lock holder did not start"
+        assert parent.recv() == "locked"
+        with pytest.raises(OperationBusyError), store._acquire_lock(path, timeout_seconds=0):
+            pytest.fail("Second owner acquired the held portfolio lock")
     finally:
         process.terminate()
         process.join(10)
-    store = LocalDataLake(tmp_path)
-    with store._acquire_lock(
-        tmp_path / "state" / "portfolio.json", timeout_seconds=0.1
-    ):
+        parent.close()
+    assert process.exitcode not in (None, 0)
+    with store._acquire_lock(path, timeout_seconds=0.1):
         pass
 
 
